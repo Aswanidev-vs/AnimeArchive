@@ -1,0 +1,35 @@
+/* Catalogue formatting: one place for numbers, codes and dates.
+   Every figure in the interface is tabular and every plate carries an edge code. */
+
+export const catalogNo = (id: string, prefix = 'AA', pad = 3) => {
+  const digits = id.replace(/\D/g, '')
+  return `${prefix}-${(digits || '0').padStart(pad, '0')}`
+}
+
+export const animeNo = (id: string) => catalogNo(id, 'AN', 2)
+export const collectionNo = (id: string) => catalogNo(id, 'CL', 2)
+
+export const episodeNo = (episodeId?: string) => {
+  const n = (episodeId || '').split('-').pop() || '1'
+  return `E${n.padStart(2, '0')}`
+}
+
+export const formatBytes = (bytes: number) => {
+  const gb = bytes / 1024 / 1024 / 1024
+  if (gb >= 1) return `${gb.toFixed(1)} GB`
+  return `${(bytes / 1024 / 1024).toFixed(0)} MB`
+}
+
+export const timeAgo = (iso: string) => {
+  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 30) return `${days} days ago`
+  return new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })
+}
+
+export const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })
+
+export const dimensions = (width?: number, height?: number) =>
+  width && height ? `${width} × ${height}` : ''

@@ -1,47 +1,84 @@
 <template>
   <div class="collections">
-    <div class="page-head">
-      <h1 class="page-title">Collections</h1>
-      <button class="btn btn--primary" @click="showCreate = true">New collection</button>
-    </div>
+    <PageHeader
+      kicker="Archive / Collections"
+      title="Collections"
+      :description="`${collections.length} shelves of moments`"
+    >
+      <template #actions>
+        <button class="btn btn--primary" @click="showCreate = true">
+          <Plus :size="16" />
+          New collection
+        </button>
+      </template>
+    </PageHeader>
+
     <div class="col-grid">
-      <div v-for="c in collections" :key="c.id" class="col-wrap">
-        <CollectionCard :collection="c" />
-        <div class="col-wrap__actions">
-          <button class="btn" @click="startEdit(c)">Edit</button>
-          <button class="btn btn--danger" @click="remove(c.id)">Delete</button>
-        </div>
-      </div>
+      <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
+        <template #actions>
+          <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
+            <Pencil :size="14" />
+            Edit
+          </button>
+          <button class="btn btn--sm btn--ghost btn--danger" @click="askDelete(c)">
+            <Trash2 :size="14" />
+            Delete
+          </button>
+        </template>
+      </CollectionCard>
     </div>
-    <div v-if="editing" class="modal-backdrop" @click.self="editing = null">
-      <div class="modal">
-        <h3>Edit collection</h3>
-        <input v-model="editName" class="input" placeholder="Collection name" />
-        <textarea v-model="editDesc" class="input" placeholder="Description" rows="3" />
-        <div class="modal__actions">
-          <button class="btn" @click="editing = null">Cancel</button>
-          <button class="btn btn--primary" @click="saveEdit">Save</button>
-        </div>
-      </div>
-    </div>
-    <div v-if="showCreate" class="modal-backdrop" @click.self="showCreate = false">
-      <div class="modal">
-        <h3>New collection</h3>
-        <input v-model="newName" class="input" placeholder="Collection name" />
-        <textarea v-model="newDesc" class="input" placeholder="Description" rows="3" />
-        <div class="modal__actions">
-          <button class="btn" @click="showCreate = false">Cancel</button>
-          <button class="btn btn--primary" @click="create">Create</button>
-        </div>
-      </div>
-    </div>
+
+    <AppModal :open="showCreate" kicker="Collection" title="New collection" @close="showCreate = false">
+      <label class="form-row">
+        <span class="form-label">Name</span>
+        <input v-model="newName" class="field" placeholder="e.g. Quiet endings" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Description</span>
+        <textarea v-model="newDesc" class="field" rows="3" placeholder="What belongs on this shelf" />
+      </label>
+      <template #actions>
+        <button class="btn btn--ghost" @click="showCreate = false">Cancel</button>
+        <button class="btn btn--primary" :disabled="!newName.trim()" @click="create">Create</button>
+      </template>
+    </AppModal>
+
+    <AppModal :open="!!editing" kicker="Collection" title="Edit collection" @close="editing = null">
+      <label class="form-row">
+        <span class="form-label">Name</span>
+        <input v-model="editName" class="field" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Description</span>
+        <textarea v-model="editDesc" class="field" rows="3" />
+      </label>
+      <template #actions>
+        <button class="btn btn--ghost" @click="editing = null">Cancel</button>
+        <button class="btn btn--primary" :disabled="!editName.trim()" @click="saveEdit">Save</button>
+      </template>
+    </AppModal>
+
+    <ConfirmationDialog
+      :open="!!deleteTarget"
+      title="Delete collection"
+      :description="
+        deleteTarget
+          ? `“${deleteTarget.name}” will be removed. Its ${deleteTarget.screenshotIds.length} frames stay in the archive.`
+          : ''
+      "
+      confirm-label="Delete"
+      @cancel="deleteTarget = null"
+      @confirm="confirmDelete"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
+import { Plus, Pencil, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { Collection } from '~/services/api/types'
+
 const collections = ref<Collection[]>([])
 const showCreate = ref(false)
 const newName = ref('')
@@ -49,38 +86,57 @@ const newDesc = ref('')
 const editing = ref<string | null>(null)
 const editName = ref('')
 const editDesc = ref('')
+const deleteTarget = ref<Collection | null>(null)
+
 const create = async () => {
   if (!newName.value.trim()) return
   await api.createCollection({ name: newName.value, description: newDesc.value })
   collections.value = await api.listCollections()
-  newName.value = ''; newDesc.value = ''; showCreate.value = false
+  newName.value = ''
+  newDesc.value = ''
+  showCreate.value = false
 }
-const startEdit = (c: Collection) => { editing.value = c.id; editName.value = c.name; editDesc.value = c.description ?? '' }
+const startEdit = (c: Collection) => {
+  editing.value = c.id
+  editName.value = c.name
+  editDesc.value = c.description ?? ''
+}
 const saveEdit = async () => {
   if (!editing.value) return
   await api.updateCollection(editing.value, { name: editName.value, description: editDesc.value })
   collections.value = await api.listCollections()
   editing.value = null
 }
-const remove = async (id: string) => {
-  await api.deleteCollection(id)
-  collections.value = await api.listCollections()
+const askDelete = (c: Collection) => {
+  deleteTarget.value = c
 }
-onMounted(async () => { collections.value = await api.listCollections() })
+const confirmDelete = async () => {
+  if (!deleteTarget.value) return
+  await api.deleteCollection(deleteTarget.value.id)
+  collections.value = await api.listCollections()
+  deleteTarget.value = null
+}
+
+onMounted(async () => {
+  collections.value = await api.listCollections()
+})
 </script>
 
 <style scoped>
-.page-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
-.page-title { font-family: 'Newsreader', serif; font-size: 32px; margin: 0; }
-.col-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
-.col-wrap { display: flex; flex-direction: column; gap: 8px; }
-.col-wrap__actions { display: flex; gap: 6px; }
-.btn--danger { background: transparent; border-color: var(--border); color: var(--text-muted); }
-.btn { padding: 8px 14px; border-radius: 12px; background: var(--surface-elevated); border: 1px solid var(--border); color: var(--text); cursor: pointer; font-size: 13px; }
-.btn--primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 40; display: grid; place-items: center; }
-.modal { background: var(--surface); border: 1px solid var(--border); border-radius: 22px; padding: 24px; width: 90%; max-width: 420px; display: flex; flex-direction: column; gap: 12px; }
-.modal h3 { font-family: 'Newsreader', serif; margin: 0; }
-.input { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 8px 10px; border-radius: 12px; font-size: 13px; font-family: inherit; }
-.modal__actions { display: flex; justify-content: flex-end; gap: 8px; }
+.col-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+}
 </style>

@@ -1,26 +1,82 @@
 <template>
   <div class="anime-page">
-    <div class="page-head">
-      <h1 class="page-title">Anime Library</h1>
-      <input v-model="q" class="search-input" placeholder="Search anime..." />
-    </div>
-    <div class="anime-grid">
+    <PageHeader kicker="Index / Anime" title="Anime library" :description="`${list.length} series in the index`">
+      <template #actions>
+        <label class="search-field">
+          <Search :size="14" />
+          <input v-model="q" class="search-field__input" placeholder="Search series" aria-label="Search series" />
+        </label>
+      </template>
+    </PageHeader>
+
+    <div v-if="filtered.length" class="anime-grid">
       <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
+    </div>
+    <div v-else class="empty">
+      <EmptyState title="No series match" :description="`Nothing in the index for “${q}”.`" />
     </div>
   </div>
 </template>
+
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
+import { Search } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { Anime } from '~/services/api/types'
+
 const list = ref<Anime[]>([])
 const q = ref('')
-const filtered = computed(() => list.value.filter((a) => a.title.toLowerCase().includes(q.value.toLowerCase())))
-onMounted(async () => { list.value = await api.listAnime() })
+const filtered = computed(() =>
+  list.value.filter((a) => a.title.toLowerCase().includes(q.value.toLowerCase())),
+)
+onMounted(async () => {
+  list.value = await api.listAnime()
+})
 </script>
+
 <style scoped>
-.page-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
-.page-title { font-family: 'Newsreader', serif; font-size: 32px; margin: 0; }
-.search-input { background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 12px; font-size: 13px; min-width: 220px; }
-.anime-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.anime-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 24px 20px;
+}
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 10px;
+  min-width: 220px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text-muted);
+  transition: border-color var(--dur-1) var(--ease);
+}
+.search-field:focus-within {
+  border-color: var(--accent);
+}
+.search-field__input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+.empty {
+  border: 1px dashed var(--line);
+  border-radius: var(--r-4);
+}
+@media (max-width: 767px) {
+  .anime-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px 12px;
+  }
+  .search-field {
+    width: 100%;
+    min-width: 0;
+  }
+}
 </style>

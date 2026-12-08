@@ -1,30 +1,28 @@
 import type { Config } from 'tailwindcss'
 
 export default {
-  content: [
-    './app/**/*.{vue,ts,js}',
-    './components/**/*.{vue,ts,js}',
-  ],
+  content: ['./app/**/*.{vue,ts,js}'],
   darkMode: ['class', '[data-theme="dark"]'],
   theme: {
     extend: {
       fontFamily: {
-        serif: ['"Shippori Mincho B1"', 'serif'],
-        sans: ['"Zen Kaku Gothic New"', 'sans-serif'],
-        mono: ['"IBM Plex Mono"', 'monospace'],
+        serif: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'Consolas', 'monospace'],
       },
       colors: {
         ink: {
           950: 'var(--bg)',
           900: 'var(--surface)',
-          800: 'var(--surface-elevated)',
+          800: 'var(--elevated)',
         },
       },
       borderRadius: {
-        sm: '2px',
-        DEFAULT: '4px',
-        md: '6px',
-        lg: '8px',
+        sm: '8px',
+        DEFAULT: '12px',
+        md: '12px',
+        lg: '16px',
+        xl: '24px',
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.22, 1, 0.36, 1)',
