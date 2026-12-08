@@ -1,0 +1,147 @@
+<template>
+  <Teleport to="body">
+    <Transition name="modal">
+      <div
+        v-if="open"
+        class="modal"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="title"
+        @click.self="emit('close')"
+        @keydown.esc.stop="emit('close')"
+      >
+        <div ref="panel" class="modal__panel">
+          <header class="modal__head">
+            <div>
+              <p v-if="kicker" class="page-kicker">{{ kicker }}</p>
+              <h2 class="modal__title">{{ title }}</h2>
+            </div>
+            <button class="modal__close" aria-label="Close" @click="emit('close')">
+              <X :size="16" />
+            </button>
+          </header>
+          <div class="modal__body">
+            <slot />
+          </div>
+          <footer v-if="$slots.actions" class="modal__foot">
+            <slot name="actions" />
+          </footer>
+        </div>
+      </div>
+    </Transition>
+  </Teleport>
+</template>
+
+<script setup lang="ts">
+import { nextTick, ref, watch, onUnmounted } from 'vue'
+import { X } from '@lucide/vue'
+
+const props = defineProps<{ open: boolean; title: string; kicker?: string }>()
+const emit = defineEmits<{ close: [] }>()
+const panel = ref<HTMLElement | null>(null)
+
+const lock = (on: boolean) => {
+  if (import.meta.client) document.body.classList.toggle('is-locked', on)
+}
+
+watch(
+  () => props.open,
+  async (open) => {
+    lock(open)
+    if (!open) return
+    await nextTick()
+    const first = panel.value?.querySelector<HTMLElement>(
+      'input, textarea, select, button:not(.modal__close)',
+    )
+    ;(first ?? panel.value)?.focus()
+  },
+  { immediate: true },
+)
+
+onUnmounted(() => lock(false))
+</script>
+
+<style scoped>
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+.modal__panel {
+  width: 100%;
+  max-width: 440px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-5);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+}
+.modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 20px 0;
+}
+.modal__title {
+  font-family: var(--font-display);
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
+}
+.modal__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--r-3);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease);
+}
+.modal__close:hover {
+  color: var(--text);
+  background: var(--elevated);
+}
+.modal__body {
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.modal__foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 20px 20px;
+}
+
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity var(--dur-2) var(--ease);
+}
+.modal-enter-active .modal__panel,
+.modal-leave-active .modal__panel {
+  transition:
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-2) var(--ease);
+}
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+}
+.modal-enter-from .modal__panel,
+.modal-leave-to .modal__panel {
+  opacity: 0;
+  transform: translateY(6px);
+}
+</style>

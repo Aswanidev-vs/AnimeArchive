@@ -2,10 +2,10 @@
 
 ## Development
 
-1. Install dependencies: `npm install`
-2. Start dev server: `npm run dev` (cold start ~5s after watcher optimisation)
-3. Typecheck before committing: `npm run typecheck`
-4. Build to verify: `npm run build`
+1. Install dependencies: `bun install`
+2. Start dev server: `bun run dev` (cold start ~5s after watcher optimisation)
+3. Typecheck before committing: `bun run typecheck`
+4. Build to verify: `bun run build`
 
 ## Adding a new page
 
@@ -30,5 +30,5 @@ Place in `app/components/<group>/`. Nuxt auto-imports by filename (pathPrefix di
 
 ## Deployment
 
-- `npm run build` produces `.output/`. Deploy with `node .output/server/index.mjs` or any Node-compatible host.
-- Static generation: `npm run generate`.
+- `bun run build` produces `.output/`. Run it with `bun .output/server/index.mjs` or deploy to any Node-compatible host.
+- Static generation: `bun run generate`.

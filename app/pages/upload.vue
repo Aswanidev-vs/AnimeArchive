@@ -1,54 +1,97 @@
 <template>
   <div class="upload">
-    <h1 class="page-title">Upload</h1>
-    <p class="page-sub">Add screenshots to your archive. Drag files or click to browse.</p>
+    <PageHeader
+      kicker="Archive / Upload"
+      title="Upload"
+      description="Add screenshots to the archive. Metadata is indexed as you go."
+    />
 
-    <div class="dropzone" @dragover.prevent="dragging = true" @dragleave="dragging = false" @drop.prevent="onDrop" :class="{ 'is-dragging': dragging }" @click="pick">
+    <div
+      class="dropzone"
+      :class="{ 'is-dragging': dragging }"
+      role="button"
+      tabindex="0"
+      @click="pick"
+      @keydown.enter="pick"
+      @keydown.space.prevent="pick"
+      @dragover.prevent="dragging = true"
+      @dragleave="dragging = false"
+      @drop.prevent="onDrop"
+    >
       <input ref="fileInput" type="file" multiple accept="image/*" hidden @change="onPick" />
-      <Upload :size="32" />
-      <p>Drop images here or click to browse</p>
-      <span class="dropzone__hint">JPEG, PNG, WebP · up to 25 MB</span>
+      <Upload :size="24" class="dropzone__icon" />
+      <p class="dropzone__title">Drop images here or browse</p>
+      <p class="dropzone__hint">JPEG, PNG or WebP · up to 25 MB each</p>
     </div>
 
-    <div v-if="queue.length" class="queue">
+    <section v-if="queue.length" class="queue">
+      <div class="section-head">
+        <h2 class="section-title">Queue</h2>
+        <span class="code">{{ queue.length }} files</span>
+      </div>
+
       <div v-for="item in queue" :key="item.id" class="queue__item">
-        <img :src="item.previewUrl" class="queue__thumb" />
+        <img :src="item.previewUrl" alt="" class="queue__thumb" />
         <div class="queue__info">
           <div class="queue__name">{{ item.file.name }}</div>
           <div class="queue__size">{{ (item.file.size / 1024 / 1024).toFixed(2) }} MB</div>
-          <div class="queue__bar"><div class="queue__fill" :style="{ width: item.progress + '%' }" :class="item.status" /></div>
-          <div class="queue__status">{{ item.status }}</div>
+          <div class="queue__bar">
+            <span
+              class="queue__fill"
+              :class="item.status"
+              :style="{ transform: `scaleX(${item.progress / 100})` }"
+            />
+          </div>
+          <div class="queue__status">{{ statusLabel(item.status) }}</div>
         </div>
+
         <div class="queue__meta">
-          <select v-model="item.metadata.animeId" class="input">
-            <option v-for="a in animeList" :key="a.id" :value="a.id">{{ a.title }}</option>
-          </select>
-          <input v-model.number="item.metadata.episodeNumber" type="number" class="input" placeholder="Episode #" />
-          <input v-model="item.metadata.tags" class="input" placeholder="tags (comma)" />
+          <label class="queue__field">
+            <span class="queue__label">Series</span>
+            <select v-model="item.metadata.animeId" class="field">
+              <option v-for="a in animeList" :key="a.id" :value="a.id">{{ a.title }}</option>
+            </select>
+          </label>
+          <label class="queue__field">
+            <span class="queue__label">Episode</span>
+            <input v-model.number="item.metadata.episodeNumber" type="number" min="1" class="field" placeholder="1" />
+          </label>
+          <label class="queue__field">
+            <span class="queue__label">Tags</span>
+            <input v-model="item.metadata.tags" class="field" placeholder="rain, night" />
+          </label>
         </div>
-        <button class="btn btn--danger" @click="remove(item.id)" v-if="item.status !== 'uploading'">Remove</button>
+
+        <button
+          v-if="item.status !== 'uploading'"
+          class="btn btn--sm btn--ghost btn--danger queue__remove"
+          @click="remove(item.id)"
+        >
+          Remove
+        </button>
       </div>
-    </div>
+    </section>
 
     <div v-if="queue.length" class="upload__actions">
-      <button class="btn" @click="clearAll" :disabled="uploading">Clear</button>
-      <button class="btn btn--primary" @click="startUpload" :disabled="uploading || !queue.length">
-        {{ uploading ? 'Uploading...' : `Upload ${queue.length} file(s)` }}
+      <button class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
+      <button class="btn btn--primary" :disabled="uploading || !queue.length" @click="startUpload">
+        <Upload :size="16" />
+        {{ uploading ? 'Uploading' : `Upload ${queue.length} ${queue.length === 1 ? 'frame' : 'frames'}` }}
       </button>
     </div>
 
-    <div v-if="successCount" class="success-banner">
-      Successfully uploaded {{ successCount }} screenshot(s).
+    <div v-if="successCount" class="success" role="status">
+      <Check :size="14" />
+      {{ successCount }} {{ successCount === 1 ? 'frame' : 'frames' }} added to the archive
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Upload } from '@lucide/vue'
+import { ref, onMounted } from 'vue'
+import { Upload, Check } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import type { UploadItem } from '~/services/api/types'
-import type { Anime } from '~/services/api/types'
+import type { UploadItem, Anime } from '~/services/api/types'
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
@@ -57,11 +100,16 @@ const animeList = ref<Anime[]>([])
 const uploading = ref(false)
 const successCount = ref(0)
 
+const statusLabel = (status: UploadItem['status']) =>
+  ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
+
 const pick = () => fileInput.value?.click()
+
 const onPick = (e: Event) => {
   const files = (e.target as HTMLInputElement).files
   if (files) addFiles(Array.from(files))
 }
+
 const onDrop = (e: DragEvent) => {
   dragging.value = false
   const files = e.dataTransfer?.files
@@ -86,7 +134,9 @@ const remove = (id: string) => {
   queue.value = queue.value.filter((q) => q.id !== id)
 }
 
-const clearAll = () => { queue.value = [] }
+const clearAll = () => {
+  queue.value = []
+}
 
 const startUpload = async () => {
   uploading.value = true
@@ -100,26 +150,36 @@ const startUpload = async () => {
       const t = setInterval(() => {
         p += 12
         item.progress = Math.min(95, p)
-        if (p >= 95) { clearInterval(t); resolve() }
+        if (p >= 95) {
+          clearInterval(t)
+          resolve()
+        }
       }, 120)
     })
     try {
       // normalize tags
       const meta: any = { ...item.metadata }
-      if (typeof meta.tags === 'string') meta.tags = (meta.tags as string).split(',').map((s: string) => s.trim()).filter(Boolean)
+      if (typeof meta.tags === 'string') {
+        meta.tags = (meta.tags as string)
+          .split(',')
+          .map((s: string) => s.trim())
+          .filter(Boolean)
+      }
       item.metadata = meta
       await api.upload(item)
       item.progress = 100
       item.status = 'done'
       successCount.value++
-    } catch (e) {
+    } catch {
       item.status = 'error'
       item.error = 'Upload failed'
     }
   }
   uploading.value = false
-  // clear done after short delay
-  setTimeout(() => { queue.value = queue.value.filter((q) => q.status !== 'done') }, 1500)
+  // clear done after a short delay
+  setTimeout(() => {
+    queue.value = queue.value.filter((q) => q.status !== 'done')
+  }, 1500)
 }
 
 onMounted(async () => {
@@ -128,31 +188,168 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.upload { display: flex; flex-direction: column; gap: 20px; }
-.page-title { font-family: 'Newsreader', serif; font-size: 32px; margin: 0; }
-.page-sub { color: var(--text-secondary); margin: 4px 0 0; font-size: 13px; }
-.dropzone { border: 2px dashed var(--border); border-radius: 8px; padding: 48px; text-align: center; cursor: pointer; color: var(--text-secondary); display: flex; flex-direction: column; align-items: center; gap: 8px; transition: border-color 0.15s, background 0.15s; }
-.dropzone.is-dragging { border-color: var(--accent); background: var(--surface); }
-.dropzone__hint { font-size: 11px; color: var(--text-muted); }
-.queue { display: flex; flex-direction: column; gap: 12px; }
-.queue__item { display: grid; grid-template-columns: 80px 1fr 260px auto; gap: 12px; align-items: center; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 12px; }
-.queue__thumb { width: 80px; height: 80px; object-fit: cover; border-radius: 4px; }
-.queue__name { font-size: 13px; font-weight: 500; }
-.queue__size { font-size: 11px; color: var(--text-muted); }
-.queue__bar { height: 4px; background: var(--bg); border-radius: 2px; margin-top: 6px; overflow: hidden; }
-.queue__fill { height: 100%; background: var(--accent); transition: width 0.1s; }
-.queue__fill.done { background: #7a9a6e; }
-.queue__fill.error { background: #b05a4a; }
-.queue__status { font-size: 10px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-muted); margin-top: 4px; }
-.queue__meta { display: flex; flex-direction: column; gap: 6px; }
-.input { background: var(--bg); border: 1px solid var(--border); color: var(--text); padding: 6px 8px; border-radius: 4px; font-size: 12px; }
-.upload__actions { display: flex; justify-content: flex-end; gap: 8px; }
-.btn { padding: 8px 14px; border-radius: 4px; background: var(--surface-elevated); border: 1px solid var(--border); color: var(--text); cursor: pointer; font-size: 13px; }
-.btn--primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-.btn--danger { background: transparent; border-color: var(--border); color: var(--text-muted); }
-.success-banner { padding: 12px 16px; background: var(--surface); border: 1px solid #7a9a6e; border-radius: 4px; color: #7a9a6e; font-size: 13px; }
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 48px 24px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-4);
+  background: transparent;
+  text-align: center;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-2) var(--ease),
+    background-color var(--dur-2) var(--ease);
+}
+.dropzone:hover,
+.dropzone:focus-visible {
+  border-color: var(--text-muted);
+}
+.dropzone.is-dragging {
+  border-color: var(--accent);
+  background: var(--surface);
+}
+.dropzone__icon {
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+.dropzone__title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 500;
+  color: var(--text);
+}
+.dropzone__hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.queue__item {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 280px auto;
+  gap: 14px;
+  align-items: center;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  background: var(--surface);
+}
+.queue__thumb {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: var(--r-2);
+  border: 1px solid var(--line);
+}
+.queue__info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.queue__name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue__size {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.queue__bar {
+  height: 2px;
+  margin-top: 6px;
+  background: var(--line);
+  overflow: hidden;
+}
+.queue__fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform 120ms linear;
+}
+.queue__fill.done {
+  background: var(--positive);
+}
+.queue__fill.error {
+  background: var(--danger);
+}
+.queue__status {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+.queue__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.queue__field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.queue__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+}
+.queue__field .field {
+  height: 30px;
+  font-size: 12px;
+}
+.upload__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--positive);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 13px;
+}
 @media (max-width: 767px) {
-  .queue__item { grid-template-columns: 60px 1fr; }
-  .queue__meta { grid-column: 1 / -1; }
+  .queue__item {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .queue__thumb {
+    width: 56px;
+    height: 56px;
+  }
+  .queue__meta {
+    grid-column: 1 / -1;
+  }
+  .queue__remove {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
 }
 </style>

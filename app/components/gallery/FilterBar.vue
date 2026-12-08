@@ -1,79 +1,330 @@
 <template>
-  <div class="filterbar">
-    <div class="pill-dropdown" v-click-outside="() => openDd = null">
-      <button class="pill-dropdown__trigger" @click="toggle('anime')">
-        {{ selectedAnimeLabel }} <ChevronDown :size="14" />
+  <div ref="root" class="filters">
+    <div class="dd">
+      <button
+        class="filter"
+        type="button"
+        aria-haspopup="listbox"
+        :aria-expanded="openDd === 'anime'"
+        @click="toggle('anime')"
+      >
+        <span class="filter__key">Series</span>
+        <span class="filter__value">{{ selectedAnimeLabel }}</span>
+        <ChevronDown :size="14" class="filter__chev" :class="{ 'is-open': openDd === 'anime' }" />
       </button>
-      <div v-if="openDd === 'anime'" class="pill-dropdown__menu">
-        <button class="pill-dropdown__item" :class="{ 'is-active': !local.animeId }" @click="pickAnime('')">All anime</button>
-        <button v-for="a in animeList" :key="a.id" class="pill-dropdown__item" :class="{ 'is-active': local.animeId === a.id }" @click="pickAnime(a.id)">{{ a.title }}</button>
+      <div v-if="openDd === 'anime'" class="dd__menu" role="listbox" aria-label="Filter by series">
+        <button
+          class="dd__item"
+          role="option"
+          :aria-selected="!local.animeId"
+          :class="{ 'is-active': !local.animeId }"
+          @click="pickAnime('')"
+        >
+          All series
+          <span class="dd__count">{{ animeList.length }}</span>
+        </button>
+        <button
+          v-for="a in animeList"
+          :key="a.id"
+          class="dd__item"
+          role="option"
+          :aria-selected="local.animeId === a.id"
+          :class="{ 'is-active': local.animeId === a.id }"
+          @click="pickAnime(a.id)"
+        >
+          {{ a.title }}
+          <span class="dd__count">{{ a.screenshotCount }}</span>
+        </button>
       </div>
     </div>
 
-    <div class="pill-dropdown">
-      <button class="pill-dropdown__trigger" @click="toggle('tag')">
-        {{ local.tag || 'All tags' }} <ChevronDown :size="14" />
+    <div class="dd">
+      <button
+        class="filter"
+        type="button"
+        aria-haspopup="listbox"
+        :aria-expanded="openDd === 'tag'"
+        @click="toggle('tag')"
+      >
+        <span class="filter__key">Tag</span>
+        <span class="filter__value">{{ local.tag || 'All' }}</span>
+        <ChevronDown :size="14" class="filter__chev" :class="{ 'is-open': openDd === 'tag' }" />
       </button>
-      <div v-if="openDd === 'tag'" class="pill-dropdown__menu">
-        <button class="pill-dropdown__item" :class="{ 'is-active': !local.tag }" @click="pickTag('')">All tags</button>
-        <button v-for="t in tags" :key="t" class="pill-dropdown__item" :class="{ 'is-active': local.tag === t }" @click="pickTag(t)">{{ t }}</button>
+      <div v-if="openDd === 'tag'" class="dd__menu" role="listbox" aria-label="Filter by tag">
+        <button
+          class="dd__item"
+          role="option"
+          :aria-selected="!local.tag"
+          :class="{ 'is-active': !local.tag }"
+          @click="pickTag('')"
+        >
+          All tags
+          <span class="dd__count">{{ tags.length }}</span>
+        </button>
+        <button
+          v-for="t in tags"
+          :key="t"
+          class="dd__item"
+          role="option"
+          :aria-selected="local.tag === t"
+          :class="{ 'is-active': local.tag === t }"
+          @click="pickTag(t)"
+        >
+          {{ t }}
+        </button>
       </div>
     </div>
 
-    <button class="toggle-pill" :class="{ 'is-on': local.favourite }" @click="toggleFav">
-      <Heart :size="13" :fill="local.favourite ? 'currentColor' : 'none'" /> Favourites
+    <button
+      class="filter filter--toggle"
+      type="button"
+      :class="{ 'is-on': local.favourite }"
+      :aria-pressed="local.favourite"
+      @click="toggleFav"
+    >
+      <Heart :size="14" :fill="local.favourite ? 'currentColor' : 'none'" />
+      Favourites
     </button>
 
-    <div class="seg-control">
-      <span class="seg-indicator" :style="{ transform: `translateX(${modeIndex * 100}%)` }" />
-      <button v-for="m in modes" :key="m" class="seg-btn" :class="{ 'is-on': mode === m }" @click="$emit('update:mode', m)">{{ m }}</button>
+    <button v-if="hasFilters" class="filter filter--clear" type="button" @click="clear">
+      Clear
+    </button>
+
+    <div class="seg" role="group" aria-label="View mode">
+      <button
+        v-for="m in modes"
+        :key="m.value"
+        class="seg__btn"
+        type="button"
+        :class="{ 'is-on': mode === m.value }"
+        :aria-pressed="mode === m.value"
+        :title="m.label"
+        @click="$emit('update:mode', m.value)"
+      >
+        <component :is="m.icon" :size="14" />
+        <span class="sr-only">{{ m.label }}</span>
+      </button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue'
-import { ChevronDown, Heart } from '@lucide/vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { ChevronDown, Heart, Columns3, LayoutGrid, Rows3 } from '@lucide/vue'
 import type { Anime } from '~/services/api/types'
+
 const props = defineProps<{ animeList: Anime[]; tags: string[]; mode: string }>()
 const emit = defineEmits<{ 'update:filters': [f: any]; 'update:mode': [m: string] }>()
+
 const local = reactive({ animeId: '', tag: '', favourite: false })
 const openDd = ref<string | null>(null)
-const modes = ['masonry', 'grid', 'compact']
-const modeIndex = computed(() => Math.max(0, modes.indexOf(props.mode)))
+const root = ref<HTMLElement | null>(null)
+
+const modes = [
+  { value: 'masonry', label: 'Masonry', icon: Columns3 },
+  { value: 'grid', label: 'Grid', icon: LayoutGrid },
+  { value: 'compact', label: 'Compact', icon: Rows3 },
+]
 
 const selectedAnimeLabel = computed(() => {
   const a = props.animeList.find((x) => x.id === local.animeId)
-  return a ? a.title : 'All anime'
+  return a ? a.title : 'All'
 })
 
-const toggle = (name: string) => { openDd.value = openDd.value === name ? null : name }
-const pickAnime = (id: string) => { local.animeId = id; openDd.value = null; emitFilters() }
-const pickTag = (t: string) => { local.tag = t; openDd.value = null; emitFilters() }
-const emitFilters = () => emit('update:filters', { animeId: local.animeId || undefined, tag: local.tag || undefined, favourite: local.favourite || undefined })
-const toggleFav = () => { local.favourite = !local.favourite; emitFilters() }
+const hasFilters = computed(() => Boolean(local.animeId || local.tag || local.favourite))
 
-// close on outside click
-if (import.meta.client) {
-  document.addEventListener('click', (e) => {
-    const t = e.target as HTMLElement
-    if (!t.closest('.pill-dropdown')) openDd.value = null
-  })
+const toggle = (name: string) => {
+  openDd.value = openDd.value === name ? null : name
 }
+const emitFilters = () =>
+  emit('update:filters', {
+    animeId: local.animeId || undefined,
+    tag: local.tag || undefined,
+    favourite: local.favourite || undefined,
+  })
+const pickAnime = (id: string) => {
+  local.animeId = id
+  openDd.value = null
+  emitFilters()
+}
+const pickTag = (t: string) => {
+  local.tag = t
+  openDd.value = null
+  emitFilters()
+}
+const toggleFav = () => {
+  local.favourite = !local.favourite
+  emitFilters()
+}
+const clear = () => {
+  local.animeId = ''
+  local.tag = ''
+  local.favourite = false
+  emitFilters()
+}
+
+const onDocClick = (e: MouseEvent) => {
+  if (root.value && !root.value.contains(e.target as Node)) openDd.value = null
+}
+const onDocKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') openDd.value = null
+}
+
+onMounted(() => {
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onDocKey)
+})
+onUnmounted(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onDocKey)
+})
 </script>
 
 <style scoped>
-.filterbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 0; }
-.pill-dropdown { position: relative; }
-.pill-dropdown__trigger { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: var(--radius-pill); background: var(--elevated); border: 1px solid var(--border); color: var(--text); font-size: 13px; cursor: pointer; font-family: 'Inter', sans-serif; }
-.pill-dropdown__menu { position: absolute; top: calc(100% + 6px); left: 0; min-width: 200px; max-height: 280px; overflow-y: auto; background: var(--elevated); border: 1px solid var(--border); border-radius: 16px; padding: 6px; z-index: 30; box-shadow: 0 12px 32px rgba(0,0,0,0.25); }
-.pill-dropdown__item { display: block; width: 100%; text-align: left; padding: 8px 12px; border-radius: 10px; background: transparent; border: none; color: var(--text-2); font-size: 13px; cursor: pointer; }
-.pill-dropdown__item:hover { background: var(--surface); color: var(--text); }
-.pill-dropdown__item.is-active { color: var(--accent); }
-.toggle-pill { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: var(--radius-pill); background: var(--elevated); border: 1px solid var(--border); color: var(--text-2); font-size: 13px; cursor: pointer; }
-.toggle-pill.is-on { background: var(--accent); color: #f1efe8; border-color: var(--accent); }
-.seg-control { position: relative; display: inline-flex; background: var(--elevated); border: 1px solid var(--border); border-radius: var(--radius-pill); padding: 3px; margin-left: auto; }
-.seg-indicator { position: absolute; top: 3px; left: 3px; width: calc((100% - 6px) / 3); height: calc(100% - 6px); background: var(--accent); border-radius: var(--radius-pill); transition: transform 0.2s ease; }
-.seg-btn { position: relative; z-index: 1; padding: 6px 14px; border: none; background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer; border-radius: var(--radius-pill); text-transform: capitalize; }
-.seg-btn.is-on { color: #f1efe8; }
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.dd {
+  position: relative;
+}
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.filter:hover {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+}
+.filter[aria-expanded='true'] {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+}
+.filter__key {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.filter__value {
+  color: var(--text);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.filter__chev {
+  color: var(--text-muted);
+  transition: transform var(--dur-2) var(--ease);
+}
+.filter__chev.is-open {
+  transform: rotate(180deg);
+}
+.filter--toggle.is-on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.filter--clear {
+  color: var(--text-muted);
+  border-color: transparent;
+}
+.dd__menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 220px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-4);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
+  animation: fade-rise var(--dur-2) var(--ease);
+}
+.dd__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.dd__item:hover {
+  background: var(--elevated);
+  color: var(--text);
+}
+.dd__item.is-active {
+  color: var(--text);
+}
+.dd__item.is-active::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex-shrink: 0;
+}
+.dd__count {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  margin-left: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+}
+.seg__btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border: none;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.seg__btn:hover {
+  color: var(--text);
+}
+.seg__btn.is-on {
+  background: var(--elevated);
+  color: var(--text);
+}
+@media (max-width: 767px) {
+  .seg {
+    margin-left: 0;
+  }
+}
 </style>

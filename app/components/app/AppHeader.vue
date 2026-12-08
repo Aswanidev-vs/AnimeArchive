@@ -1,18 +1,24 @@
 <template>
   <header class="appheader">
-    <div class="appheader__left">
-      <div class="appheader__title">{{ title }}</div>
-    </div>
-    <div class="appheader__search" tabindex="0" @click="openSearch" @keydown.enter="openSearch">
+    <nav class="crumbs" aria-label="Breadcrumb">
+      <span class="crumbs__root">AA</span>
+      <span class="crumbs__sep" aria-hidden="true">/</span>
+      <span class="crumbs__current" aria-current="page">{{ section }}</span>
+    </nav>
+
+    <button class="search-trigger" type="button" @click="openSearch">
       <Search :size="14" />
-      <span>Search archive…</span>
+      <span class="search-trigger__label">Search</span>
       <kbd>Ctrl K</kbd>
-    </div>
+    </button>
+
     <div class="appheader__right">
       <ThemeSwitcher />
-      <NuxtLink to="/upload" class="btn btn--primary btn--pill">Upload</NuxtLink>
-      <div class="avatar">H</div>
-      <div class="avatar">M</div>
+      <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload</NuxtLink>
+      <div class="avatars" aria-label="Collaborators">
+        <span class="avatar" title="Haruki">H</span>
+        <span class="avatar" title="Miyu">M</span>
+      </div>
     </div>
   </header>
 </template>
@@ -21,27 +27,114 @@
 import { Search } from '@lucide/vue'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
+
 const route = useRoute()
-const title = computed(() => {
-  const map: Record<string, string> = { '/': 'Home', '/gallery': 'Gallery', '/anime': 'Anime Library', '/collections': 'Collections', '/favourites': 'Favourites', '/recent': 'Recently Added', '/upload': 'Upload', '/settings': 'Settings' }
-  return map[route.path] ?? 'AnimeArchive'
+
+const section = computed(() => {
+  const path = route.path
+  if (path === '/') return 'Home'
+  if (path.startsWith('/anime/')) return 'Anime library'
+  if (path.startsWith('/anime')) return 'Anime library'
+  if (path.startsWith('/gallery')) return 'Gallery'
+  if (path.startsWith('/collections')) return 'Collections'
+  if (path.startsWith('/favourites')) return 'Favourites'
+  if (path.startsWith('/recent')) return 'Recently added'
+  if (path.startsWith('/upload')) return 'Upload'
+  if (path.startsWith('/settings')) return 'Settings'
+  return 'Archive'
 })
+
 const openSearch = () => {
-  // trigger SearchCommand via custom event
   window.dispatchEvent(new CustomEvent('aa:open-search'))
 }
 </script>
 
 <style scoped>
-.appheader { display: none; align-items: center; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; z-index: 20; }
-@media (min-width: 768px) { .appheader { display: flex; } }
-.appheader__title { font-family: 'Newsreader', serif; font-size: 20px; font-weight: 600; }
-.appheader__search { flex: 1; max-width: 420px; display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border); padding: 8px 14px; border-radius: var(--radius-pill); cursor: pointer; color: var(--text-muted); font-size: 13px; transition: border-color 0.15s, box-shadow 0.15s; }
-.appheader__search:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 40%, transparent); outline: none; }
-.appheader__search kbd { margin-left: auto; font-size: 10px; border: 1px solid var(--border); padding: 2px 6px; border-radius: 3px; }
-.appheader__right { display: flex; align-items: center; gap: 10px; }
-.btn { padding: 8px 14px; border-radius: 4px; font-size: 12px; cursor: pointer; border: 1px solid var(--border); background: var(--surface-elevated); color: var(--text); }
-.btn--primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-.btn--pill { border-radius: var(--radius-pill); }
-.avatar { width: 28px; height: 28px; border-radius: 50%; background: var(--surface); border: 1px solid var(--border); display: grid; place-items: center; font-size: 11px; color: var(--text-secondary); }
+.appheader {
+  display: none;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+}
+@media (min-width: 768px) {
+  .appheader {
+    display: flex;
+  }
+}
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+.crumbs__root,
+.crumbs__sep {
+  color: var(--text-muted);
+}
+.crumbs__current {
+  color: var(--text-2);
+}
+.search-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 320px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease);
+}
+.search-trigger:hover {
+  border-color: var(--line-strong);
+}
+.search-trigger__label {
+  flex: 1;
+  text-align: left;
+}
+.search-trigger kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 1px 5px;
+}
+.appheader__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.avatars {
+  display: flex;
+  gap: 4px;
+  margin-left: 4px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-2);
+}
 </style>

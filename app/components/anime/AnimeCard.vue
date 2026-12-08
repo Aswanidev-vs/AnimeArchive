@@ -1,24 +1,111 @@
 <template>
-  <NuxtLink :to="`/anime/${anime.id}`" class="anime-card">
-    <img :src="anime.coverUrl" :alt="anime.title" class="anime-card__cover" loading="lazy" />
-    <div class="anime-card__body">
-      <div class="anime-card__title">{{ anime.title }}</div>
-      <div class="anime-card__sub">{{ anime.screenshotCount }} screenshots · {{ anime.episodeCount }} episodes</div>
-      <div v-if="anime.favourite" class="anime-card__fav">★ Favourite</div>
+  <NuxtLink :to="`/anime/${anime.id}`" class="series">
+    <div class="series__cover">
+      <img :src="anime.coverUrl" :alt="anime.title" loading="lazy" />
+      <span class="series__code">{{ animeNo(anime.id) }}</span>
+      <span v-if="anime.favourite" class="series__fav" aria-label="Favourite">
+        <Heart :size="12" fill="currentColor" />
+      </span>
+    </div>
+    <div class="series__meta">
+      <h3 class="series__title">{{ anime.title }}</h3>
+      <p v-if="anime.altTitle" class="series__alt">{{ anime.altTitle }}</p>
+      <div class="series__counts">
+        <span>{{ anime.screenshotCount }} frames</span>
+        <span>{{ anime.episodeCount }} episodes</span>
+      </div>
     </div>
   </NuxtLink>
 </template>
+
 <script setup lang="ts">
+import { Heart } from '@lucide/vue'
 import type { Anime } from '~/services/api/types'
+import { animeNo } from '~/utils/catalog'
+
 defineProps<{ anime: Anime }>()
 </script>
+
 <style scoped>
-.anime-card { display: block; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); overflow: hidden; transition: transform 0.18s ease, box-shadow 0.18s ease; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
-[data-theme='dark'] .anime-card { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02); }
-.anime-card:hover { transform: translateY(-2px); border-color: var(--accent); }
-.anime-card__cover { width: 100%; aspect-ratio: 2/3; object-fit: cover; display: block; }
-.anime-card__body { padding: 20px; display: flex; flex-direction: column; gap: 6px; }
-.anime-card__title { font-family: 'Newsreader', serif; font-size: 18px; font-weight: 500; letter-spacing: -0.01em; }
-.anime-card__sub { font-size: 12px; color: var(--text-2); }
-.anime-card__fav { font-size: 11px; color: var(--accent); }
+.series {
+  display: block;
+  min-width: 0;
+}
+.series__cover {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 2 / 3;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  transition: border-color var(--dur-2) var(--ease);
+}
+.series:hover .series__cover {
+  border-color: var(--line-strong);
+}
+.series__cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.series__code {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: var(--r-1);
+  background: rgba(20, 21, 17, 0.72);
+  color: #ece7da;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+}
+.series__fav {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: rgba(20, 21, 17, 0.72);
+  color: var(--accent);
+}
+.series__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 2px 0;
+}
+.series__title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.series__alt {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.series__counts {
+  display: flex;
+  gap: 12px;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
 </style>

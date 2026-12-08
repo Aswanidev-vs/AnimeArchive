@@ -1,14 +1,22 @@
 <template>
-  <nav class="mnav">
-    <NuxtLink v-for="item in nav" :key="item.to" :to="item.to" class="mnav__item" :class="{ 'is-active': route.path === item.to }">
+  <nav class="mnav" aria-label="Primary">
+    <NuxtLink
+      v-for="item in nav"
+      :key="item.to"
+      :to="item.to"
+      class="mnav__item"
+      :class="{ 'is-active': isActive(item.to) }"
+    >
       <component :is="item.icon" :size="20" />
       <span>{{ item.label }}</span>
     </NuxtLink>
   </nav>
 </template>
+
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
 import { Home, Images, Library, FolderKanban, Upload } from '@lucide/vue'
+
 const route = useRoute()
 const nav = [
   { to: '/', label: 'Home', icon: Home },
@@ -17,10 +25,44 @@ const nav = [
   { to: '/collections', label: 'Collections', icon: FolderKanban },
   { to: '/upload', label: 'Upload', icon: Upload },
 ]
+const isActive = (to: string) =>
+  to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/')
 </script>
+
 <style scoped>
-.mnav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; justify-content: space-around; padding: 8px 4px 12px; background: var(--surface); border-top: 1px solid var(--border); z-index: 30; }
-.mnav__item { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10px; color: var(--text-muted); padding: 4px 8px; border-radius: 4px; }
-.mnav__item.is-active { color: var(--accent); }
-@media (min-width: 768px) { .mnav { display: none; } }
+.mnav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-around;
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  z-index: var(--z-nav);
+}
+.mnav__item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 48px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border-radius: var(--r-3);
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--text-muted);
+  transition: color var(--dur-1) var(--ease);
+}
+.mnav__item.is-active {
+  color: var(--accent);
+}
+@media (min-width: 768px) {
+  .mnav {
+    display: none;
+  }
+}
 </style>
