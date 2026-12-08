@@ -1,125 +1,332 @@
 <template>
-  <article class="card" :class="{ 'is-selected': selected, 'is-grid': mode === 'grid', 'is-compact': mode === 'compact' }">
-    <div class="card__fig" @click="emit('open', item.id)">
-      <img :src="item.thumbUrl" :alt="item.title" loading="lazy" class="card__img" />
-      <div class="card__vignette" />
-      <div class="card__float">
-        <button class="float-btn" :class="{ 'is-on': item.favourite }" @click.stop="emit('toggle-favourite', item.id)" aria-label="Favourite">
-          <Heart :size="16" :fill="item.favourite ? 'currentColor' : 'none'" />
-        </button>
-        <button class="float-btn" @click.stop="emit('open', item.id)" aria-label="More">
-          <MoreHorizontal :size="16" />
-        </button>
-      </div>
-      <label class="card__select" @click.stop>
-        <input type="checkbox" :checked="selected" @change="emit('toggle-select', item.id)" />
+  <article class="plate" :class="[`plate--${mode}`, { 'is-selected': selected }]">
+    <div class="plate__frame" :style="frameStyle">
+      <button
+        class="plate__hit"
+        type="button"
+        :aria-label="`Open ${item.title || 'moment'}`"
+        @click="emit('open', item.id)"
+      >
+        <img
+          :src="item.thumbUrl"
+          :alt="item.title || 'Anime screenshot'"
+          loading="lazy"
+          class="plate__img"
+        />
+      </button>
+
+      <span class="plate__code">{{ catalogNo(item.id) }}</span>
+
+      <button
+        class="plate__fav"
+        type="button"
+        :aria-pressed="item.favourite"
+        :aria-label="item.favourite ? 'Remove from favourites' : 'Add to favourites'"
+        @click.stop="emit('toggle-favourite', item.id)"
+      >
+        <Heart :size="14" :fill="item.favourite ? 'currentColor' : 'none'" />
+      </button>
+
+      <label class="plate__select" @click.stop>
+        <input
+          type="checkbox"
+          :checked="selected"
+          @change="emit('toggle-select', item.id)"
+        />
+        <span class="sr-only">Select {{ item.title || 'moment' }}</span>
       </label>
-      <div v-if="mode === 'compact'" class="card__compact-title">{{ item.title || 'Untitled' }}</div>
+
+      <span v-if="mode === 'compact'" class="plate__overlay-title">
+        {{ item.title || 'Untitled' }}
+      </span>
     </div>
 
-    <div v-if="mode !== 'compact'" class="card__body" :class="{ 'is-collapsed': mode === 'grid' }">
-      <div class="card__chips">
-        <span class="chip chip--accent"><span class="chip__dot" />{{ seriesName(item.animeId) }}</span>
-        <span class="chip chip--neutral">{{ episodeLabel(item) }}</span>
+    <div v-if="mode !== 'compact'" class="plate__meta">
+      <div class="plate__row">
+        <span class="plate__series">{{ seriesName(item.animeId) }}</span>
+        <span class="plate__ep">{{ episodeNo(item.episodeId) }}</span>
       </div>
-      <h3 class="card__title">{{ item.title || 'Untitled' }}</h3>
-      <p class="card__sub">{{ item.notes || item.description || item.sceneTitle || '' }}</p>
-      <div class="card__tags">
+      <h3 class="plate__title">{{ item.title || 'Untitled' }}</h3>
+      <p v-if="mode === 'masonry' && subtitle" class="plate__sub">{{ subtitle }}</p>
+      <div v-if="mode === 'masonry' && item.tags.length" class="plate__tags">
         <span v-for="t in item.tags.slice(0, 4)" :key="t" class="tag">{{ t }}</span>
-        <span v-if="item.tags.length > 4" class="tag">+{{ item.tags.length - 4 }}</span>
       </div>
-      <div class="card__divider" />
-      <div class="card__meta">
-        <span class="meta-item"><Calendar :size="13" /> Added {{ timeAgo(item.uploadedAt) }}</span>
-        <span class="meta-sep" />
-        <span class="meta-item"><Users :size="13" /> By {{ item.uploadedBy === 'u1' ? 'You & Cousin' : 'Cousin' }}</span>
-        <span class="meta-spacer" />
-        <span class="meta-item meta-item--right"><ImageIcon :size="13" /> {{ item.width }} × {{ item.height }}</span>
-      </div>
-      <div class="card__divider" />
-      <div class="card__actions">
-        <button class="icon-btn" aria-label="Bookmark"><Bookmark :size="16" /></button>
-        <button class="icon-btn" aria-label="Share"><Share2 :size="16" /></button>
-        <button class="icon-btn" aria-label="Download"><Download :size="16" /></button>
+      <div class="plate__foot">
+        <span>{{ timeAgo(item.uploadedAt) }}</span>
+        <span v-if="dims" class="plate__dims">{{ dims }}</span>
       </div>
     </div>
   </article>
 </template>
 
 <script setup lang="ts">
-import { Heart, MoreHorizontal, Calendar, Users, ImageIcon, Bookmark, Share2, Download } from '@lucide/vue'
+import { computed } from 'vue'
+import { Heart } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
-import { api } from '~/services/api/client'
+import { catalogNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
+import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
-const props = defineProps<{ item: Screenshot; selected: boolean; mode?: 'masonry' | 'grid' | 'compact' }>()
-const emit = defineEmits<{ open: [id: string]; 'toggle-select': [id: string]; 'toggle-favourite': [id: string] }>()
+const props = defineProps<{
+  item: Screenshot
+  selected: boolean
+  mode?: 'masonry' | 'grid' | 'compact'
+}>()
 
-const seriesName = (id: string) => {
-  const a = ['Shadows of Edo', 'Neon Kowloon', 'The Last Garden', 'Glass Sky', 'Iron Season', 'Paper Moon']
-  const idx = ['a1','a2','a3','a4','a5','a6'].indexOf(id)
-  return idx >= 0 ? a[idx] : 'Series'
-}
+const emit = defineEmits<{
+  open: [id: string]
+  'toggle-select': [id: string]
+  'toggle-favourite': [id: string]
+}>()
 
-const episodeLabel = (s: Screenshot) => {
-  const n = (s.episodeId || '').split('-').pop() || '1'
-  return `S1 • E${n.padStart(2, '0')}`
-}
+const { seriesName } = useAnimeIndex()
 
-const timeAgo = (iso: string) => {
-  const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
-  if (days <= 0) return 'today'
-  if (days === 1) return '1 day ago'
-  if (days < 30) return `${days} days ago`
-  return new Date(iso).toLocaleDateString()
-}
+const subtitle = computed(
+  () => props.item.notes || props.item.description || props.item.sceneTitle || '',
+)
+const dims = computed(() => dimensions(props.item.width, props.item.height))
+
+// Reserve the true plate ratio in masonry so lazy images cannot reflow the column
+const frameStyle = computed(() => {
+  if (props.mode !== 'masonry') return undefined
+  const { width, height } = props.item
+  if (!width || !height) return undefined
+  return { aspectRatio: `${width} / ${height}` }
+})
 </script>
 
 <style scoped>
-.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); overflow: hidden; transition: transform 0.18s ease, box-shadow 0.18s ease; box-shadow: 0 4px 16px rgba(0,0,0,0.06); }
-[data-theme='dark'] .card { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02); }
-.card:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.18); }
-.card.is-grid .card__sub,
-.card.is-grid .card__actions { opacity: 0; max-height: 0; overflow: hidden; transition: opacity 0.18s, max-height 0.18s; }
-.card.is-grid:hover .card__sub,
-.card.is-grid:hover .card__actions { opacity: 1; max-height: 200px; }
-.card.is-selected { outline: 2px solid var(--accent); }
-.card__fig { position: relative; aspect-ratio: 16/9; overflow: hidden; background: var(--elevated); }
-.card__img { width: 100%; height: 100%; object-fit: cover; transition: filter 0.18s ease; }
-.card:hover .card__img { filter: brightness(1.04); }
-.card__vignette { position: absolute; inset: 0; background: linear-gradient(to top, rgba(0,0,0,0.35) 0%, transparent 40%); pointer-events: none; }
-.card__float { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; }
-.float-btn { width: 34px; height: 34px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.15); background: rgba(20,20,18,0.55); backdrop-filter: blur(8px); color: #fff; display: grid; place-items: center; cursor: pointer; transition: background 0.15s; }
-.float-btn:hover { background: rgba(20,20,18,0.75); }
-.float-btn.is-on { color: var(--accent); }
-.card__select { position: absolute; top: 10px; left: 10px; opacity: 0; transition: opacity 0.15s; }
-.card:hover .card__select { opacity: 1; }
-.card.is-selected .card__select { opacity: 1; }
-.card__compact-title { position: absolute; bottom: 10px; left: 12px; right: 12px; color: #fff; font-family: 'Newsreader', serif; font-size: 16px; font-weight: 500; text-shadow: 0 1px 4px rgba(0,0,0,0.6); }
-.card__body { padding: 20px 22px 22px; display: flex; flex-direction: column; gap: 10px; }
-.card__chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: var(--radius-pill); font-size: 12px; font-family: 'Inter', sans-serif; }
-.chip--accent { background: var(--accent); color: #f1efe8; }
-.chip__dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.7; }
-.chip--neutral { background: var(--elevated); color: var(--text-2); border: 1px solid var(--border); }
-.card__title { font-family: 'Newsreader', serif; font-size: 24px; font-weight: 500; margin: 0; letter-spacing: -0.01em; line-height: 1.2; }
-.card__sub { font-family: 'Newsreader', serif; font-size: 14px; color: var(--text-2); margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
-.card__tags { display: flex; gap: 6px; flex-wrap: wrap; }
-.tag { padding: 3px 10px; border-radius: var(--radius-pill); background: var(--elevated); color: var(--text-2); font-size: 11px; border: 1px solid var(--border); }
-.card__divider { height: 1px; background: var(--border); margin: 4px 0; }
-.card__meta { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
-.meta-item { display: inline-flex; align-items: center; gap: 5px; }
-.meta-sep { width: 1px; height: 12px; background: var(--border); }
-.meta-spacer { flex: 1; }
-.meta-item--right { margin-left: auto; }
-.card__actions { display: flex; gap: 8px; align-items: center; }
-.btn-primary { flex: 1; padding: 10px 16px; border-radius: var(--radius-pill); background: var(--accent); color: #f1efe8; border: none; font-size: 13px; font-weight: 500; cursor: pointer; font-family: 'Inter', sans-serif; }
-.btn-primary:hover { opacity: 0.92; }
-.icon-btn { width: 40px; height: 40px; border-radius: 50%; background: var(--elevated); border: 1px solid var(--border); color: var(--text-2); display: grid; place-items: center; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
-.icon-btn:hover { color: var(--text); border-color: var(--accent); }
+.plate {
+  min-width: 0;
+}
+.plate__frame {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  transition: border-color var(--dur-2) var(--ease);
+}
+.plate:hover .plate__frame {
+  border-color: var(--line-strong);
+}
+.plate.is-selected .plate__frame {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.plate__hit {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+.plate__img {
+  width: 100%;
+  display: block;
+}
+.plate--masonry .plate__hit,
+.plate--masonry .plate__img {
+  height: 100%;
+}
+.plate--masonry .plate__img {
+  object-fit: cover;
+}
+.plate--grid .plate__frame {
+  aspect-ratio: 4 / 3;
+}
+.plate--grid .plate__hit,
+.plate--grid .plate__img {
+  height: 100%;
+}
+.plate--grid .plate__img {
+  object-fit: cover;
+}
+.plate--compact .plate__frame {
+  aspect-ratio: 16 / 10;
+}
+.plate--compact .plate__hit,
+.plate--compact .plate__img {
+  height: 100%;
+}
+.plate--compact .plate__img {
+  object-fit: cover;
+}
 
-@media (max-width: 767px) {
-  .card__body { padding: 16px; }
-  .card__title { font-size: 20px; }
-  .card__meta { font-size: 11px; }
+.plate__code {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 2px 6px;
+  border-radius: var(--r-1);
+  background: rgba(20, 21, 17, 0.72);
+  color: #ece7da;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.plate__fav {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--r-2);
+  background: rgba(20, 21, 17, 0.62);
+  color: #ece7da;
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity var(--dur-2) var(--ease),
+    background-color var(--dur-2) var(--ease),
+    color var(--dur-2) var(--ease);
+}
+.plate__fav:hover {
+  background: rgba(20, 21, 17, 0.85);
+}
+.plate__fav[aria-pressed='true'] {
+  color: var(--accent);
+  opacity: 1;
+}
+.plate:hover .plate__fav,
+.plate__fav:focus-visible {
+  opacity: 1;
+}
+.plate__select {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-1);
+  background: rgba(20, 21, 17, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+.plate__select input {
+  width: 13px;
+  height: 13px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.plate:hover .plate__select,
+.plate.is-selected .plate__select,
+.plate__select:focus-within {
+  opacity: 1;
+}
+.plate__overlay-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  padding: 24px 10px 8px;
+  background: linear-gradient(to top, rgba(16, 17, 14, 0.78), transparent);
+  color: #f2eee3;
+  font-family: var(--font-display);
+  font-size: 14px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.plate__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 2px 0;
+}
+.plate__row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.plate__series {
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plate__ep {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.plate__title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plate--grid .plate__title {
+  font-size: 16px;
+  line-height: 20px;
+}
+.plate__sub {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plate__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+.plate__foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.plate__dims {
+  white-space: nowrap;
+}
+
+@media (hover: none) {
+  .plate__fav,
+  .plate__select {
+    opacity: 1;
+  }
+  .plate__fav {
+    width: 36px;
+    height: 36px;
+  }
+  .plate__select {
+    width: 28px;
+    height: 28px;
+  }
 }
 </style>

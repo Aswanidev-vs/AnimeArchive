@@ -16,18 +16,18 @@ Preserve the moments. Organise the memories. Revisit the frames.
 ## Getting started
 
 ```bash
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 Open http://localhost:3000.
 
 ## Scripts
 
-- `npm run dev` — development server
-- `npm run build` — production build
-- `npm run preview` — preview production build
-- `npm run typecheck` — TypeScript check
+- `bun run dev` — development server
+- `bun run build` — production build
+- `bun run preview` — preview production build
+- `bun run typecheck` — TypeScript check
 
 ## Features
 

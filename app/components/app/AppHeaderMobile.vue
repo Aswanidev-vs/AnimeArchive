@@ -1,30 +1,157 @@
 <template>
   <header class="mheader">
-    <button class="mheader__burger" @click="open = true" aria-label="Open menu"><Menu :size="20" /></button>
-    <img src="/logo.png" alt="AnimeArchive" class="mheader__mark" />
-    <div class="mheader__title">AnimeArchive</div>
+    <button class="mheader__btn" type="button" aria-label="Open menu" :aria-expanded="open" @click="open = true">
+      <Menu :size="18" />
+    </button>
+    <NuxtLink to="/" class="mheader__brand">
+      <img src="/logo.png" alt="" class="mheader__mark" />
+      <span class="mheader__title">AnimeArchive</span>
+    </NuxtLink>
     <ThemeSwitcher />
   </header>
+
   <Teleport to="body">
-    <div v-if="open" class="drawer-backdrop" @click="open = false">
-      <aside class="drawer" @click.stop>
-        <AppSidebar />
-      </aside>
-    </div>
+    <Transition name="drawer">
+      <div v-if="open" class="drawer-backdrop" @click="close" @keydown.esc="close">
+        <aside class="drawer" role="dialog" aria-modal="true" aria-label="Menu" @click.stop>
+          <button ref="closeBtn" class="drawer__close" type="button" aria-label="Close menu" @click="close">
+            <X :size="16" />
+          </button>
+          <AppSidebar expanded />
+        </aside>
+      </div>
+    </Transition>
   </Teleport>
 </template>
+
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Menu } from '@lucide/vue'
+import { nextTick, onUnmounted, ref, watch } from 'vue'
+import { Menu, X } from '@lucide/vue'
+
 const open = ref(false)
+const closeBtn = ref<HTMLButtonElement | null>(null)
+
+const close = () => {
+  open.value = false
+}
+
+watch(open, async (isOpen) => {
+  if (import.meta.client) document.body.classList.toggle('is-locked', isOpen)
+  if (isOpen) {
+    await nextTick()
+    closeBtn.value?.focus()
+  }
+})
+
+onUnmounted(() => {
+  if (import.meta.client) document.body.classList.remove('is-locked')
+})
 </script>
+
 <style scoped>
-.mheader { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg); position: sticky; top: 0; z-index: 20; }
-.mheader__burger { background: transparent; border: none; color: var(--text); cursor: pointer; padding: 4px; }
-.mheader__mark { width: 26px; height: 26px; object-fit: contain; border-radius: 2px; }
-.mheader__title { font-family: 'Newsreader', serif; font-size: 15px; font-weight: 600; flex: 1; }
-@media (min-width: 768px) { .mheader { display: none; } }
-.drawer-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 40; }
-.drawer { position: fixed; top: 0; left: 0; bottom: 0; width: 260px; background: var(--surface); z-index: 41; overflow-y: auto; }
-.drawer :deep(.sidebar) { height: 100%; border-right: none; position: static; }
+.mheader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  position: sticky;
+  top: 0;
+  z-index: var(--z-header);
+}
+@media (min-width: 768px) {
+  .mheader {
+    display: none;
+  }
+}
+.mheader__btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: var(--r-3);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.mheader__btn:hover {
+  background: var(--elevated);
+  color: var(--text);
+}
+.mheader__brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.mheader__mark {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  border-radius: var(--r-1);
+}
+.mheader__title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer);
+  background: rgba(0, 0, 0, 0.55);
+}
+.drawer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: min(280px, 85vw);
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  z-index: calc(var(--z-drawer) + 1);
+}
+.drawer__close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+}
+.drawer :deep(.sidebar) {
+  height: 100%;
+  border-right: none;
+  position: static;
+  padding-top: 56px;
+}
+.drawer-enter-active,
+.drawer-leave-active {
+  transition: opacity var(--dur-2) var(--ease);
+}
+.drawer-enter-active .drawer,
+.drawer-leave-active .drawer {
+  transition: transform var(--dur-3) var(--ease);
+}
+.drawer-enter-from,
+.drawer-leave-to {
+  opacity: 0;
+}
+.drawer-enter-from .drawer,
+.drawer-leave-to .drawer {
+  transform: translateX(-12px);
+}
 </style>

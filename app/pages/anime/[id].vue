@@ -1,24 +1,51 @@
 <template>
-  <div v-if="anime" class="anime-detail">
-    <div class="anime-detail__hero">
-      <img :src="anime.coverUrl" :alt="anime.title" class="anime-detail__cover" />
-      <div>
+  <div v-if="anime" class="detail">
+    <div class="detail__hero">
+      <div class="detail__cover">
+        <img :src="anime.coverUrl" :alt="anime.title" />
+        <span class="detail__code">{{ animeNo(anime.id) }}</span>
+      </div>
+      <div class="detail__lead">
+        <p class="page-kicker">Index / Anime</p>
         <h1 class="page-title">{{ anime.title }}</h1>
-        <p class="page-sub">{{ anime.altTitle }}</p>
-        <p class="anime-detail__desc">{{ anime.description }}</p>
-        <div class="anime-detail__stats">
-          <span>{{ anime.screenshotCount }} screenshots</span>
-          <span>{{ anime.episodeCount }} episodes</span>
+        <p v-if="anime.altTitle" class="detail__alt">{{ anime.altTitle }}</p>
+        <p v-if="anime.description" class="detail__desc">{{ anime.description }}</p>
+        <div class="detail__stats">
+          <span><b>{{ anime.screenshotCount }}</b> frames</span>
+          <span><b>{{ anime.episodeCount }}</b> episodes</span>
+          <span v-if="anime.favourite" class="detail__fav">
+            <Heart :size="12" fill="currentColor" /> Favourite
+          </span>
         </div>
       </div>
     </div>
-    <div class="episode-tabs">
-      <button class="episode-tab" :class="{ 'is-on': !activeEpisode }" @click="activeEpisode = null">All</button>
-      <button v-for="e in episodes" :key="e.id" class="episode-tab" :class="{ 'is-on': activeEpisode === e.id }" @click="activeEpisode = e.id">
-        Ep {{ e.number }}{{ e.title ? ' · ' + e.title : '' }}
-      </button>
+
+    <div class="reels">
+      <span class="reels__label">Reels</span>
+      <div class="reels__list" role="group" aria-label="Filter by episode">
+        <button class="reel" type="button" :class="{ 'is-on': !activeEpisode }" :aria-pressed="!activeEpisode" @click="activeEpisode = null">
+          All
+        </button>
+        <button
+          v-for="e in episodes"
+          :key="e.id"
+          class="reel"
+          type="button"
+          :class="{ 'is-on': activeEpisode === e.id }"
+          :aria-pressed="activeEpisode === e.id"
+          @click="activeEpisode = e.id"
+        >
+          <span class="reel__no">E{{ String(e.number).padStart(2, '0') }}</span>
+          <span v-if="e.title" class="reel__title">{{ e.title }}</span>
+        </button>
+      </div>
     </div>
-    <h3 class="section-title">Screenshots</h3>
+
+    <div class="section-head">
+      <h2 class="section-title">Frames</h2>
+      <span class="code">{{ filteredShots.length }} shown</span>
+    </div>
+
     <GalleryGrid
       :items="filteredShots"
       :loading="loading"
@@ -28,13 +55,26 @@
     />
     <ImageViewer v-if="viewerOpen" :items="filteredShots" :start-id="viewerStart" @close="viewerOpen = false" />
   </div>
+
+  <div v-else-if="!loading" class="missing">
+    <EmptyState title="Series not found" description="This entry is not in the index.">
+      <NuxtLink to="/anime" class="btn btn--sm">Back to the library</NuxtLink>
+    </EmptyState>
+  </div>
+
+  <div v-else class="detail-loading">
+    <LoadingSkeleton aspect-ratio="3 / 1" />
+  </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { Heart } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { Anime, Screenshot, Episode } from '~/services/api/types'
+import { animeNo } from '~/utils/catalog'
+
 const route = useRoute()
 const anime = ref<Anime | null>(null)
 const shots = ref<Screenshot[]>([])
@@ -43,8 +83,15 @@ const loading = ref(true)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
-const filteredShots = computed(() => activeEpisode.value ? shots.value.filter((s) => s.episodeId === activeEpisode.value) : shots.value)
-const openViewer = (id: string) => { viewerStart.value = id; viewerOpen.value = true }
+
+const filteredShots = computed(() =>
+  activeEpisode.value ? shots.value.filter((s) => s.episodeId === activeEpisode.value) : shots.value,
+)
+const openViewer = (id: string) => {
+  viewerStart.value = id
+  viewerOpen.value = true
+}
+
 onMounted(async () => {
   const id = route.params.id as string
   anime.value = await api.getAnime(id)
@@ -55,16 +102,142 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.anime-detail { display: flex; flex-direction: column; gap: 24px; }
-.anime-detail__hero { display: grid; grid-template-columns: 200px 1fr; gap: 24px; align-items: start; }
-.anime-detail__cover { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: 12px; }
-.anime-detail__desc { color: var(--text-secondary); margin: 12px 0; font-size: 14px; }
-.anime-detail__stats { display: flex; gap: 16px; font-size: 12px; color: var(--text-muted); }
-.page-title { font-family: 'Newsreader', serif; font-size: 32px; margin: 0; }
-.page-sub { color: var(--text-muted); margin: 4px 0 0; font-size: 13px; }
-.section-title { font-family: 'Newsreader', serif; font-size: 22px; margin: 8px 0 0; }
-.episode-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
-.episode-tab { padding: 6px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; cursor: pointer; }
-.episode-tab.is-on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
-@media (max-width: 767px) { .anime-detail__hero { grid-template-columns: 1fr; } .anime-detail__cover { max-width: 200px; } }
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.detail__hero {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.detail__cover {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  overflow: hidden;
+  background: var(--elevated);
+}
+.detail__cover img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+}
+.detail__code {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 6px;
+  border-radius: var(--r-1);
+  background: rgba(20, 21, 17, 0.72);
+  color: #ece7da;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+}
+.detail__lead {
+  min-width: 0;
+}
+.detail__alt {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+.detail__desc {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 22px;
+  max-width: 60ch;
+  margin-top: 12px;
+}
+.detail__stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.detail__stats b {
+  font-weight: 500;
+  color: var(--text-2);
+}
+.detail__fav {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent);
+}
+.reels {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.reels__label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.reels__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.reel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.reel:hover {
+  background: var(--elevated);
+  color: var(--text);
+}
+.reel.is-on {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.reel__no {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.reel.is-on .reel__no {
+  color: var(--accent);
+}
+.missing,
+.detail-loading {
+  border: 1px dashed var(--line);
+  border-radius: var(--r-4);
+}
+@media (max-width: 767px) {
+  .detail__hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .detail__cover {
+    max-width: 160px;
+  }
+}
 </style>

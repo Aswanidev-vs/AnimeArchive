@@ -1,57 +1,106 @@
-:root {
-  --bg: #171816;
-  --surface: #242520;
-  --elevated: #2d2e28;
-  --text: #e8e3d6;
-  --text-2: #aaa79b;
-  --text-muted: #77766d;
-  --accent: #c16a49;
-  --secondary: #89947a;
-  --border: #393a32;
+/* AnimeArchive design tokens
+   Direction: Sakura & Twilight. Organic, rounded, calm studio surfaces
+   with Plus Jakarta Sans display/UI and JetBrains Mono metadata. */
 
-  --radius-card: 22px;
-  --radius-pill: 999px;
-  --radius-btn: 12px;
+:root {
+  /* Surfaces: deep twilight slate-indigo */
+  --bg: #12131a;
+  --surface: #191b24;
+  --elevated: #222531;
+  --raised: #2b2f3e;
+
+  /* Text roles */
+  --text: #f4f3f8;
+  --text-2: #b8bac9;
+  --text-muted: #7e8296;
+
+  /* Accent & semantic */
+  --accent: #ff758f;
+  --accent-strong: #ff8fa3;
+  --accent-soft: rgba(255, 117, 143, 0.14);
+  --accent-ink: #12131a;
+  --secondary: #7c83fd;
+  --sage: #7c83fd;
+  --positive: #52d196;
+  --warning: #f5b74f;
+  --danger: #f26b6b;
+  --info: #63b3ed;
+
+  /* Lines */
+  --line: rgba(244, 243, 248, 0.08);
+  --line-strong: rgba(244, 243, 248, 0.16);
+
+  /* Compatibility aliases */
+  --border: var(--line);
+  --surface-elevated: var(--elevated);
+  --text-secondary: var(--text-2);
+
+  /* Radii: organic nested squircles */
+  --r-1: 8px;
+  --r-2: 12px;
+  --r-3: 16px;
+  --r-4: 20px;
+  --r-5: 24px;
+  --r-pill: 9999px;
+  --radius-card: var(--r-5);
+  --radius-btn: var(--r-pill);
+  --radius-pill: var(--r-pill);
+
+  /* Shadows */
+  --shadow-sm: 0 2px 8px -2px rgba(0, 0, 0, 0.18);
+  --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 20px 48px -8px rgba(0, 0, 0, 0.40);
+  --shadow-glow: 0 0 0 4px var(--accent-soft);
+
+  /* Type */
+  --font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
+
+  /* Motion: one curve */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-1: 140ms;
+  --dur-2: 200ms;
+  --dur-3: 280ms;
+  --dur-4: 420ms;
+
+  /* Layers */
+  --z-header: 20;
+  --z-nav: 30;
+  --z-drawer: 40;
+  --z-viewer: 50;
+  --z-modal: 60;
 
   color-scheme: dark;
-  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 [data-theme='light'] {
-  --bg: #f1efe8;
+  --bg: #faf8f5;
   --surface: #ffffff;
-  --elevated: #e8e5dc;
-  --text: #282925;
-  --text-2: #77776d;
-  --text-muted: #9a9890;
-  --accent: #ae583a;
-  --secondary: #5f6f52;
-  --border: #d9d6cc;
+  --elevated: #f2efe9;
+  --raised: #e8e3da;
+
+  --text: #1c1d24;
+  --text-2: #545766;
+  --text-muted: #848798;
+
+  --accent: #e04f6d;
+  --accent-strong: #c93b59;
+  --accent-soft: rgba(224, 79, 109, 0.1);
+  --accent-ink: #ffffff;
+  --secondary: #5b63d3;
+  --sage: #5b63d3;
+  --positive: #1e9e63;
+  --warning: #c78214;
+  --danger: #d13b3b;
+  --info: #2b7cb8;
+
+  --line: rgba(28, 29, 36, 0.08);
+  --line-strong: rgba(28, 29, 36, 0.16);
+
+  --shadow-sm: 0 2px 8px -2px rgba(28, 29, 36, 0.06);
+  --shadow-md: 0 8px 24px -4px rgba(28, 29, 36, 0.10);
+  --shadow-lg: 0 20px 48px -8px rgba(28, 29, 36, 0.16);
 
   color-scheme: light;
-}
-
-* { box-sizing: border-box; }
-
-html, body {
-  margin: 0;
-  padding: 0;
-  background: var(--bg);
-  color: var(--text);
-  font-family: 'Inter', sans-serif;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-::selection { background: var(--accent); color: var(--bg); }
-
-@keyframes shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
-}
-.shimmer {
-  background: linear-gradient(90deg, var(--elevated) 0%, var(--surface) 50%, var(--elevated) 100%);
-  background-size: 200% 100%;
-  animation: shimmer 1.6s ease-in-out infinite;
 }

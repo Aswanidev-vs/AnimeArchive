@@ -21,19 +21,39 @@ onMounted(init)
 <style scoped>
 .app-shell {
   display: grid;
-  grid-template-columns: 220px 1fr;
+  grid-template-columns: 240px minmax(0, 1fr);
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
 }
-.app-shell.is-collapsed { grid-template-columns: 64px 1fr; }
-.app-shell__sidebar { display: none; }
-.app-shell__content { padding: 24px; max-width: 1400px; margin: 0 auto; width: 100%; }
+.app-shell.is-collapsed {
+  grid-template-columns: 64px minmax(0, 1fr);
+}
+.app-shell__sidebar {
+  display: none;
+}
+.app-shell__main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.app-shell__content {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 24px 32px 48px;
+}
 @media (min-width: 768px) {
-  .app-shell__sidebar { display: block; }
+  .app-shell__sidebar {
+    display: block;
+  }
 }
 @media (max-width: 767px) {
-  .app-shell { grid-template-columns: 1fr; }
-  .app-shell__content { padding: 16px; padding-bottom: 80px; }
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell__content {
+    padding: 16px 16px 88px;
+  }
 }
 </style>

@@ -19,5 +19,14 @@
   "devDependencies": {
     "typescript": "^6.0.3",
     "vue-tsc": "^3.3.14"
+  },
+  "overrides": {
+    "tar": "8.0.2",
+    "glob": "14.0.6",
+    "cross-spawn": "7.1.1",
+    "minimatch": "11.0.8",
+    "ws": "8.23.0",
+    "node-forge": "1.4.4",
+    "terser": "5.51.3"
   }
 }
