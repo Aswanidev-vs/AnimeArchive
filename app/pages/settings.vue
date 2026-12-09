@@ -57,10 +57,6 @@
           </div>
           <div class="rows">
             <div class="row">
-              <span class="row__key">Provider</span>
-              <span class="row__val">{{ storage.provider }}</span>
-            </div>
-            <div class="row">
               <span class="row__key">Status</span>
               <span class="row__val row__val--inline">
                 <span class="dot" :class="{ 'dot--off': !storage.connected }" />
@@ -192,14 +188,16 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 .storage__bar {
-  height: 4px;
-  background: var(--line);
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
   overflow: hidden;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 .storage__fill {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--accent);
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease);
@@ -230,13 +228,15 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 .volume__bar {
-  height: 2px;
-  background: var(--line);
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
   overflow: hidden;
 }
 .volume__fill {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--text-2);
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease);
