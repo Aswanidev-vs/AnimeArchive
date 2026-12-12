@@ -151,4 +151,12 @@ alt title, and collection name; results capped at 20 and typed as
 - Search results for screenshots navigate to `/gallery`, not to a specific
   frame; collection results go to `/collections`. No `tag` results are produced.
 - `Screenshot.viewedAt` and `Tag` are modelled but unused.
+- **Upload silently drops the episode.** `upload.vue` collects
+  `metadata.episodeNumber`, but `upload()` in `client.ts` reads
+  `metadata.episodeId` (`client.ts:67`), so every uploaded frame gets
+  `episodeId: undefined` and never appears in an episode reel on
+  `/anime/[id]`. The form's numbered field does not match the id-based model.
+- **Dialogs do not trap Tab.** `AppModal` focuses the first control on open and
+  closes on Escape; `SearchCommand` handles arrows/Enter/Escape. Neither
+  contains focus, so Tab walks into the page behind an open dialog.
 - No test suite, no CI configuration, no versioned releases.

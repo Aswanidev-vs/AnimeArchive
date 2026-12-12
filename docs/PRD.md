@@ -52,7 +52,8 @@ who added it.
 
 **Capture**
 - As Haruki, I drop 20 screenshots onto the upload page, set the series and
-  episode per file, tag them, and upload in one pass.
+  episode per file, tag them, and upload in one pass. (The episode field is
+  collected but not yet persisted — see **Current Status**.)
 - As Miyu, I add a single frame from a scene I just watched, with a note about
   why it matters.
 
@@ -90,8 +91,10 @@ who added it.
   show no total by design.
 - Swapping the mock API for a real backend requires changes to
   `app/services/api/client.ts` only — no component edits.
-- The interface is fully keyboard-operable: search, viewer navigation, zoom,
-  favourite, and every dialog trap/escape correctly.
+- The primary flows are keyboard-operable — search (Ctrl/Cmd+K, arrows, Enter),
+  viewer paging, zoom, favourite, and Escape to dismiss every dialog. Focus is
+  **not** trapped inside dialogs yet: Tab can reach the page behind an open
+  modal or search palette (see `ARCHITECTURE.md` → Known constraints).
 - Dark and light themes are driven by tokens only; no component hardcodes a
   colour outside `tokens.css` _(inferred: verified in shared CSS, not audited
   exhaustively)_.
@@ -101,4 +104,6 @@ who added it.
 ## Current Status (2026-12-12)
 
 Front-end complete against mock data. No persistence, no auth, no real upload
-transport. See `ARCHITECTURE.md` → Known constraints and `timeline.md`.
+transport. Two defects are known and unfixed: uploaded frames lose their episode
+selection, and dialogs do not trap Tab focus. Both are written up in
+`ARCHITECTURE.md` → Known constraints; progress is in `timeline.md`.
