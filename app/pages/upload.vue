@@ -54,7 +54,14 @@
           </label>
           <label class="queue__field">
             <span class="queue__label">Episode</span>
-            <input v-model.number="item.metadata.episodeNumber" type="number" min="1" class="field" placeholder="1" />
+            <input
+              v-model.number="item.metadata.episodeNumber"
+              type="number"
+              min="1"
+              :max="episodeMax(item.metadata.animeId)"
+              class="field"
+              placeholder="1"
+            />
           </label>
           <label class="queue__field">
             <span class="queue__label">Tags</span>
@@ -102,6 +109,11 @@ const successCount = ref(0)
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
+
+// The form cannot know a series' episode count on its own, so cap the field at
+// the selected series' real count rather than letting an unreachable reel be typed.
+const episodeMax = (animeId?: string) =>
+  animeList.value.find((a) => a.id === animeId)?.episodeCount ?? 1
 
 const pick = () => fileInput.value?.click()
 
