@@ -23,3 +23,12 @@ logs
 .env.*
 !.env.example
 .mimocode/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local database
+*.sqlite3
+*.sqlite3-journal
