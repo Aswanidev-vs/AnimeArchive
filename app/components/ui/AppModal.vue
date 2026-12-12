@@ -9,6 +9,7 @@
         :aria-label="title"
         @click.self="emit('close')"
         @keydown.esc.stop="emit('close')"
+        @keydown="trapTab"
       >
         <div ref="panel" class="modal__panel">
           <header class="modal__head">
@@ -39,6 +40,24 @@ import { X } from '@lucide/vue'
 const props = defineProps<{ open: boolean; title: string; kicker?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+const trapTab = (e: KeyboardEvent) => {
+  if (e.key !== 'Tab') return
+  const nodes = panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE)
+  if (!nodes?.length) return
+  const first = nodes[0]!
+  const last = nodes[nodes.length - 1]!
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
+}
 
 const lock = (on: boolean) => {
   if (import.meta.client) document.body.classList.toggle('is-locked', on)

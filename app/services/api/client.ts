@@ -61,10 +61,17 @@ export const api: ApiClient = {
     return { ...s }
   },
   async upload(item) {
+    const animeId = (item.metadata.animeId as string) || anime[0]!.id
+    // The form collects an episode number; resolve it against the series' own
+    // episodes so a frame can only be filed under a reel that actually exists.
+    const episodeNumber = Number(item.metadata.episodeNumber)
+    const episodeId =
+      (item.metadata.episodeId as string | undefined) ||
+      EPISODES.find((e) => e.animeId === animeId && e.number === episodeNumber)?.id
     const newShot: Screenshot = {
       id: `s${Date.now()}`,
-      animeId: (item.metadata.animeId as string) || anime[0]!.id,
-      episodeId: item.metadata.episodeId as string | undefined,
+      animeId,
+      episodeId,
       title: item.metadata.title as string | undefined,
       sceneTitle: item.metadata.sceneTitle as string | undefined,
       characters: (item.metadata.characters as string[]) ?? [],
