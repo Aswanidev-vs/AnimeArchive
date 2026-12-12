@@ -9,8 +9,9 @@
         aria-label="Search the archive"
         @click.self="close"
         @keydown.esc.stop="close"
+        @keydown="trapTab"
       >
-        <div class="search__panel">
+        <div ref="panel" class="search__panel">
           <div class="search__field">
             <Search :size="16" />
             <input
@@ -76,6 +77,7 @@ const q = ref('')
 const results = ref<SearchResult[]>([])
 const active = ref(0)
 const input = ref<HTMLInputElement | null>(null)
+const panel = ref<HTMLElement | null>(null)
 const router = useRouter()
 
 const close = () => {
@@ -87,6 +89,24 @@ const close = () => {
 
 const openSearch = () => {
   open.value = true
+}
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+const trapTab = (e: KeyboardEvent) => {
+  if (e.key !== 'Tab') return
+  const nodes = panel.value?.querySelectorAll<HTMLElement>(FOCUSABLE)
+  if (!nodes?.length) return
+  const first = nodes[0]!
+  const last = nodes[nodes.length - 1]!
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault()
+    last.focus()
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault()
+    first.focus()
+  }
 }
 
 const go = (r: SearchResult) => {
