@@ -83,8 +83,11 @@ who added it.
 
 - A frame captured in 2025 can be found again from a single search box using
   only a character name or a tag.
-- Every screen shows a catalogue code and a frame count, so the archive always
-  reads as indexed rather than as a feed.
+- Every archived record carries a catalogue code (`AA-`, `AN-`, `CL-`) — frame
+  plates, series cards, collection shelves, the viewer and search results — and
+  every browsing page states its total count, so the archive reads as indexed
+  rather than as a feed. Recently added (fixed at twelve), Upload and Settings
+  show no total by design.
 - Swapping the mock API for a real backend requires changes to
   `app/services/api/client.ts` only — no component edits.
 - The interface is fully keyboard-operable: search, viewer navigation, zoom,
