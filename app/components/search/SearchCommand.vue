@@ -140,11 +140,20 @@ watch(q, async (value) => {
   results.value = await api.search(value)
 })
 
+let returnFocus: HTMLElement | null = null
+
 watch(open, async (isOpen) => {
   document.body.classList.toggle('is-locked', isOpen)
   if (isOpen) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     await nextTick()
     input.value?.focus()
+  } else {
+    // Hand focus back to whatever opened the palette. Otherwise closing from
+    // inside another dialog strands focus on body, where that dialog's Tab trap
+    // can no longer see it and the next Tab moves behind the open modal.
+    returnFocus?.focus()
+    returnFocus = null
   }
 })
 
