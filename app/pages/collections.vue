@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Collections"
       title="Collections"
-      :description="`${collections.length} shelves of moments`"
+      :description="`${collections.length} shelves of cuts`"
     >
       <template #actions>
         <button class="btn btn--primary" @click="showCreate = true">
@@ -63,7 +63,7 @@
       title="Delete collection"
       :description="
         deleteTarget
-          ? `“${deleteTarget.name}” will be removed. Its ${deleteTarget.screenshotIds.length} frames stay in the archive.`
+          ? `“${deleteTarget.name}” will be removed. Its ${deleteTarget.screenshotIds.length} cuts stay in the archive.`
           : ''
       "
       confirm-label="Delete"
@@ -134,8 +134,8 @@ onMounted(async () => {
   gap: 6px;
 }
 .form-label {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
 }

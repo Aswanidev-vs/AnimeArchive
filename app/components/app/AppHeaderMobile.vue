@@ -30,6 +30,7 @@ import { Menu, X } from '@lucide/vue'
 
 const open = ref(false)
 const closeBtn = ref<HTMLButtonElement | null>(null)
+let opener: HTMLElement | null = null
 
 const close = () => {
   open.value = false
@@ -38,8 +39,12 @@ const close = () => {
 watch(open, async (isOpen) => {
   if (import.meta.client) document.body.classList.toggle('is-locked', isOpen)
   if (isOpen) {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
     await nextTick()
     closeBtn.value?.focus()
+  } else {
+    opener?.focus()
+    opener = null
   }
 })
 
@@ -56,7 +61,7 @@ onUnmounted(() => {
   height: 52px;
   padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--surface);
   position: sticky;
   top: 0;
   z-index: var(--z-header);
@@ -69,8 +74,9 @@ onUnmounted(() => {
 .mheader__btn {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  margin-left: -8px;
   border: none;
   border-radius: var(--r-3);
   background: transparent;
@@ -96,15 +102,15 @@ onUnmounted(() => {
 }
 .mheader__title {
   font-family: var(--font-display);
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: 0;
 }
 .drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer);
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim);
 }
 .drawer {
   position: fixed;
@@ -124,8 +130,8 @@ onUnmounted(() => {
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border: 1px solid var(--line);
   border-radius: var(--r-3);
   background: var(--surface);

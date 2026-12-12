@@ -121,9 +121,9 @@ const openDd = ref<string | null>(null)
 const root = ref<HTMLElement | null>(null)
 
 const modes = [
-  { value: 'masonry', label: 'Masonry', icon: Columns3 },
+  { value: 'masonry', label: 'Panels', icon: Columns3 },
   { value: 'grid', label: 'Grid', icon: LayoutGrid },
-  { value: 'compact', label: 'Compact', icon: Rows3 },
+  { value: 'compact', label: 'Strip', icon: Rows3 },
 ]
 
 const selectedAnimeLabel = computed(() => {
@@ -194,13 +194,14 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 10px;
+  height: 38px;
+  padding: 0 14px;
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  background: transparent;
+  border-radius: var(--r-pill);
+  background: var(--elevated);
   color: var(--text);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease),
@@ -215,8 +216,8 @@ onUnmounted(() => {
   border-color: var(--line-strong);
 }
 .filter__key {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 .filter__value {
@@ -234,8 +235,9 @@ onUnmounted(() => {
   transform: rotate(180deg);
 }
 .filter--toggle.is-on {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
 }
 .filter--clear {
   color: var(--text-muted);
@@ -252,9 +254,9 @@ onUnmounted(() => {
   padding: 4px;
   background: var(--raised);
   border: 1px solid var(--line-strong);
-  border-radius: var(--r-4);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.28);
-  animation: fade-rise var(--dur-2) var(--ease);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-lg);
+  animation: fade-in var(--dur-2) var(--ease);
 }
 .dd__item {
   display: flex;
@@ -289,7 +291,7 @@ onUnmounted(() => {
 .dd__count {
   margin-left: auto;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -299,13 +301,14 @@ onUnmounted(() => {
   padding: 2px;
   margin-left: auto;
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
 }
 .seg__btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 26px;
+  width: 34px;
+  height: 30px;
   border: none;
   border-radius: var(--r-2);
   background: transparent;
@@ -321,6 +324,15 @@ onUnmounted(() => {
 .seg__btn.is-on {
   background: var(--elevated);
   color: var(--text);
+}
+@media (hover: none) {
+  .filter {
+    min-height: 44px;
+  }
+  .seg__btn {
+    width: 44px;
+    height: 38px;
+  }
 }
 @media (max-width: 767px) {
   .seg {

@@ -1,28 +1,20 @@
 <template>
   <aside class="sidebar" :class="{ 'is-collapsed': isCollapsed }">
-    <div class="sidebar__brand">
-      <NuxtLink to="/" class="sidebar__brand-link" aria-label="AnimeArchive home">
-        <img src="/logo.png" alt="" class="sidebar__mark" />
-        <span v-if="!isCollapsed" class="sidebar__brand-text">
-          <span class="sidebar__name">AnimeArchive</span>
-          <span class="sidebar__tag">Private archive</span>
-        </span>
-      </NuxtLink>
-      <button
-        v-if="!expanded"
-        class="sidebar__collapse"
-        type="button"
-        :aria-label="isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-        :aria-expanded="!isCollapsed"
-        @click="toggle"
-      >
-        <PanelLeft :size="16" />
-      </button>
-    </div>
+    <button
+      v-if="!expanded"
+      class="sidebar__collapse"
+      type="button"
+      :aria-label="isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'"
+      :aria-expanded="!isCollapsed"
+      @click="toggle"
+    >
+      <PanelLeft :size="16" />
+      <span v-if="!isCollapsed">Collapse</span>
+    </button>
 
     <nav class="sidebar__nav" aria-label="Archive">
       <div class="nav-group">
-        <p v-if="!isCollapsed" class="nav-label">Archive</p>
+        <p v-if="!isCollapsed" class="nav-label">Browse</p>
         <NuxtLink
           v-for="item in primaryNav"
           :key="item.to"
@@ -31,13 +23,13 @@
           :class="{ 'is-active': isActive(item.to) }"
           :title="isCollapsed ? item.label : undefined"
         >
-          <component :is="item.icon" :size="16" />
+          <component :is="item.icon" :size="18" />
           <span v-if="!isCollapsed" class="nav-link__label">{{ item.label }}</span>
         </NuxtLink>
       </div>
 
       <div class="nav-group">
-        <p v-if="!isCollapsed" class="nav-label">Index</p>
+        <p v-if="!isCollapsed" class="nav-label">Your archive</p>
         <NuxtLink
           v-for="item in indexNav"
           :key="item.to"
@@ -46,8 +38,9 @@
           :class="{ 'is-active': isActive(item.to) }"
           :title="isCollapsed ? item.label : undefined"
         >
-          <component :is="item.icon" :size="16" />
+          <component :is="item.icon" :size="18" />
           <span v-if="!isCollapsed" class="nav-link__label">{{ item.label }}</span>
+          <span v-if="!isCollapsed && item.to === '/favourites' && favCount" class="nav-link__count">{{ favCount }}</span>
         </NuxtLink>
       </div>
 
@@ -59,7 +52,7 @@
           to="/collections"
           class="shelf-link"
         >
-          <FolderKanban :size="14" />
+          <FolderKanban :size="15" />
           <span class="shelf-link__label">{{ c.name }}</span>
           <span class="shelf-link__count">{{ c.screenshotIds.length }}</span>
         </NuxtLink>
@@ -69,7 +62,7 @@
           :to="`/anime/${a.id}`"
           class="shelf-link"
         >
-          <Library :size="14" />
+          <Library :size="15" />
           <span class="shelf-link__label">{{ a.title }}</span>
           <span class="shelf-link__count">{{ a.screenshotCount }}</span>
         </NuxtLink>
@@ -79,7 +72,7 @@
     <div class="sidebar__foot">
       <div v-if="!isCollapsed && storage" class="storage">
         <div class="storage__head">
-          <span class="nav-label">Storage</span>
+          <span class="storage__title">Storage</span>
           <span class="storage__pct">{{ usedPct }}%</span>
         </div>
         <div class="storage__bar">
@@ -88,30 +81,25 @@
         <p class="storage__meta">{{ formatBytes(storage.usedBytes) }} of {{ formatBytes(storage.totalBytes) }}</p>
       </div>
 
-      <div class="sidebar__people">
-        <div v-if="!isCollapsed" class="people">
-          <span class="avatar" title="Haruki">H</span>
-          <span class="avatar" title="Miyu">M</span>
-        </div>
-        <NuxtLink
-          to="/settings"
-          class="icon-link"
-          :class="{ 'icon-link--active': isActive('/settings') }"
-          aria-label="Settings"
-          title="Settings"
-        >
-          <Settings :size="16" />
-        </NuxtLink>
-      </div>
+      <NuxtLink
+        to="/settings"
+        class="settings-link"
+        :class="{ 'settings-link--active': isActive('/settings') }"
+        aria-label="Settings"
+        :title="isCollapsed ? 'Settings' : undefined"
+      >
+        <Settings :size="18" />
+        <span v-if="!isCollapsed">Settings</span>
+      </NuxtLink>
 
       <NuxtLink
         to="/upload"
         class="btn btn--primary sidebar__upload"
-        :aria-label="isCollapsed ? 'Upload moments' : undefined"
-        :title="isCollapsed ? 'Upload moments' : undefined"
+        :aria-label="isCollapsed ? 'Upload screenshots' : undefined"
+        :title="isCollapsed ? 'Upload screenshots' : undefined"
       >
-        <Plus :size="16" />
-        <span v-if="!isCollapsed">Upload moments</span>
+        <Plus :size="17" />
+        <span v-if="!isCollapsed">Upload screenshots</span>
       </NuxtLink>
     </div>
   </aside>
@@ -145,6 +133,7 @@ const isCollapsed = computed(() => !props.expanded && collapsed.value)
 const collections = ref<Collection[]>([])
 const recentAnime = ref<Anime[]>([])
 const storage = ref<StorageInfo | null>(null)
+const favCount = ref(0)
 
 const usedRatio = computed(() => (storage.value ? storage.value.usedBytes / storage.value.totalBytes : 0))
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
@@ -164,14 +153,16 @@ const indexNav = [
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/'))
 
 onMounted(async () => {
-  const [cols, anime, info] = await Promise.all([
+  const [cols, anime, info, shots] = await Promise.all([
     api.listCollections(),
     api.listAnime(),
     api.getStorageInfo(),
+    api.listScreenshots(),
   ])
   collections.value = cols.slice(0, 4)
   recentAnime.value = anime.slice(0, 3)
   storage.value = info
+  favCount.value = shots.filter((s) => s.favourite).length
 })
 </script>
 
@@ -179,106 +170,85 @@ onMounted(async () => {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
   width: 100%;
-  height: 100vh;
+  height: calc(100vh - 28px - 64px);
   position: sticky;
   top: 0;
   overflow-y: auto;
-  padding: 16px 12px;
+  padding: 18px 12px 16px;
   background: var(--surface);
   border-right: 1px solid var(--line);
+  scrollbar-width: none;
+}
+.sidebar::-webkit-scrollbar {
+  display: none;
 }
 .sidebar.is-collapsed {
   align-items: center;
-  padding: 16px 8px;
-  gap: 12px;
+  padding: 18px 10px 16px;
+  gap: 14px;
 }
-.sidebar__brand {
+
+.sidebar__collapse {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 4px;
-}
-.sidebar__brand-link {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  flex: 1;
-}
-.sidebar__mark {
-  width: 28px;
-  height: 28px;
-  object-fit: contain;
-  border-radius: var(--r-2);
-}
-.sidebar__brand-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.sidebar__name {
-  font-family: var(--font-display);
-  font-size: 16px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-.sidebar__tag {
-  font-family: var(--font-mono);
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--text-muted);
   font-size: 11px;
-  line-height: 14px;
-  color: var(--text-muted);
-}
-.sidebar__collapse {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: none;
-  border-radius: var(--r-3);
-  background: transparent;
-  color: var(--text-muted);
+  font-weight: 600;
   cursor: pointer;
   transition:
-    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
 .sidebar__collapse:hover {
-  background: var(--elevated);
+  border-color: var(--line-strong);
   color: var(--text);
 }
+.is-collapsed .sidebar__collapse {
+  width: 40px;
+  justify-content: center;
+  padding: 0;
+}
+
 .sidebar__nav {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 18px;
   flex: 1;
 }
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
 }
 .nav-label {
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10px;
+  font-weight: 700;
   line-height: 14px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
   color: var(--text-muted);
-  padding: 0 8px;
-  margin-bottom: 6px;
+  padding: 0 10px;
+  margin-bottom: 4px;
 }
 .nav-link {
-  position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 34px;
-  padding: 0 8px;
+  gap: 11px;
+  height: 40px;
+  padding: 0 11px;
   border-radius: var(--r-3);
-  color: var(--text-2);
+  color: var(--text-muted);
   font-size: 13px;
+  font-weight: 500;
   transition:
     background-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
@@ -290,24 +260,35 @@ onMounted(async () => {
 .nav-link.is-active {
   background: var(--accent-soft);
   color: var(--accent);
+  font-weight: 600;
 }
 .nav-link__label {
+  flex: 1;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.nav-link__count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+  opacity: 0.75;
+}
 .is-collapsed .nav-link {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   justify-content: center;
   padding: 0;
 }
+
 .shelf-link {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 28px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 11px;
   border-radius: var(--r-3);
   color: var(--text-muted);
   font-size: 12px;
@@ -330,29 +311,33 @@ onMounted(async () => {
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
 }
+
 .sidebar__foot {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 .storage {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 0 8px;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  background: var(--elevated);
 }
 .storage__head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
 }
-.storage__head .nav-label {
-  padding: 0;
-  margin: 0;
+.storage__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
 }
 .storage__pct {
   font-family: var(--font-mono);
@@ -361,75 +346,55 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 .storage__bar {
-  height: 2px;
-  background: var(--line);
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
   overflow: hidden;
 }
 .storage__fill {
   display: block;
   height: 100%;
-  background: var(--accent);
+  border-radius: inherit;
+  background: var(--accent-fill);
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease);
 }
 .storage__meta {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
-.sidebar__people {
+
+.settings-link {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-}
-.people {
-  display: flex;
-  gap: 4px;
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-pill);
-  background: var(--elevated);
-  border: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-2);
-}
-.icon-link {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-left: auto;
+  gap: 11px;
+  height: 40px;
+  padding: 0 11px;
   border-radius: var(--r-3);
   color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 500;
   transition:
     background-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
-.icon-link:hover,
-.icon-link--active {
+.settings-link:hover,
+.settings-link--active {
   background: var(--elevated);
   color: var(--text);
 }
+.is-collapsed .settings-link {
+  width: 42px;
+  justify-content: center;
+  padding: 0;
+}
+
 .sidebar__upload {
   width: 100%;
+  height: 42px;
 }
 .is-collapsed .sidebar__upload {
-  width: 40px;
-  height: 40px;
+  width: 42px;
   padding: 0;
-}
-.is-collapsed .sidebar__people {
-  flex-direction: column;
-  padding: 0;
-}
-.is-collapsed .icon-link {
-  margin: 0;
 }
 </style>

@@ -1,20 +1,24 @@
 <template>
   <header class="appheader">
-    <nav class="crumbs" aria-label="Breadcrumb">
-      <span class="crumbs__root">AA</span>
-      <span class="crumbs__sep" aria-hidden="true">/</span>
-      <span class="crumbs__current" aria-current="page">{{ section }}</span>
-    </nav>
+    <NuxtLink to="/" class="brand" aria-label="AnimeArchive home">
+      <span class="brand__mark">
+        <img src="/logo.png" alt="" />
+      </span>
+      <span class="brand__name">Anime<span>Archive</span></span>
+    </NuxtLink>
 
     <button class="search-trigger" type="button" @click="openSearch">
-      <Search :size="14" />
-      <span class="search-trigger__label">Search</span>
-      <kbd>Ctrl K</kbd>
+      <Search :size="16" />
+      <span class="search-trigger__label">Search cuts, series, episodes…</span>
+      <kbd class="kbd">Ctrl K</kbd>
     </button>
 
     <div class="appheader__right">
       <ThemeSwitcher />
-      <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload</NuxtLink>
+      <NuxtLink to="/upload" class="btn btn--primary btn--sm">
+        <Plus :size="15" />
+        Upload
+      </NuxtLink>
       <div class="avatars" aria-label="Collaborators">
         <span class="avatar" title="Haruki">H</span>
         <span class="avatar" title="Miyu">M</span>
@@ -24,25 +28,7 @@
 </template>
 
 <script setup lang="ts">
-import { Search } from '@lucide/vue'
-import { computed } from 'vue'
-import { useRoute } from 'vue-router'
-
-const route = useRoute()
-
-const section = computed(() => {
-  const path = route.path
-  if (path === '/') return 'Home'
-  if (path.startsWith('/anime/')) return 'Anime library'
-  if (path.startsWith('/anime')) return 'Anime library'
-  if (path.startsWith('/gallery')) return 'Gallery'
-  if (path.startsWith('/collections')) return 'Collections'
-  if (path.startsWith('/favourites')) return 'Favourites'
-  if (path.startsWith('/recent')) return 'Recently added'
-  if (path.startsWith('/upload')) return 'Upload'
-  if (path.startsWith('/settings')) return 'Settings'
-  return 'Archive'
-})
+import { Search, Plus } from '@lucide/vue'
 
 const openSearch = () => {
   window.dispatchEvent(new CustomEvent('aa:open-search'))
@@ -53,11 +39,11 @@ const openSearch = () => {
 .appheader {
   display: none;
   align-items: center;
-  gap: 16px;
-  height: 56px;
-  padding: 0 24px;
+  gap: 20px;
+  height: 64px;
+  padding: 0 20px;
   border-bottom: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--surface);
   position: sticky;
   top: 0;
   z-index: var(--z-header);
@@ -67,53 +53,72 @@ const openSearch = () => {
     display: flex;
   }
 }
-.crumbs {
+
+.brand {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 14px;
+  gap: 10px;
+  width: 188px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+.brand__mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+}
+.brand__mark img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.brand__name {
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 20px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
   white-space: nowrap;
 }
-.crumbs__root,
-.crumbs__sep {
-  color: var(--text-muted);
+.brand__name span {
+  color: var(--accent);
 }
-.crumbs__current {
-  color: var(--text-2);
-}
+
 .search-trigger {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
-  max-width: 320px;
-  height: 32px;
-  padding: 0 10px;
+  max-width: 390px;
+  height: 38px;
+  padding: 0 10px 0 14px;
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  background: var(--surface);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
   color: var(--text-muted);
   font-size: 13px;
   cursor: pointer;
-  transition: border-color var(--dur-1) var(--ease);
+  transition:
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
 }
 .search-trigger:hover {
   border-color: var(--line-strong);
+  color: var(--text-2);
 }
 .search-trigger__label {
   flex: 1;
   text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.search-trigger kbd {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
-  border: 1px solid var(--line);
-  border-radius: var(--r-1);
-  padding: 1px 5px;
-}
+
 .appheader__right {
   display: flex;
   align-items: center;
@@ -122,19 +127,22 @@ const openSearch = () => {
 }
 .avatars {
   display: flex;
-  gap: 4px;
+  gap: 0;
   margin-left: 4px;
 }
 .avatar {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border-radius: var(--r-pill);
-  background: var(--elevated);
-  border: 1px solid var(--line);
-  font-family: var(--font-mono);
+  background: var(--raised);
+  border: 2px solid var(--surface);
   font-size: 11px;
+  font-weight: 700;
   color: var(--text-2);
+}
+.avatar + .avatar {
+  margin-left: -8px;
 }
 </style>

@@ -43,6 +43,7 @@ const isActive = (to: string) =>
   z-index: var(--z-nav);
 }
 .mnav__item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -51,14 +52,24 @@ const isActive = (to: string) =>
   min-width: 48px;
   min-height: 44px;
   padding: 4px 8px;
-  border-radius: var(--r-3);
-  font-size: 10px;
-  line-height: 12px;
+  border-radius: var(--r-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
   color: var(--text-muted);
   transition: color var(--dur-1) var(--ease);
 }
 .mnav__item.is-active {
   color: var(--accent);
+}
+.mnav__item.is-active::before {
+  content: '';
+  position: absolute;
+  top: -7px;
+  width: 20px;
+  height: 2px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
 }
 @media (min-width: 768px) {
   .mnav {

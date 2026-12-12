@@ -10,7 +10,7 @@
   >
     <div class="viewer__main">
       <header class="viewer__bar">
-        <span class="viewer__code">{{ catalogNo(current.id) }}</span>
+        <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
         <span class="viewer__counter">
           {{ String(index + 1).padStart(2, '0') }} / {{ String(items.length).padStart(2, '0') }}
@@ -24,7 +24,7 @@
         <button
           class="viewer__nav viewer__nav--prev"
           type="button"
-          aria-label="Previous moment"
+          aria-label="Previous cut"
           :disabled="index <= 0"
           @click="prev"
         >
@@ -32,14 +32,14 @@
         </button>
         <img
           :src="current.originalUrl"
-          :alt="current.title || 'Anime moment'"
+          :alt="current.title || 'Anime screenshot'"
           class="viewer__img"
           :style="{ transform: `scale(${zoom})` }"
         />
         <button
           class="viewer__nav viewer__nav--next"
           type="button"
-          aria-label="Next moment"
+          aria-label="Next cut"
           :disabled="index >= items.length - 1"
           @click="next"
         >
@@ -78,7 +78,7 @@
 
     <aside class="panel" aria-label="Moment details">
       <header class="panel__head">
-        <span class="panel__code">{{ catalogNo(current.id) }}</span>
+        <span class="panel__code">{{ cutNo(current.id) }}</span>
         <span class="panel__ep">{{ episodeNo(current.episodeId) }}</span>
       </header>
 
@@ -169,7 +169,7 @@ import {
 } from '@lucide/vue'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { api } from '~/services/api/client'
-import { catalogNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
+import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = defineProps<{ items: Screenshot[]; startId: string }>()
@@ -232,7 +232,13 @@ const addToCollection = async () => {
 }
 
 const onKey = (e: KeyboardEvent) => {
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape') {
+    emit('close')
+    return
+  }
+  // Typing in the collection filter must not drive the booth (f, +, arrows).
+  const t = e.target as HTMLElement | null
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
   if (e.key === 'ArrowLeft') prev()
   if (e.key === 'ArrowRight') next()
   if (e.key === 'f' || e.key === 'F') toggleFav()
@@ -240,7 +246,10 @@ const onKey = (e: KeyboardEvent) => {
   if (e.key === '-') zoomOut()
 }
 
+let returnFocus: HTMLElement | null = null
+
 onMounted(async () => {
+  returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   root.value?.focus()
   document.body.classList.add('is-locked')
   collections.value = await api.listCollections()
@@ -249,6 +258,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   document.body.classList.remove('is-locked')
+  returnFocus?.focus()
 })
 </script>
 
@@ -259,55 +269,60 @@ onUnmounted(() => {
   z-index: var(--z-viewer);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-  background: var(--bg);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100vh;
+  background: var(--booth);
 }
 .viewer__main {
   display: grid;
   grid-template-rows: 56px minmax(0, 1fr) 52px;
   min-width: 0;
+  min-height: 0;
 }
 .viewer__bar {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--booth-line);
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 14px;
   font-variant-numeric: tabular-nums;
 }
 .viewer__code {
-  color: var(--text-2);
+  color: var(--booth-text);
   letter-spacing: 0.04em;
 }
 .viewer__series {
-  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  color: var(--booth-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .viewer__counter {
   margin-left: auto;
-  color: var(--text-muted);
+  color: var(--booth-muted);
 }
 .viewer__close {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--line);
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--booth-line);
   border-radius: var(--r-3);
   background: transparent;
-  color: var(--text-2);
+  color: var(--booth-text);
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
 .viewer__close:hover {
-  background: var(--elevated);
-  color: var(--text);
+  background: var(--booth-hover);
+  color: var(--booth-text);
 }
 .viewer__stage {
   position: relative;
@@ -333,18 +348,17 @@ onUnmounted(() => {
   place-items: center;
   width: 40px;
   height: 40px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--gate-line);
   border-radius: var(--r-pill);
-  background: var(--surface);
-  color: var(--text-2);
+  background: var(--gate-bg);
+  color: var(--gate-text);
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
 .viewer__nav:hover {
-  background: var(--elevated);
-  color: var(--text);
+  border-color: var(--gate-accent);
 }
 .viewer__nav:disabled {
   opacity: 0.3;
@@ -361,7 +375,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 12px;
   padding: 0 16px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--booth-line);
 }
 .tools {
   display: flex;
@@ -371,13 +385,13 @@ onUnmounted(() => {
 .tool {
   display: grid;
   place-items: center;
-  min-width: 32px;
-  height: 32px;
+  min-width: 36px;
+  height: 36px;
   padding: 0 6px;
   border: none;
   border-radius: var(--r-3);
   background: transparent;
-  color: var(--text-2);
+  color: var(--booth-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -387,27 +401,26 @@ onUnmounted(() => {
     color var(--dur-1) var(--ease);
 }
 .tool:hover {
-  background: var(--elevated);
-  color: var(--text);
+  background: var(--booth-hover);
+  color: var(--booth-text);
 }
 .tool--value {
   min-width: 44px;
   cursor: default;
-  color: var(--text-muted);
+  color: var(--booth-muted);
 }
 .tool[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--gate-accent);
 }
 .tools__sep {
   width: 1px;
   height: 18px;
-  background: var(--line);
+  background: var(--booth-line);
 }
 .viewer__hint {
   margin-left: auto;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
+  font-size: 11px;
+  color: var(--booth-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -419,7 +432,8 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 12px;
   padding: 20px;
-  border-left: 1px solid var(--line);
+  min-height: 0;
+  border-left: 1px solid var(--booth-line);
   background: var(--surface);
   overflow-y: auto;
 }
@@ -445,13 +459,13 @@ onUnmounted(() => {
   font-family: var(--font-display);
   font-size: 24px;
   line-height: 28px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 .panel__series {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
   color: var(--text-muted);
 }
 .panel__block {
@@ -460,8 +474,8 @@ onUnmounted(() => {
   gap: 6px;
 }
 .panel__label {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
 }
@@ -474,9 +488,8 @@ onUnmounted(() => {
 .panel__notes {
   padding: 8px 0 8px 12px;
   border-left: 2px solid var(--accent);
-  font-family: var(--font-display);
   font-size: 14px;
-  line-height: 20px;
+  line-height: 21px;
   color: var(--text-2);
 }
 .panel__meta {
@@ -496,11 +509,13 @@ onUnmounted(() => {
 }
 .meta-row dt {
   color: var(--text-muted);
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
 }
 .meta-row dd {
   margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
 }
@@ -515,10 +530,10 @@ onUnmounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  height: 34px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
+  border-radius: var(--radius-field);
   background: var(--elevated);
   color: var(--text);
   font-size: 12px;
@@ -532,7 +547,7 @@ onUnmounted(() => {
   border: 1px solid var(--line-strong);
   border-radius: var(--r-4);
   background: var(--raised);
-  animation: fade-rise var(--dur-2) var(--ease);
+  animation: fade-in var(--dur-2) var(--ease);
 }
 .combo__search {
   height: 30px;
@@ -584,6 +599,10 @@ onUnmounted(() => {
     border-left: none;
     border-top: 1px solid var(--line);
     padding: 16px;
+  }
+  .tool {
+    min-width: 44px;
+    height: 44px;
   }
 }
 </style>

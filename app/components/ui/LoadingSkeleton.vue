@@ -8,7 +8,7 @@ defineProps<{ aspectRatio?: string }>()
 
 <style scoped>
 .skeleton {
-  border-radius: var(--r-2);
+  border-radius: var(--radius-plate);
   border: 1px solid var(--line);
 }
 </style>

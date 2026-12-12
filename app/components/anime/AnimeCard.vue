@@ -2,7 +2,7 @@
   <NuxtLink :to="`/anime/${anime.id}`" class="series">
     <div class="series__cover">
       <img :src="anime.coverUrl" :alt="anime.title" loading="lazy" />
-      <span class="series__code">{{ animeNo(anime.id) }}</span>
+      <span class="series__code slug">{{ animeNo(anime.id) }}</span>
       <span v-if="anime.favourite" class="series__fav" aria-label="Favourite">
         <Heart :size="12" fill="currentColor" />
       </span>
@@ -11,7 +11,7 @@
       <h3 class="series__title">{{ anime.title }}</h3>
       <p v-if="anime.altTitle" class="series__alt">{{ anime.altTitle }}</p>
       <div class="series__counts">
-        <span>{{ anime.screenshotCount }} frames</span>
+        <span>{{ anime.screenshotCount }} cuts</span>
         <span>{{ anime.episodeCount }} episodes</span>
       </div>
     </div>
@@ -36,7 +36,7 @@ defineProps<{ anime: Anime }>()
   overflow: hidden;
   aspect-ratio: 2 / 3;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--radius-plate);
   background: var(--elevated);
   transition: border-color var(--dur-2) var(--ease);
 }
@@ -52,14 +52,6 @@ defineProps<{ anime: Anime }>()
   position: absolute;
   top: 8px;
   left: 8px;
-  padding: 2px 6px;
-  border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.72);
-  color: #ece7da;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
 }
 .series__fav {
   position: absolute;
@@ -70,8 +62,8 @@ defineProps<{ anime: Anime }>()
   width: 22px;
   height: 22px;
   border-radius: var(--r-pill);
-  background: rgba(20, 21, 17, 0.72);
-  color: var(--accent);
+  background: var(--gate-bg);
+  color: var(--gate-accent);
 }
 .series__meta {
   display: flex;
@@ -83,15 +75,15 @@ defineProps<{ anime: Anime }>()
   font-family: var(--font-display);
   font-size: 18px;
   line-height: 22px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .series__alt {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
   overflow: hidden;
@@ -103,7 +95,7 @@ defineProps<{ anime: Anime }>()
   gap: 12px;
   margin-top: 4px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

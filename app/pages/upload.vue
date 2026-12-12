@@ -83,13 +83,13 @@
       <button class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
       <button class="btn btn--primary" :disabled="uploading || !queue.length" @click="startUpload">
         <Upload :size="16" />
-        {{ uploading ? 'Uploading' : `Upload ${queue.length} ${queue.length === 1 ? 'frame' : 'frames'}` }}
+        {{ uploading ? 'Uploading' : `Upload ${queue.length} ${queue.length === 1 ? 'cut' : 'cuts'}` }}
       </button>
     </div>
 
     <div v-if="successCount" class="success" role="status">
       <Check :size="14" />
-      {{ successCount }} {{ successCount === 1 ? 'frame' : 'frames' }} added to the archive
+      {{ successCount }} {{ successCount === 1 ? 'cut' : 'cuts' }} added to the archive
     </div>
   </div>
 </template>
@@ -129,7 +129,9 @@ const onDrop = (e: DragEvent) => {
 }
 
 const addFiles = (files: File[]) => {
-  for (const f of files) {
+  // Enforce the limits the dropzone states: images only, up to 25 MB each.
+  const accepted = files.filter((f) => f.type.startsWith('image/') && f.size <= 25 * 1024 * 1024)
+  for (const f of accepted) {
     const previewUrl = URL.createObjectURL(f)
     queue.value.push({
       id: `q${Date.now()}-${Math.random()}`,
@@ -143,10 +145,13 @@ const addFiles = (files: File[]) => {
 }
 
 const remove = (id: string) => {
+  const item = queue.value.find((q) => q.id === id)
+  if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
 }
 
 const clearAll = () => {
+  for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
 }
 
@@ -190,6 +195,7 @@ const startUpload = async () => {
   uploading.value = false
   // clear done after a short delay
   setTimeout(() => {
+    for (const item of queue.value.filter((q) => q.status === 'done')) URL.revokeObjectURL(item.previewUrl)
     queue.value = queue.value.filter((q) => q.status !== 'done')
   }, 1500)
 }
@@ -212,7 +218,7 @@ onMounted(async () => {
   gap: 6px;
   padding: 48px 24px;
   border: 1px dashed var(--line-strong);
-  border-radius: var(--r-4);
+  border-radius: var(--radius-panel);
   background: transparent;
   text-align: center;
   color: var(--text-2);
@@ -237,12 +243,12 @@ onMounted(async () => {
   font-family: var(--font-display);
   font-size: 20px;
   line-height: 26px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text);
 }
 .dropzone__hint {
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 .queue {
@@ -257,7 +263,7 @@ onMounted(async () => {
   align-items: center;
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: var(--r-4);
+  border-radius: var(--radius-panel);
   background: var(--surface);
 }
 .queue__thumb {
@@ -287,14 +293,16 @@ onMounted(async () => {
   font-variant-numeric: tabular-nums;
 }
 .queue__bar {
-  height: 2px;
+  height: 4px;
+  border-radius: var(--r-pill);
   margin-top: 6px;
-  background: var(--line);
+  background: var(--raised);
   overflow: hidden;
 }
 .queue__fill {
   display: block;
   height: 100%;
+  border-radius: inherit;
   background: var(--accent);
   transform-origin: left;
   transition: transform 120ms linear;
@@ -322,13 +330,13 @@ onMounted(async () => {
   gap: 2px;
 }
 .queue__label {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
 }
 .queue__field .field {
-  height: 30px;
+  height: 36px;
   font-size: 12px;
 }
 .upload__actions {

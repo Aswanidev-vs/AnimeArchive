@@ -37,4 +37,10 @@ const { theme, toggle } = useTheme()
   border-color: var(--line-strong);
   color: var(--text);
 }
+@media (max-width: 767px) {
+  .theme-switch {
+    width: 44px;
+    height: 44px;
+  }
+}
 </style>

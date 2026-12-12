@@ -4,7 +4,7 @@
       <button
         class="plate__hit"
         type="button"
-        :aria-label="`Open ${item.title || 'moment'}`"
+        :aria-label="`Open ${item.title || 'cut'}`"
         @click="emit('open', item.id)"
       >
         <img
@@ -15,7 +15,7 @@
         />
       </button>
 
-      <span class="plate__code">{{ catalogNo(item.id) }}</span>
+      <span class="plate__code slug">{{ cutNo(item.id) }}</span>
 
       <button
         class="plate__fav"
@@ -33,22 +33,24 @@
           :checked="selected"
           @change="emit('toggle-select', item.id)"
         />
-        <span class="sr-only">Select {{ item.title || 'moment' }}</span>
+        <span class="sr-only">Select {{ item.title || 'cut' }}</span>
       </label>
 
-      <span v-if="mode === 'compact'" class="plate__overlay-title">
-        {{ item.title || 'Untitled' }}
-      </span>
+      <div v-if="mode !== 'grid'" class="plate__overlay">
+        <span class="plate__overlay-series">{{ seriesName(item.animeId) }}</span>
+        <span class="plate__overlay-title">{{ item.title || 'Untitled' }}</span>
+        <span class="plate__overlay-ep">{{ episodeNo(item.episodeId) }}</span>
+      </div>
     </div>
 
-    <div v-if="mode !== 'compact'" class="plate__meta">
+    <div v-if="mode === 'grid'" class="plate__meta">
       <div class="plate__row">
         <span class="plate__series">{{ seriesName(item.animeId) }}</span>
         <span class="plate__ep">{{ episodeNo(item.episodeId) }}</span>
       </div>
       <h3 class="plate__title">{{ item.title || 'Untitled' }}</h3>
-      <p v-if="mode === 'masonry' && subtitle" class="plate__sub">{{ subtitle }}</p>
-      <div v-if="mode === 'masonry' && item.tags.length" class="plate__tags">
+      <p v-if="subtitle" class="plate__sub">{{ subtitle }}</p>
+      <div v-if="item.tags.length" class="plate__tags">
         <span v-for="t in item.tags.slice(0, 4)" :key="t" class="tag">{{ t }}</span>
       </div>
       <div class="plate__foot">
@@ -63,7 +65,7 @@
 import { computed } from 'vue'
 import { Heart } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
-import { catalogNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
+import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = defineProps<{
@@ -102,7 +104,7 @@ const frameStyle = computed(() => {
   position: relative;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--radius-plate);
   background: var(--elevated);
   transition: border-color var(--dur-2) var(--ease);
 }
@@ -158,16 +160,6 @@ const frameStyle = computed(() => {
   top: 8px;
   left: 8px;
   z-index: 2;
-  padding: 2px 6px;
-  border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.72);
-  color: #ece7da;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 .plate__fav {
   position: absolute;
@@ -178,10 +170,10 @@ const frameStyle = computed(() => {
   place-items: center;
   width: 32px;
   height: 32px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid var(--gate-line);
   border-radius: var(--r-2);
-  background: rgba(20, 21, 17, 0.62);
-  color: #ece7da;
+  background: var(--gate-bg);
+  color: var(--gate-text);
   cursor: pointer;
   opacity: 0;
   transition:
@@ -190,10 +182,10 @@ const frameStyle = computed(() => {
     color var(--dur-2) var(--ease);
 }
 .plate__fav:hover {
-  background: rgba(20, 21, 17, 0.85);
+  border-color: var(--accent);
 }
 .plate__fav[aria-pressed='true'] {
-  color: var(--accent);
+  color: var(--gate-accent);
   opacity: 1;
 }
 .plate:hover .plate__fav,
@@ -210,15 +202,15 @@ const frameStyle = computed(() => {
   width: 24px;
   height: 24px;
   border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--gate-bg);
+  border: 1px solid var(--gate-line);
   opacity: 0;
   transition: opacity var(--dur-2) var(--ease);
 }
 .plate__select input {
   width: 13px;
   height: 13px;
-  accent-color: var(--accent);
+  accent-color: var(--gate-accent);
   cursor: pointer;
 }
 .plate:hover .plate__select,
@@ -226,23 +218,50 @@ const frameStyle = computed(() => {
 .plate__select:focus-within {
   opacity: 1;
 }
-.plate__overlay-title {
+.plate__overlay {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 1;
-  padding: 24px 10px 8px;
-  background: linear-gradient(to top, rgba(16, 17, 14, 0.78), transparent);
-  color: #f2eee3;
-  font-family: var(--font-display);
-  font-size: 14px;
-  line-height: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 36px 12px 11px;
+  background: linear-gradient(to top, rgba(6, 8, 15, 0.92), rgba(6, 8, 15, 0.35) 55%, transparent);
+  color: var(--gate-text);
+  pointer-events: none;
+}
+.plate__overlay-series {
+  font-size: 11px;
   font-weight: 500;
+  line-height: 14px;
+  color: rgba(246, 248, 255, 0.78);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  pointer-events: none;
+}
+.plate__overlay-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plate__overlay-ep {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 2px 7px;
+  border-radius: var(--r-pill);
+  background: rgba(246, 248, 255, 0.14);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--gate-text);
 }
 
 .plate__meta {
@@ -256,27 +275,28 @@ const frameStyle = computed(() => {
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-family: var(--font-mono);
   font-size: 11px;
   line-height: 14px;
-  font-variant-numeric: tabular-nums;
 }
 .plate__series {
   color: var(--text-2);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .plate__ep {
+  font-family: var(--font-mono);
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 .plate__title {
   font-family: var(--font-display);
   font-size: 18px;
   line-height: 22px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: 0;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -291,8 +311,9 @@ const frameStyle = computed(() => {
   line-height: 17px;
   color: var(--text-2);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 .plate__tags {
   display: flex;
@@ -306,7 +327,7 @@ const frameStyle = computed(() => {
   gap: 8px;
   margin-top: 2px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -321,12 +342,12 @@ const frameStyle = computed(() => {
     opacity: 1;
   }
   .plate__fav {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
   .plate__select {
-    width: 28px;
-    height: 28px;
+    width: 36px;
+    height: 36px;
   }
 }
 </style>

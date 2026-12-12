@@ -10,7 +10,7 @@
       <section class="panel card">
         <header class="card__head">
           <h2 class="card__title">Profile</h2>
-          <span class="code">2 members</span>
+          <span class="label">2 members</span>
         </header>
         <div class="rows">
           <div class="row">
@@ -39,13 +39,13 @@
             <ThemeSwitcher />
           </span>
         </div>
-        <p class="card__note">Dark is the screening room. Light is the light table.</p>
+        <p class="card__note">Dark is the night desk. Light is the paper sheet.</p>
       </section>
 
       <section class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Storage</h2>
-          <span class="code">{{ storage?.provider }}</span>
+          <span class="label">{{ storage?.provider }}</span>
         </header>
         <div v-if="storage">
           <div class="storage__head">
@@ -132,7 +132,7 @@ onMounted(async () => {
   font-family: var(--font-display);
   font-size: 20px;
   line-height: 26px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .card__note {
   font-size: 12px;
@@ -156,8 +156,8 @@ onMounted(async () => {
   border-bottom: none;
 }
 .row__key {
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 .row__val {

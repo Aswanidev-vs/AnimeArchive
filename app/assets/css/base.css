@@ -1,4 +1,5 @@
-/* Base, shared primitives and motion for AnimeArchive */
+/* Base, shared primitives and motion for AnimeArchive
+   Direction: Night Desk — quiet window chrome, full-bleed frames, pill controls. */
 
 *,
 *::before,
@@ -62,7 +63,7 @@ img {
 }
 
 ::selection {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: var(--accent-ink);
 }
 
@@ -77,7 +78,7 @@ img {
   outline-offset: 2px;
 }
 
-/* Numeric roles: mono, tabular, one format */
+/* Figures only: mono is for numbers and slugs, never for labels */
 .mono,
 .fig,
 .tabular {
@@ -88,13 +89,13 @@ img {
 /* Type roles */
 .display {
   font-family: var(--font-display);
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 .label {
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
 }
@@ -102,40 +103,64 @@ img {
 .code {
   font-family: var(--font-mono);
   font-size: 11px;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.02em;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* Buttons */
+/* Slug burnt into a frame gate; position comes from the component */
+.slug {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--gate-line);
+  border-radius: var(--r-pill);
+  background: var(--gate-bg);
+  color: var(--gate-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+/* Buttons: colour and border only on hover — no lift, no shadow */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   height: 40px;
-  padding: 0 18px;
+  padding: 0 16px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-btn);
+  border-radius: var(--r-pill);
   background: var(--elevated);
   color: var(--text);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease),
     border-color var(--dur-1) var(--ease),
-    color var(--dur-1) var(--ease),
-    transform var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease);
+    color var(--dur-1) var(--ease);
 }
 
 .btn:hover {
   background: var(--raised);
   border-color: var(--line-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
 }
 
 .btn:active {
@@ -148,14 +173,14 @@ img {
 }
 
 .btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--accent-ink);
 }
 
 .btn--primary:hover {
-  background: var(--accent-strong);
-  border-color: var(--accent-strong);
+  background: var(--accent-fill-hover);
+  border-color: var(--accent-fill-hover);
 }
 
 .btn--ghost {
@@ -171,6 +196,7 @@ img {
 }
 
 .btn--danger:hover {
+  background: var(--elevated);
   border-color: var(--danger);
 }
 
@@ -180,26 +206,19 @@ img {
   font-size: 12px;
 }
 
-.btn--icon {
-  width: 38px;
-  height: 38px;
-  padding: 0;
-  border-radius: var(--r-2);
-}
-
 /* Fields */
 .field {
-  height: 42px;
-  padding: 0 14px;
-  border: 1px solid transparent;
-  border-radius: var(--r-2);
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
   background: var(--elevated);
   color: var(--text);
   font-size: 13px;
   transition:
     border-color var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease),
-    background-color var(--dur-1) var(--ease);
+    background-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
 }
 
 .field:hover {
@@ -208,14 +227,13 @@ img {
 
 .field:focus {
   outline: none;
-  background: var(--surface);
   border-color: var(--accent);
-  box-shadow: var(--shadow-glow);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 textarea.field {
   height: auto;
-  padding: 8px 10px;
+  padding: 10px 12px;
   resize: vertical;
 }
 
@@ -223,34 +241,33 @@ textarea.field {
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  box-shadow: var(--shadow-sm);
+  border-radius: var(--radius-panel);
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px;
+  padding: 3px 8px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--elevated);
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-2);
   white-space: nowrap;
 }
 
 .tag {
-  font-family: var(--font-mono);
   font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 
 .tag::before {
   content: '#';
   color: var(--text-muted);
-  opacity: 0.6;
+  opacity: 0.65;
 }
 
 /* Page header */
@@ -266,25 +283,28 @@ textarea.field {
 }
 
 .page-kicker {
-  font-family: var(--font-mono);
   font-size: 11px;
-  line-height: 14px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text-muted);
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 
 .page-title {
   font-family: var(--font-display);
-  font-size: 36px;
+  font-size: 32px;
   line-height: 1.1;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .page-sub {
   color: var(--text-2);
   font-size: 13px;
   margin-top: 6px;
+  max-width: 62ch;
 }
 
 .page-actions {
@@ -306,17 +326,18 @@ textarea.field {
 
 .section-title {
   font-family: var(--font-display);
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 500;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
 }
 
 .section-link {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
   transition: color var(--dur-1) var(--ease);
 }
@@ -325,19 +346,13 @@ textarea.field {
   color: var(--accent);
 }
 
-/* Page transition: one entrance, settle into focus */
+/* Page change is a hard cut: opacity only, no slide */
 .page-enter-active,
 .page-leave-active {
-  transition:
-    opacity var(--dur-3) var(--ease),
-    transform var(--dur-3) var(--ease);
+  transition: opacity var(--dur-2) var(--ease);
 }
 
-.page-enter-from {
-  opacity: 0;
-  transform: translateY(4px);
-}
-
+.page-enter-from,
 .page-leave-to {
   opacity: 0;
 }
@@ -375,18 +390,16 @@ textarea.field {
   animation: shimmer 2s linear infinite;
 }
 
-@keyframes fade-rise {
+@keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
-/* Reduced motion: no entrances, no shimmer, no theme cross-fade */
+/* Reduced motion: no cuts, no shimmer, no theme cross-fade */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
