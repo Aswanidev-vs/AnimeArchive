@@ -8,7 +8,7 @@
       :aria-expanded="!isCollapsed"
       @click="toggle"
     >
-      <PanelLeft :size="16" />
+      <PanelLeft :size="18" />
       <span v-if="!isCollapsed">Collapse</span>
     </button>
 
@@ -52,7 +52,7 @@
           to="/collections"
           class="shelf-link"
         >
-          <FolderKanban :size="15" />
+          <FolderKanban :size="18" />
           <span class="shelf-link__label">{{ c.name }}</span>
           <span class="shelf-link__count">{{ c.screenshotIds.length }}</span>
         </NuxtLink>
@@ -62,7 +62,7 @@
           :to="`/anime/${a.id}`"
           class="shelf-link"
         >
-          <Library :size="15" />
+          <Library :size="18" />
           <span class="shelf-link__label">{{ a.title }}</span>
           <span class="shelf-link__count">{{ a.screenshotCount }}</span>
         </NuxtLink>
@@ -98,7 +98,7 @@
         :aria-label="isCollapsed ? 'Upload screenshots' : undefined"
         :title="isCollapsed ? 'Upload screenshots' : undefined"
       >
-        <Plus :size="17" />
+        <Plus :size="18" />
         <span v-if="!isCollapsed">Upload screenshots</span>
       </NuxtLink>
     </div>
@@ -170,7 +170,7 @@ onMounted(async () => {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   width: 100%;
   height: calc(100vh - 28px - 64px);
   position: sticky;
@@ -185,9 +185,8 @@ onMounted(async () => {
   display: none;
 }
 .sidebar.is-collapsed {
-  align-items: center;
-  padding: 18px 10px 16px;
-  gap: 14px;
+  padding: 18px 12px 16px;
+  gap: 12px;
 }
 
 .sidebar__collapse {
@@ -215,9 +214,11 @@ onMounted(async () => {
   color: var(--text);
 }
 .is-collapsed .sidebar__collapse {
-  width: 40px;
+  width: 44px;
+  height: 44px;
   justify-content: center;
   padding: 0;
+  margin: 0 auto;
   border-color: var(--line);
   background: var(--elevated);
 }
@@ -225,8 +226,13 @@ onMounted(async () => {
 .sidebar__nav {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  /* Same 12px as label-to-item spacing, so sections sit at the same rhythm as rows */
+  gap: 12px;
   flex: 1;
+}
+.is-collapsed .sidebar__nav {
+  /* No labels when collapsed: every row gets the same gap as inside a group */
+  gap: 4px;
 }
 .nav-group {
   display: flex;
@@ -239,7 +245,7 @@ onMounted(async () => {
   line-height: 16px;
   color: var(--text-muted);
   /* Align section labels with the nav text; icons sit in the left gutter */
-  padding: 0 12px 0 36px;
+  padding: 0 12px 0 38px;
   margin-bottom: 8px;
 }
 .nav-link {
@@ -280,8 +286,9 @@ onMounted(async () => {
   opacity: 0.75;
 }
 .is-collapsed .nav-link {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
   justify-content: center;
   padding: 0;
 }
@@ -387,7 +394,9 @@ onMounted(async () => {
   color: var(--text);
 }
 .is-collapsed .settings-link {
-  width: 42px;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
   justify-content: center;
   padding: 0;
 }
@@ -395,9 +404,17 @@ onMounted(async () => {
 .sidebar__upload {
   width: 100%;
   height: 42px;
+  /* Match the nav text column: same padding, icon size and left alignment as .nav-link */
+  padding: 0 12px;
+  justify-content: flex-start;
 }
 .is-collapsed .sidebar__upload {
-  width: 42px;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto;
   padding: 0;
+  /* Center the + in the circle; expanded keeps the left-aligned text column */
+  justify-content: center;
+  border-radius: var(--r-pill);
 }
 </style>
