@@ -186,7 +186,8 @@ onMounted(async () => {
 }
 .sidebar.is-collapsed {
   padding: 18px 12px 16px;
-  gap: 12px;
+  /* Keep the collapse control on the same 4px rhythm as the icon rows below. */
+  gap: 4px;
 }
 
 .sidebar__collapse {
@@ -233,6 +234,8 @@ onMounted(async () => {
 .is-collapsed .sidebar__nav {
   /* No labels when collapsed: every row gets the same gap as inside a group */
   gap: 4px;
+  /* Preserve the visual break left by the hidden Browse label. */
+  padding-top: 8px;
 }
 .nav-group {
   display: flex;
