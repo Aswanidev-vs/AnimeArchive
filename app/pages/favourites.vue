@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Favourites"
       title="Favourites"
-      :description="`${items.length} kept moments`"
+      :description="`${items.length} kept cuts`"
     />
     <GalleryGrid :items="items" :loading="loading" mode="masonry" :selected="new Set()" @open="openViewer" />
     <ImageViewer v-if="viewerOpen" :items="items" :start-id="viewerStart" @close="viewerOpen = false" />

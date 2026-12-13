@@ -8,12 +8,12 @@ export const USERS: User[] = [
 ]
 
 export const ANIME: Anime[] = [
-  { id: 'a1', title: 'Shadows of Edo', altTitle: 'Edo no Kage', description: 'A quiet journey through rain-soaked streets and forgotten shrines.', coverUrl: IMG('edo-cover', 600, 900), screenshotCount: 8, episodeCount: 4, favourite: true, updatedAt: '2025-10-12', createdAt: '2025-08-01' },
-  { id: 'a2', title: 'Neon Kowloon', altTitle: 'Kowloon no Yoru', description: 'Cyberpunk cityscapes bathed in amber and cyan.', coverUrl: IMG('kowloon-cover', 600, 900), screenshotCount: 6, episodeCount: 3, favourite: true, updatedAt: '2025-10-20', createdAt: '2025-08-15' },
-  { id: 'a3', title: 'The Last Garden', altTitle: 'Saigo no Niwa', description: 'Soft light, overgrown temples, and whispered farewells.', coverUrl: IMG('garden-cover', 600, 900), screenshotCount: 5, episodeCount: 2, favourite: false, updatedAt: '2025-09-30', createdAt: '2025-09-01' },
-  { id: 'a4', title: 'Glass Sky', altTitle: 'Garasu no Sora', description: 'Minimalist compositions and vast horizons.', coverUrl: IMG('glass-cover', 600, 900), screenshotCount: 4, episodeCount: 2, favourite: false, updatedAt: '2025-10-05', createdAt: '2025-09-10' },
-  { id: 'a5', title: 'Iron Season', altTitle: 'Tetsu no Kisetsu', description: 'Heavy industrial textures and kinetic action.', coverUrl: IMG('iron-cover', 600, 900), screenshotCount: 4, episodeCount: 3, favourite: false, updatedAt: '2025-10-18', createdAt: '2025-09-20' },
-  { id: 'a6', title: 'Paper Moon', altTitle: 'Kami no Tsuki', description: 'Delicate, hand-drawn warmth and quiet nights.', coverUrl: IMG('paper-cover', 600, 900), screenshotCount: 3, episodeCount: 2, favourite: true, updatedAt: '2025-10-22', createdAt: '2025-10-01' },
+  { id: 'a1', title: 'Shadows of Edo', altTitle: 'Edo no Kage', description: 'A quiet journey through rain-soaked streets and forgotten shrines.', coverUrl: IMG('edo-cover', 600, 900), screenshotCount: 4, episodeCount: 4, favourite: true, updatedAt: '2025-10-12', createdAt: '2025-08-01' },
+  { id: 'a2', title: 'Neon Kowloon', altTitle: 'Kowloon no Yoru', description: 'Cyberpunk cityscapes bathed in amber and cyan.', coverUrl: IMG('kowloon-cover', 600, 900), screenshotCount: 4, episodeCount: 3, favourite: true, updatedAt: '2025-10-20', createdAt: '2025-08-15' },
+  { id: 'a3', title: 'The Last Garden', altTitle: 'Saigo no Niwa', description: 'Soft light, overgrown temples, and whispered farewells.', coverUrl: IMG('garden-cover', 600, 900), screenshotCount: 3, episodeCount: 2, favourite: false, updatedAt: '2025-09-30', createdAt: '2025-09-01' },
+  { id: 'a4', title: 'Glass Sky', altTitle: 'Garasu no Sora', description: 'Minimalist compositions and vast horizons.', coverUrl: IMG('glass-cover', 600, 900), screenshotCount: 2, episodeCount: 2, favourite: false, updatedAt: '2025-10-05', createdAt: '2025-09-10' },
+  { id: 'a5', title: 'Iron Season', altTitle: 'Tetsu no Kisetsu', description: 'Heavy industrial textures and kinetic action.', coverUrl: IMG('iron-cover', 600, 900), screenshotCount: 2, episodeCount: 3, favourite: false, updatedAt: '2025-10-18', createdAt: '2025-09-20' },
+  { id: 'a6', title: 'Paper Moon', altTitle: 'Kami no Tsuki', description: 'Delicate, hand-drawn warmth and quiet nights.', coverUrl: IMG('paper-cover', 600, 900), screenshotCount: 2, episodeCount: 2, favourite: true, updatedAt: '2025-10-22', createdAt: '2025-10-01' },
 ]
 
 const makeShot = (i: number, animeId: string, seed: string, overrides: Partial<Screenshot> = {}): Screenshot => ({
@@ -68,7 +68,7 @@ export const EPISODES: Episode[] = ANIME.flatMap((a) =>
 )
 
 export const COLLECTIONS: Collection[] = [
-  { id: 'c1', name: 'Favourite Cinematic Frames', description: 'The frames we keep coming back to.', coverUrl: IMG('col-1', 800, 600), screenshotIds: ['s1', 's5', 's9', 's12', 's16'], createdAt: '2025-09-01', updatedAt: '2025-10-20' },
+  { id: 'c1', name: 'Favourite Cinematic Cuts', description: 'The frames we keep coming back to.', coverUrl: IMG('col-1', 800, 600), screenshotIds: ['s1', 's5', 's9', 's12', 's16'], createdAt: '2025-09-01', updatedAt: '2025-10-20' },
   { id: 'c2', name: 'Beautiful Background Art', description: 'Environments that breathe.', coverUrl: IMG('col-2', 800, 600), screenshotIds: ['s3', 's7', 's11', 's13'], createdAt: '2025-09-10', updatedAt: '2025-10-15' },
   { id: 'c3', name: 'Emotional Moments', description: 'Quiet, heavy, human.', coverUrl: IMG('col-3', 800, 600), screenshotIds: ['s2', 's10', 's17'], createdAt: '2025-09-20', updatedAt: '2025-10-18' },
   { id: 'c4', name: 'Best Fight Scenes', description: 'Motion frozen in a single frame.', coverUrl: IMG('col-4', 800, 600), screenshotIds: ['s14', 's15'], createdAt: '2025-10-01', updatedAt: '2025-10-22' },

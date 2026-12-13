@@ -1,12 +1,14 @@
 <template>
   <div class="app-shell" :class="{ 'is-collapsed': collapsed }">
-    <AppSidebar class="app-shell__sidebar" />
-    <div class="app-shell__main">
-      <AppHeaderMobile />
+    <div class="app-window">
       <AppHeader />
-      <main class="app-shell__content">
-        <slot />
-      </main>
+      <div class="app-window__body">
+        <AppSidebar class="app-window__sidebar" />
+        <main class="app-window__content">
+          <AppHeaderMobile />
+          <slot />
+        </main>
+      </div>
     </div>
     <MobileNav />
     <SearchCommand />
@@ -20,40 +22,64 @@ onMounted(init)
 
 <style scoped>
 .app-shell {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
   min-height: 100vh;
+  padding: 14px;
   background: var(--bg);
-  color: var(--text);
 }
-.app-shell.is-collapsed {
-  grid-template-columns: 64px minmax(0, 1fr);
-}
-.app-shell__sidebar {
-  display: none;
-}
-.app-shell__main {
-  min-width: 0;
+
+/* The whole app is a floating window, with the header spanning its full width */
+.app-window {
   display: flex;
   flex-direction: column;
+  min-height: calc(100vh - 28px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-window);
+  background: var(--surface);
+  box-shadow: var(--shadow-window);
 }
-.app-shell__content {
-  width: 100%;
-  max-width: 1440px;
-  margin: 0 auto;
-  padding: 24px 32px 48px;
+
+.app-window__body {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
 }
+.app-shell.is-collapsed .app-window__body {
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+
+.app-window__sidebar {
+  display: none;
+  min-width: 0;
+}
+
+.app-window__content {
+  min-width: 0;
+  padding: 24px 28px 56px;
+}
+
 @media (min-width: 768px) {
-  .app-shell__sidebar {
+  .app-window__sidebar {
     display: block;
   }
 }
+
 @media (max-width: 767px) {
   .app-shell {
+    padding: 0;
+  }
+  .app-window {
+    min-height: 100vh;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .app-window__body {
     grid-template-columns: minmax(0, 1fr);
   }
-  .app-shell__content {
-    padding: 16px 16px 88px;
+  .app-window__content {
+    padding: 14px 14px 92px;
   }
 }
 </style>

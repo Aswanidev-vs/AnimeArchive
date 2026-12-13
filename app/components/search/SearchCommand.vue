@@ -19,12 +19,12 @@
               v-model="q"
               type="search"
               placeholder="Search"
-              aria-label="Search anime, moments, characters, tags"
+              aria-label="Search anime, cuts, characters, tags"
               @keydown.down.prevent="move(1)"
               @keydown.up.prevent="move(-1)"
               @keydown.enter.prevent="choose"
             />
-            <kbd>Esc</kbd>
+            <kbd class="kbd">Esc</kbd>
           </div>
 
           <div class="search__results" role="listbox" aria-label="Results">
@@ -54,9 +54,9 @@
           </div>
 
           <footer class="search__foot">
-            <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
-            <span><kbd>↵</kbd> open</span>
-            <span><kbd>esc</kbd> close</span>
+            <span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> navigate</span>
+            <span><kbd class="kbd">↵</kbd> open</span>
+            <span><kbd class="kbd">esc</kbd> close</span>
           </footer>
         </div>
       </div>
@@ -127,7 +127,7 @@ const choose = () => {
 }
 
 const code = (r: SearchResult) => {
-  const prefix = r.type === 'anime' ? 'AN' : r.type === 'collection' ? 'CL' : r.type === 'tag' ? 'TG' : 'AA'
+  const prefix = r.type === 'anime' ? 'AN' : r.type === 'collection' ? 'CL' : r.type === 'tag' ? 'TG' : 'CUT'
   return catalogNo(r.id, prefix)
 }
 
@@ -187,7 +187,7 @@ defineExpose({ open })
   display: grid;
   place-items: start center;
   padding: 12vh 16px 16px;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim);
 }
 .search__panel {
   width: 100%;
@@ -195,8 +195,8 @@ defineExpose({ open })
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.3);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-lg);
 }
 .search__field {
   display: flex;
@@ -219,15 +219,6 @@ defineExpose({ open })
 }
 .search__field input::placeholder {
   color: var(--text-muted);
-}
-.search__field kbd,
-.search__foot kbd {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
-  border: 1px solid var(--line);
-  border-radius: var(--r-1);
-  padding: 1px 5px;
 }
 .search__results {
   max-height: 50vh;
@@ -316,9 +307,7 @@ defineExpose({ open })
 }
 .search-enter-active .search__panel,
 .search-leave-active .search__panel {
-  transition:
-    opacity var(--dur-2) var(--ease),
-    transform var(--dur-2) var(--ease);
+  transition: opacity var(--dur-2) var(--ease);
 }
 .search-enter-from,
 .search-leave-to {
@@ -327,6 +316,5 @@ defineExpose({ open })
 .search-enter-from .search__panel,
 .search-leave-to .search__panel {
   opacity: 0;
-  transform: translateY(6px);
 }
 </style>

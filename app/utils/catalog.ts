@@ -1,10 +1,12 @@
-/* Catalogue formatting: one place for numbers, codes and dates.
-   Every figure in the interface is tabular and every plate carries an edge code. */
+/* Archive formatting: one place for numbers, codes and dates.
+   Every figure in the interface is tabular and every cut carries its slug. */
 
 export const catalogNo = (id: string, prefix = 'AA', pad = 3) => {
   const digits = id.replace(/\D/g, '')
   return `${prefix}-${(digits || '0').padStart(pad, '0')}`
 }
+
+export const cutNo = (id: string) => catalogNo(id, 'CUT', 3)
 
 export const animeNo = (id: string) => catalogNo(id, 'AN', 2)
 export const collectionNo = (id: string) => catalogNo(id, 'CL', 2)

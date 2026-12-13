@@ -6,7 +6,7 @@
         class="modal"
         role="dialog"
         aria-modal="true"
-        :aria-label="title"
+        :aria-labelledby="titleId"
         @click.self="emit('close')"
         @keydown.esc.stop="emit('close')"
         @keydown="trapTab"
@@ -15,7 +15,7 @@
           <header class="modal__head">
             <div>
               <p v-if="kicker" class="page-kicker">{{ kicker }}</p>
-              <h2 class="modal__title">{{ title }}</h2>
+              <h2 :id="titleId" class="modal__title">{{ title }}</h2>
             </div>
             <button class="modal__close" aria-label="Close" @click="emit('close')">
               <X :size="16" />
@@ -34,12 +34,14 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref, watch, onUnmounted } from 'vue'
+import { nextTick, onMounted, ref, useId, watch, onUnmounted } from 'vue'
 import { X } from '@lucide/vue'
 
 const props = defineProps<{ open: boolean; title: string; kicker?: string }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
+const titleId = useId()
+let returnFocus: HTMLElement | null = null
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -63,19 +65,25 @@ const lock = (on: boolean) => {
   if (import.meta.client) document.body.classList.toggle('is-locked', on)
 }
 
-watch(
-  () => props.open,
-  async (open) => {
-    lock(open)
-    if (!open) return
+const onOpen = async (open: boolean) => {
+  lock(open)
+  if (open) {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
     await nextTick()
     const first = panel.value?.querySelector<HTMLElement>(
       'input, textarea, select, button:not(.modal__close)',
     )
     ;(first ?? panel.value)?.focus()
-  },
-  { immediate: true },
-)
+  } else {
+    returnFocus?.focus()
+    returnFocus = null
+  }
+}
+
+watch(() => props.open, onOpen)
+onMounted(() => {
+  if (props.open) void onOpen(true)
+})
 
 onUnmounted(() => lock(false))
 </script>
@@ -88,7 +96,7 @@ onUnmounted(() => lock(false))
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--scrim);
 }
 .modal__panel {
   width: 100%;
@@ -97,8 +105,8 @@ onUnmounted(() => lock(false))
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-lg);
 }
 .modal__head {
   display: flex;
@@ -111,13 +119,14 @@ onUnmounted(() => lock(false))
   font-family: var(--font-display);
   font-size: 22px;
   line-height: 28px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .modal__close {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
   border: 1px solid transparent;
   border-radius: var(--r-3);
   background: transparent;
@@ -150,9 +159,7 @@ onUnmounted(() => lock(false))
 }
 .modal-enter-active .modal__panel,
 .modal-leave-active .modal__panel {
-  transition:
-    opacity var(--dur-2) var(--ease),
-    transform var(--dur-2) var(--ease);
+  transition: opacity var(--dur-2) var(--ease);
 }
 .modal-enter-from,
 .modal-leave-to {
@@ -161,6 +168,5 @@ onUnmounted(() => lock(false))
 .modal-enter-from .modal__panel,
 .modal-leave-to .modal__panel {
   opacity: 0;
-  transform: translateY(6px);
 }
 </style>

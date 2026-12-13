@@ -5,10 +5,10 @@
 
   <div v-else-if="!items.length" class="empty-wrap">
     <EmptyState
-      title="No frames here yet"
-      description="Add your first moment to the archive and it will appear here."
+      title="No cuts here yet"
+      description="Upload a screenshot and it will be filed here as a cut."
     >
-      <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload moments</NuxtLink>
+      <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
     </EmptyState>
   </div>
 
@@ -104,7 +104,7 @@ const columns = computed(() => {
     const target = heights.indexOf(Math.min(...heights))
     buckets[target]!.push(item)
     const ratio = item.width && item.height ? item.height / item.width : 1.33
-    heights[target]! += ratio + 0.28
+    heights[target]! += ratio + 0.34
   }
   return buckets
 })
@@ -142,7 +142,7 @@ const gridClass = computed(() => (props.mode === 'compact' ? 'grid-compact' : 'g
 }
 .empty-wrap {
   border: 1px dashed var(--line);
-  border-radius: var(--r-4);
+  border-radius: var(--radius-panel);
 }
 @media (max-width: 767px) {
   .masonry {

@@ -32,12 +32,12 @@ defineProps<{ title: string; description?: string }>()
   font-family: var(--font-display);
   font-size: 20px;
   line-height: 26px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text);
 }
 .empty__desc {
   font-size: 13px;
-  color: var(--text-muted);
+  color: var(--text-2);
   max-width: 38ch;
 }
 .empty__action {

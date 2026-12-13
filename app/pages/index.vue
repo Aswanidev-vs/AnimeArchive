@@ -2,82 +2,104 @@
   <section class="home">
     <PageHeader
       kicker="Archive / Home"
-      title="The archive"
-      :description="`${stats.total} moments across ${stats.anime} series, kept by Haruki and Miyu`"
+      title="Your screenshot vault"
+      :description="`${stats.total} cuts across ${stats.anime} series, kept by Haruki and Miyu`"
     >
       <template #actions>
         <NuxtLink to="/upload" class="btn btn--primary">
           <Upload :size="16" />
-          Upload moments
+          Upload screenshots
         </NuxtLink>
       </template>
     </PageHeader>
 
-    <div v-if="featured" class="feature">
-      <div class="feature__frame">
-        <img :src="featured.thumbUrl" :alt="featured.title || 'Featured moment'" class="feature__img" />
-        <span class="feature__code">{{ catalogNo(featured.id) }}</span>
-        <span class="feature__ep">{{ episodeNo(featured.episodeId) }}</span>
+    <!-- Featured cut: the frame is full-bleed, its caption sits in the scrim -->
+    <section v-if="featured" class="hero" :aria-label="`Featured cut: ${featured.title || 'Untitled'}`">
+      <img :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" />
+      <div class="hero__scrim" />
+      <div class="hero__top">
+        <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured cut</span>
+        <span class="slug">{{ cutNo(featured.id) }}</span>
+        <span class="slug">{{ episodeNo(featured.episodeId) }}</span>
       </div>
-
-      <div class="feature__card">
-        <div class="feature__head">
-          <span class="feature__kicker">Featured moment</span>
-          <span class="feature__no">{{ catalogNo(featured.id) }}</span>
+      <div class="hero__content">
+        <p class="hero__series">{{ animeName(featured.animeId) }}</p>
+        <h2 class="hero__title">{{ featured.title || 'Untitled' }}</h2>
+        <p v-if="subtitle(featured)" class="hero__note">{{ subtitle(featured) }}</p>
+        <div class="hero__actions">
+          <button type="button" class="btn btn--primary" @click="openViewer(featured.id)">
+            <Play :size="15" fill="currentColor" />
+            Screen this cut
+          </button>
+          <NuxtLink to="/gallery" class="btn hero__secondary">
+            Browse all cuts
+            <ArrowUpRight :size="15" />
+          </NuxtLink>
         </div>
-        <h2 class="feature__title">{{ featured.title || 'Untitled' }}</h2>
-        <p class="feature__series">
-          {{ animeName(featured.animeId) }}
-          <template v-if="featured.sceneTitle"> · {{ featured.sceneTitle }}</template>
-        </p>
-
-        <blockquote v-if="featured.notes" class="feature__notes">{{ featured.notes }}</blockquote>
-
-        <dl class="feature__meta">
-          <div class="feature__row">
-            <dt>Added</dt>
-            <dd>{{ shortDate(featured.uploadedAt) }}</dd>
-          </div>
-          <div class="feature__row">
-            <dt>By</dt>
-            <dd>{{ featured.uploadedBy === 'u1' ? 'Haruki' : 'Miyu' }}</dd>
-          </div>
-          <div v-if="dimensions(featured.width, featured.height)" class="feature__row">
-            <dt>Size</dt>
-            <dd>{{ dimensions(featured.width, featured.height) }}</dd>
-          </div>
-        </dl>
-
-        <div v-if="featured.tags.length" class="feature__tags">
-          <span v-for="t in featured.tags" :key="t" class="tag">{{ t }}</span>
-        </div>
-
-        <NuxtLink to="/gallery" class="btn feature__open">
-          Open in gallery
-          <ArrowUpRight :size="14" />
-        </NuxtLink>
       </div>
+    </section>
+
+    <!-- Tally cards -->
+    <div class="stats">
+      <article v-for="s in statItems" :key="s.label" class="stat">
+        <span class="stat__icon"><component :is="s.icon" :size="18" /></span>
+        <span class="stat__value">{{ String(s.value).padStart(2, '0') }}</span>
+        <span class="stat__label">{{ s.label }}</span>
+        <span class="stat__note">{{ s.note }}</span>
+      </article>
     </div>
 
-    <div class="counters" aria-label="Archive totals">
-      <div v-for="s in statItems" :key="s.label" class="counter">
-        <span class="counter__value">{{ String(s.value).padStart(3, '0') }}</span>
-        <span class="counter__label">{{ s.label }}</span>
-      </div>
-    </div>
-
+    <!-- Latest cuts with working pill filters -->
     <section class="block">
       <div class="section-head">
-        <h2 class="section-title">Recently added</h2>
-        <NuxtLink to="/recent" class="section-link">View all <ArrowRight :size="12" /></NuxtLink>
+        <h2 class="section-title">Latest cuts</h2>
+        <NuxtLink to="/recent" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <GalleryGrid :items="recent" mode="compact" :selected="new Set()" />
+      <div class="pills" role="group" aria-label="Filter cuts">
+        <button
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'all' }"
+          :aria-pressed="filter.kind === 'all'"
+          @click="filter = { kind: 'all' }"
+        >
+          All cuts <span>{{ allScreenshots.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'favourites' }"
+          :aria-pressed="filter.kind === 'favourites'"
+          @click="filter = { kind: 'favourites' }"
+        >
+          <Heart :size="13" /> Favourites <span>{{ favCount }}</span>
+        </button>
+        <button
+          v-for="a in allAnime"
+          :key="a.id"
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'series' && filter.id === a.id }"
+          :aria-pressed="filter.kind === 'series' && filter.id === a.id"
+          @click="filter = { kind: 'series', id: a.id }"
+        >
+          {{ a.title }} <span>{{ a.screenshotCount }}</span>
+        </button>
+      </div>
+
+      <GalleryGrid
+        :items="visibleCuts"
+        mode="masonry"
+        :selected="emptySelection"
+        @open="openViewer"
+        @toggle-favourite="handleFav"
+      />
     </section>
 
     <section class="block">
       <div class="section-head">
-        <h2 class="section-title">Favourite series</h2>
-        <NuxtLink to="/anime" class="section-link">Browse library <ArrowRight :size="12" /></NuxtLink>
+        <h2 class="section-title">Series boards</h2>
+        <NuxtLink to="/anime" class="section-link">Browse library <ArrowUpRight :size="13" /></NuxtLink>
       </div>
       <div class="series-grid">
         <AnimeCard v-for="a in favAnime" :key="a.id" :anime="a" />
@@ -86,53 +108,70 @@
 
     <section class="block">
       <div class="section-head">
-        <h2 class="section-title">Recent collections</h2>
-        <NuxtLink to="/collections" class="section-link">View all <ArrowRight :size="12" /></NuxtLink>
+        <h2 class="section-title">Collections</h2>
+        <NuxtLink to="/collections" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
       <div class="collection-grid">
         <CollectionCard v-for="c in recentCollections" :key="c.id" :collection="c" />
       </div>
     </section>
 
-    <section class="add-strip">
-      <div class="add-strip__copy">
-        <h2 class="add-strip__title">Add frames to the archive</h2>
-        <p class="add-strip__sub">JPEG, PNG or WebP. Metadata is indexed on upload.</p>
-      </div>
-      <NuxtLink to="/upload" class="btn btn--primary">Upload screenshots</NuxtLink>
-    </section>
+    <ImageViewer v-if="viewerOpen" :items="allScreenshots" :start-id="viewerStart" @close="viewerOpen = false" />
   </section>
 </template>
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue'
-import { Upload, ArrowRight, ArrowUpRight } from '@lucide/vue'
+import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { Screenshot, Anime, Collection } from '~/services/api/types'
-import { catalogNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
+import { cutNo, episodeNo } from '~/utils/catalog'
+import ImageViewer from '~/components/viewer/ImageViewer.vue'
 
-const recent = ref<Screenshot[]>([])
-const favAnime = ref<Anime[]>([])
-const allCollections = ref<Collection[]>([])
 const allScreenshots = ref<Screenshot[]>([])
 const allAnime = ref<Anime[]>([])
+const allCollections = ref<Collection[]>([])
+const viewerOpen = ref(false)
+const viewerStart = ref('')
+const filter = ref<{ kind: 'all' | 'favourites' | 'series'; id?: string }>({ kind: 'all' })
+const emptySelection = new Set<string>()
 
 const featured = computed(() => allScreenshots.value[0])
+const favAnime = computed(() => allAnime.value.filter((a) => a.favourite).slice(0, 4))
 const recentCollections = computed(() => allCollections.value.slice(0, 3))
+const favCount = computed(() => allScreenshots.value.filter((s) => s.favourite).length)
 const stats = computed(() => ({
   total: allScreenshots.value.length,
   anime: allAnime.value.length,
   collections: allCollections.value.length,
-  favourites: allScreenshots.value.filter((s) => s.favourite).length,
+  favourites: favCount.value,
 }))
 const statItems = computed(() => [
-  { label: 'Frames', value: stats.value.total },
-  { label: 'Series', value: stats.value.anime },
-  { label: 'Collections', value: stats.value.collections },
-  { label: 'Favourites', value: stats.value.favourites },
+  { label: 'Cuts in the vault', value: stats.value.total, note: 'Screenshots indexed', icon: Images },
+  { label: 'Series boards', value: stats.value.anime, note: 'Shows with cuts', icon: Library },
+  { label: 'Collections', value: stats.value.collections, note: 'Curated shelves', icon: FolderKanban },
+  { label: 'Favourites', value: stats.value.favourites, note: 'Starred cuts', icon: Heart },
 ])
+const visibleCuts = computed(() => {
+  const f = filter.value
+  if (f.kind === 'favourites') return allScreenshots.value.filter((s) => s.favourite)
+  if (f.kind === 'series') return allScreenshots.value.filter((s) => s.animeId === f.id)
+  return allScreenshots.value.slice(0, 12)
+})
 
 const animeName = (id: string) => allAnime.value.find((a) => a.id === id)?.title ?? ''
+const subtitle = (s: Screenshot) => s.notes || s.description || s.sceneTitle || ''
+const openViewer = (id: string) => {
+  viewerStart.value = id
+  viewerOpen.value = true
+}
+const handleFav = async (id: string) => {
+  const updated = await api.toggleFavourite(id)
+  if (updated) {
+    const i = allScreenshots.value.findIndex((s) => s.id === id)
+    if (i >= 0) allScreenshots.value[i] = updated
+  }
+}
 
 onMounted(async () => {
   const [shots, anime, cols] = await Promise.all([
@@ -143,8 +182,6 @@ onMounted(async () => {
   allScreenshots.value = shots
   allAnime.value = anime
   allCollections.value = cols
-  recent.value = shots.slice(0, 6)
-  favAnime.value = anime.filter((a) => a.favourite).slice(0, 4)
 })
 </script>
 
@@ -152,161 +189,199 @@ onMounted(async () => {
 .home {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 28px;
 }
 
-/* Featured plate: image leads, index card beside it */
-.feature {
-  display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
-  gap: 24px;
-  align-items: start;
-}
-.feature__frame {
+/* Full-bleed featured frame */
+.hero {
   position: relative;
+  min-height: 360px;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--radius-panel);
   background: var(--elevated);
-  aspect-ratio: 16 / 9;
 }
-.feature__img {
+.hero__img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  object-position: center 72%;
 }
-.feature__code,
-.feature__ep {
+.hero__scrim {
   position: absolute;
-  top: 10px;
-  padding: 2px 6px;
-  border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.72);
-  color: #ece7da;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
-  font-variant-numeric: tabular-nums;
+  inset: 0;
+  background:
+    linear-gradient(to top, rgba(5, 7, 14, 0.94) 0%, rgba(5, 7, 14, 0.35) 48%, rgba(5, 7, 14, 0.15) 100%),
+    linear-gradient(to right, rgba(5, 7, 14, 0.55), transparent 60%);
 }
-.feature__code {
-  left: 10px;
-}
-.feature__ep {
-  left: 66px;
-  color: rgba(236, 231, 218, 0.72);
-}
-.feature__card {
+.hero__top {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  z-index: 1;
   display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  background: var(--surface);
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
-.feature__head {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-}
-.feature__kicker {
-  color: var(--text-muted);
-}
-.feature__no {
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-.feature__title {
-  font-family: var(--font-display);
-  font-size: 28px;
-  line-height: 32px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-}
-.feature__series {
-  font-family: var(--font-mono);
+.hero__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--r-pill);
+  background: var(--accent-fill);
+  color: var(--accent-ink);
   font-size: 11px;
-  line-height: 14px;
-  color: var(--text-muted);
+  font-weight: 700;
 }
-.feature__notes {
-  padding: 6px 0 6px 12px;
-  border-left: 2px solid var(--accent);
+.hero__content {
+  position: relative;
+  z-index: 1;
+  max-width: 620px;
+  padding: 140px 28px 28px;
+}
+.hero__series {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gate-accent);
+  margin-bottom: 6px;
+}
+.hero__title {
   font-family: var(--font-display);
+  font-size: clamp(30px, 3.6vw, 46px);
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: var(--gate-text);
+}
+.hero__note {
+  margin-top: 8px;
   font-size: 14px;
   line-height: 20px;
-  color: var(--text-2);
+  color: rgba(246, 248, 255, 0.82);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.feature__meta {
+.hero__actions {
   display: flex;
-  flex-direction: column;
-  margin: 0;
-  border-top: 1px solid var(--line);
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 18px;
 }
-.feature__row {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--line);
+.hero__secondary {
+  border-color: var(--gate-line);
+  background: rgba(246, 248, 255, 0.1);
+  color: var(--gate-text);
+}
+.hero__secondary:hover {
+  background: rgba(246, 248, 255, 0.18);
+  border-color: var(--gate-text);
+}
+
+/* Stat cards */
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.stat {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--elevated);
+}
+.stat__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  grid-row: span 2;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.stat__value {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stat__label {
   font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.feature__row dt {
-  font-family: var(--font-mono);
+.stat__note {
+  grid-column: 2;
   font-size: 11px;
   color: var(--text-muted);
 }
-.feature__row dd {
-  margin: 0;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
-}
-.feature__tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-}
-.feature__open {
-  margin-top: 4px;
-  align-self: flex-start;
-}
 
-/* Counters: one ruled row, not four cards */
-.counters {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  background: var(--surface);
-}
-.counter {
+/* Filter pills */
+.pills {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 16px 20px;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+  margin-bottom: 16px;
+  scrollbar-width: none;
 }
-.counter + .counter {
-  border-left: 1px solid var(--line);
+.pills::-webkit-scrollbar {
+  display: none;
 }
-.counter__value {
-  font-family: var(--font-mono);
-  font-size: 26px;
-  line-height: 30px;
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
 }
-.counter__label {
+.pill span {
   font-family: var(--font-mono);
   font-size: 10px;
-  line-height: 14px;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.pill:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.pill.is-active {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.pill.is-active span {
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .block {
@@ -316,76 +391,48 @@ onMounted(async () => {
 .series-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 24px;
-}
-
-.add-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
-  padding: 20px 24px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-5);
-  background: var(--surface);
-}
-.add-strip__title {
-  font-family: var(--font-display);
-  font-size: 20px;
-  line-height: 26px;
-  font-weight: 500;
-}
-.add-strip__sub {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 2px;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 16px;
 }
 
 @media (max-width: 900px) {
-  .feature {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .feature__frame {
-    min-height: 0;
-    aspect-ratio: 16 / 10;
-  }
-}
-
-@media (max-width: 767px) {
-  .home {
-    gap: 24px;
-  }
-  .counters {
+  .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .counter:nth-child(3) {
-    border-left: none;
+}
+@media (max-width: 767px) {
+  .home {
+    gap: 22px;
   }
-  .counter:nth-child(n + 3) {
-    border-top: 1px solid var(--line);
+  .hero {
+    min-height: 420px;
   }
-  .counter__value {
+  .hero__content {
+    padding: 170px 16px 20px;
+  }
+  .hero__title {
+    font-size: 30px;
+  }
+  .stats {
+    gap: 10px;
+  }
+  .stat {
+    padding: 12px;
+    column-gap: 8px;
+  }
+  .stat__value {
     font-size: 22px;
-    line-height: 26px;
-  }
-  .feature__title {
-    font-size: 24px;
-    line-height: 28px;
   }
   .series-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 16px 12px;
+    gap: 12px;
   }
   .collection-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
   }
 }
 </style>

@@ -3,7 +3,7 @@
     <div class="detail__hero">
       <div class="detail__cover">
         <img :src="anime.coverUrl" :alt="anime.title" />
-        <span class="detail__code">{{ animeNo(anime.id) }}</span>
+        <span class="detail__code slug">{{ animeNo(anime.id) }}</span>
       </div>
       <div class="detail__lead">
         <p class="page-kicker">Index / Anime</p>
@@ -11,7 +11,7 @@
         <p v-if="anime.altTitle" class="detail__alt">{{ anime.altTitle }}</p>
         <p v-if="anime.description" class="detail__desc">{{ anime.description }}</p>
         <div class="detail__stats">
-          <span><b>{{ anime.screenshotCount }}</b> frames</span>
+          <span><b>{{ anime.screenshotCount }}</b> cuts</span>
           <span><b>{{ anime.episodeCount }}</b> episodes</span>
           <span v-if="anime.favourite" class="detail__fav">
             <Heart :size="12" fill="currentColor" /> Favourite
@@ -42,7 +42,7 @@
     </div>
 
     <div class="section-head">
-      <h2 class="section-title">Frames</h2>
+      <h2 class="section-title">Cuts in this series</h2>
       <span class="code">{{ filteredShots.length }} shown</span>
     </div>
 
@@ -118,7 +118,7 @@ onMounted(async () => {
 .detail__cover {
   position: relative;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--radius-plate);
   overflow: hidden;
   background: var(--elevated);
 }
@@ -131,21 +131,13 @@ onMounted(async () => {
   position: absolute;
   top: 8px;
   left: 8px;
-  padding: 2px 6px;
-  border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.72);
-  color: #ece7da;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
 }
 .detail__lead {
   min-width: 0;
 }
 .detail__alt {
-  font-family: var(--font-mono);
   font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
   margin-top: 4px;
 }
@@ -161,14 +153,15 @@ onMounted(async () => {
   flex-wrap: wrap;
   gap: 16px;
   margin-top: 16px;
-  font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
 .detail__stats b {
+  font-family: var(--font-mono);
   font-weight: 500;
   color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 .detail__fav {
   display: inline-flex;
@@ -183,8 +176,8 @@ onMounted(async () => {
   flex-wrap: wrap;
 }
 .reels__label {
-  font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 .reels__list {
@@ -229,7 +222,7 @@ onMounted(async () => {
 .missing,
 .detail-loading {
   border: 1px dashed var(--line);
-  border-radius: var(--r-4);
+  border-radius: var(--radius-panel);
 }
 @media (max-width: 767px) {
   .detail__hero {

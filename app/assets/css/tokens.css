@@ -1,67 +1,80 @@
 /* AnimeArchive design tokens
-   Direction: Sakura & Twilight. Organic, rounded, calm studio surfaces
-   with Plus Jakarta Sans display/UI and JetBrains Mono metadata. */
+   Direction: Night Desk. A floating slate window, a slim rail and indigo accents —
+   the reference's dark app chrome with full-bleed frames and pill filters. */
 
 :root {
-  /* Surfaces: deep twilight slate-indigo */
-  --bg: #12131a;
-  --surface: #191b24;
-  --elevated: #222531;
-  --raised: #2b2f3e;
+  /* Page behind the floating window */
+  --bg: #07080c;
+  /* Window and nested surfaces */
+  --surface: #10131b;
+  --elevated: #171b26;
+  --raised: #202636;
 
-  /* Text roles */
-  --text: #f4f3f8;
-  --text-2: #b8bac9;
-  --text-muted: #7e8296;
+  /* Text roles (all ≥4.5:1 on every surface above) */
+  --text: #f4f6fb;
+  --text-2: #c3cadb;
+  --text-muted: #98a1b5;
 
-  /* Accent & semantic */
-  --accent: #ff758f;
-  --accent-strong: #ff8fa3;
-  --accent-soft: rgba(255, 117, 143, 0.14);
-  --accent-ink: #12131a;
-  --secondary: #7c83fd;
-  --sage: #7c83fd;
-  --positive: #52d196;
-  --warning: #f5b74f;
-  --danger: #f26b6b;
-  --info: #63b3ed;
+  /* Accent: periwinkle. Text/icon role and button fill role are tested separately. */
+  --accent: #a3adff;
+  --accent-fill: #5866e0;
+  --accent-fill-hover: #4a58d4;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(88, 102, 224, 0.2);
+  --positive: #4ade80;
+  --danger: #ff7d7d;
 
   /* Lines */
-  --line: rgba(244, 243, 248, 0.08);
-  --line-strong: rgba(244, 243, 248, 0.16);
+  --line: rgba(243, 246, 255, 0.09);
+  --line-strong: rgba(243, 246, 255, 0.17);
 
   /* Compatibility aliases */
   --border: var(--line);
   --surface-elevated: var(--elevated);
+  --surface-raised: var(--raised);
   --text-secondary: var(--text-2);
 
-  /* Radii: organic nested squircles */
-  --r-1: 8px;
-  --r-2: 12px;
-  --r-3: 16px;
-  --r-4: 20px;
-  --r-5: 24px;
-  --r-pill: 9999px;
-  --radius-card: var(--r-5);
-  --radius-btn: var(--r-pill);
-  --radius-pill: var(--r-pill);
+  /* Frames: overlays burnt into imagery, same spirit in both themes */
+  --gate-bg: rgba(10, 12, 20, 0.72);
+  --gate-text: #f6f8ff;
+  --gate-accent: #c7ceff;
+  --gate-line: rgba(246, 248, 255, 0.25);
 
-  /* Shadows */
-  --shadow-sm: 0 2px 8px -2px rgba(0, 0, 0, 0.18);
-  --shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.28);
-  --shadow-lg: 0 20px 48px -8px rgba(0, 0, 0, 0.40);
-  --shadow-glow: 0 0 0 4px var(--accent-soft);
+  /* Viewer stays a dark screening room, even in light theme */
+  --booth: #0b0d14;
+  --booth-text: #f4f6fb;
+  --booth-muted: #aab3c8;
+  --booth-line: rgba(244, 246, 251, 0.14);
+  --booth-hover: #1b2030;
+  --scrim: rgba(4, 6, 12, 0.66);
+
+  /* Radii: nested by role */
+  --r-1: 4px;
+  --r-2: 8px;
+  --r-3: 10px;
+  --r-4: 14px;
+  --r-5: 20px;
+  --r-pill: 999px;
+  --radius-plate: 14px;
+  --radius-panel: 18px;
+  --radius-btn: 10px;
+  --radius-field: 10px;
+  --radius-window: 22px;
+
+  /* Shadows: the window, menus and dialogs really float */
+  --shadow-window: 0 28px 80px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.5);
 
   /* Type */
-  --font-display: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
-  --font-sans: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', sans-serif;
+  --font-sans: 'Inter', 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Mono', Consolas, monospace;
 
-  /* Motion: one curve */
+  /* Motion: quiet opacity/colour transitions, one curve */
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --dur-1: 140ms;
-  --dur-2: 200ms;
-  --dur-3: 280ms;
+  --dur-1: 120ms;
+  --dur-2: 180ms;
+  --dur-3: 240ms;
   --dur-4: 420ms;
 
   /* Layers */
@@ -75,32 +88,41 @@
 }
 
 [data-theme='light'] {
-  --bg: #faf8f5;
+  /* Soft lavender paper */
+  --bg: #e9ecf5;
   --surface: #ffffff;
-  --elevated: #f2efe9;
-  --raised: #e8e3da;
+  --elevated: #f3f5fb;
+  --raised: #e6eaf4;
 
-  --text: #1c1d24;
-  --text-2: #545766;
-  --text-muted: #848798;
+  --text: #171b28;
+  --text-2: #48526a;
+  --text-muted: #5b6580;
 
-  --accent: #e04f6d;
-  --accent-strong: #c93b59;
-  --accent-soft: rgba(224, 79, 109, 0.1);
+  --accent: #4655c8;
+  --accent-fill: #5462de;
+  --accent-fill-hover: #4655c8;
   --accent-ink: #ffffff;
-  --secondary: #5b63d3;
-  --sage: #5b63d3;
-  --positive: #1e9e63;
-  --warning: #c78214;
-  --danger: #d13b3b;
-  --info: #2b7cb8;
+  --accent-soft: rgba(84, 98, 222, 0.12);
+  --positive: #1f7a4d;
+  --danger: #c03434;
 
-  --line: rgba(28, 29, 36, 0.08);
-  --line-strong: rgba(28, 29, 36, 0.16);
+  --line: rgba(23, 27, 40, 0.1);
+  --line-strong: rgba(23, 27, 40, 0.18);
 
-  --shadow-sm: 0 2px 8px -2px rgba(28, 29, 36, 0.06);
-  --shadow-md: 0 8px 24px -4px rgba(28, 29, 36, 0.10);
-  --shadow-lg: 0 20px 48px -8px rgba(28, 29, 36, 0.16);
+  --gate-bg: rgba(12, 14, 24, 0.72);
+  --gate-text: #f6f8ff;
+  --gate-accent: #c7ceff;
+  --gate-line: rgba(246, 248, 255, 0.25);
+
+  --booth: #0b0d14;
+  --booth-text: #f4f6fb;
+  --booth-muted: #aab3c8;
+  --booth-line: rgba(244, 246, 251, 0.14);
+  --booth-hover: #1b2030;
+  --scrim: rgba(24, 28, 42, 0.42);
+
+  --shadow-window: 0 28px 70px rgba(60, 70, 110, 0.2), 0 2px 8px rgba(60, 70, 110, 0.1);
+  --shadow-lg: 0 24px 64px rgba(40, 50, 90, 0.22);
 
   color-scheme: light;
 }

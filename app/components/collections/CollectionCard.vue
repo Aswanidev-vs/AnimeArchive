@@ -3,12 +3,12 @@
     <div class="shelf__cover">
       <img v-if="collection.coverUrl" :src="collection.coverUrl" :alt="collection.name" loading="lazy" />
       <div v-else class="shelf__cover-empty"><FolderKanban :size="20" /></div>
-      <span class="shelf__code">{{ collectionNo(collection.id) }}</span>
+      <span class="shelf__code slug">{{ collectionNo(collection.id) }}</span>
     </div>
     <div class="shelf__body">
       <h3 class="shelf__name">{{ collection.name }}</h3>
       <p v-if="collection.description" class="shelf__desc">{{ collection.description }}</p>
-      <p class="shelf__count">{{ collection.screenshotIds.length }} frames</p>
+      <p class="shelf__count">{{ collection.screenshotIds.length }} cuts</p>
       <div v-if="$slots.actions" class="shelf__actions">
         <slot name="actions" />
       </div>
@@ -35,7 +35,7 @@ defineProps<{ collection: Collection }>()
   aspect-ratio: 3 / 2;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--radius-plate);
   background: var(--elevated);
 }
 .shelf__cover img {
@@ -53,14 +53,6 @@ defineProps<{ collection: Collection }>()
   position: absolute;
   top: 8px;
   left: 8px;
-  padding: 2px 6px;
-  border-radius: var(--r-1);
-  background: rgba(20, 21, 17, 0.72);
-  color: #ece7da;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 14px;
-  letter-spacing: 0.04em;
 }
 .shelf__body {
   display: flex;
@@ -72,8 +64,8 @@ defineProps<{ collection: Collection }>()
   font-family: var(--font-display);
   font-size: 18px;
   line-height: 22px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 .shelf__desc {
   font-size: 12px;
@@ -87,7 +79,7 @@ defineProps<{ collection: Collection }>()
 .shelf__count {
   margin-top: 4px;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;

@@ -1,7 +1,9 @@
-import { ref, watch } from 'vue'
+import { watch } from 'vue'
 
+// One shared instance per app: every caller (switcher, settings, init) must
+// read and write the same theme, or the switcher and the page can disagree.
 export function useTheme() {
-  const theme = ref<'dark' | 'light'>('dark')
+  const theme = useState<'dark' | 'light'>('aa-theme-state', () => 'dark')
 
   const apply = () => {
     if (import.meta.client) {

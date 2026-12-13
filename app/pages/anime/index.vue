@@ -1,6 +1,6 @@
 <template>
   <div class="anime-page">
-    <PageHeader kicker="Index / Anime" title="Anime library" :description="`${list.length} series in the index`">
+    <PageHeader kicker="Index / Anime" title="Anime library" :description="`${list.length} series boards`">
       <template #actions>
         <label class="search-field">
           <Search :size="14" />
@@ -44,11 +44,11 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 36px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   min-width: 220px;
   border: 1px solid var(--line);
-  border-radius: var(--r-3);
+  border-radius: var(--radius-field);
   background: var(--surface);
   color: var(--text-muted);
   transition: border-color var(--dur-1) var(--ease);
@@ -67,7 +67,7 @@ onMounted(async () => {
 }
 .empty {
   border: 1px dashed var(--line);
-  border-radius: var(--r-4);
+  border-radius: var(--radius-panel);
 }
 @media (max-width: 767px) {
   .anime-grid {

@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Gallery"
       title="Gallery"
-      :description="`${items.length} moments in the archive`"
+      :description="`${items.length} cuts in the vault`"
     >
       <template v-if="selected.size" #actions>
         <div class="selection">

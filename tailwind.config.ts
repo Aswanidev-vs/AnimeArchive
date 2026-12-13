@@ -6,8 +6,8 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        serif: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
-        sans: ['"Plus Jakarta Sans"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        display: ['"Plus Jakarta Sans"', '"Inter"', 'sans-serif'],
+        sans: ['"Inter"', '"Plus Jakarta Sans"', '"Segoe UI"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'Consolas', 'monospace'],
       },
       colors: {
@@ -15,14 +15,17 @@ export default {
           950: 'var(--bg)',
           900: 'var(--surface)',
           800: 'var(--elevated)',
+          700: 'var(--raised)',
         },
+        accent: 'var(--accent)',
+        indigo: 'var(--accent-fill)',
       },
       borderRadius: {
         sm: '8px',
-        DEFAULT: '12px',
+        DEFAULT: '10px',
         md: '12px',
-        lg: '16px',
-        xl: '24px',
+        lg: '14px',
+        xl: '18px',
       },
       transitionTimingFunction: {
         out: 'cubic-bezier(0.22, 1, 0.36, 1)',
