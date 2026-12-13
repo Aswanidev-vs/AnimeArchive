@@ -170,7 +170,7 @@ onMounted(async () => {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
   width: 100%;
   height: calc(100vh - 28px - 64px);
   position: sticky;
@@ -195,8 +195,8 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 32px;
-  padding: 0 11px;
+  height: 36px;
+  padding: 0 12px;
   border: 1px solid transparent;
   border-radius: var(--r-3);
   background: transparent;
@@ -231,22 +231,23 @@ onMounted(async () => {
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .nav-label {
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
   color: var(--text-muted);
-  padding: 0 11px;
-  margin-bottom: 6px;
+  /* Align section labels with the nav text; icons sit in the left gutter */
+  padding: 0 12px 0 36px;
+  margin-bottom: 8px;
 }
 .nav-link {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 8px;
   height: 40px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--r-3);
   color: var(--text-muted);
   font-size: 13px;
@@ -290,7 +291,7 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   height: 32px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--r-3);
   color: var(--text-muted);
   font-size: 12px;
@@ -369,9 +370,9 @@ onMounted(async () => {
 .settings-link {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 8px;
   height: 40px;
-  padding: 0 11px;
+  padding: 0 12px;
   border-radius: var(--r-3);
   color: var(--text-muted);
   font-size: 13px;
