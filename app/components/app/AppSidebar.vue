@@ -195,27 +195,31 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--elevated);
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--r-3);
+  background: transparent;
   color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   transition:
+    background-color var(--dur-1) var(--ease),
     border-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
 .sidebar__collapse:hover {
-  border-color: var(--line-strong);
+  background: var(--elevated);
+  border-color: var(--line);
   color: var(--text);
 }
 .is-collapsed .sidebar__collapse {
   width: 40px;
   justify-content: center;
   padding: 0;
+  border-color: var(--line);
+  background: var(--elevated);
 }
 
 .sidebar__nav {
@@ -230,14 +234,12 @@ onMounted(async () => {
   gap: 3px;
 }
 .nav-label {
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 14px;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
   color: var(--text-muted);
-  padding: 0 10px;
-  margin-bottom: 4px;
+  padding: 0 11px;
+  margin-bottom: 6px;
 }
 .nav-link {
   display: flex;
