@@ -115,3 +115,109 @@ the decisions themselves predate it.
   editor/tooling directories inside the project root.
 - **Consequence:** `ignore` must be extended if other tool directories appear,
   otherwise watcher performance regresses quietly.
+
+## 2026-12-14 — Django + DRF for the backend, uv for Python dependencies
+
+- **Decision:** the API is Django with Django REST Framework, Python 3.12,
+  dependencies managed by uv and locked in `backend/uv.lock`.
+- **Alternatives:** FastAPI, Flask, a Node/Nitro server route in the Nuxt app, a
+  Go service (the earlier `architecture.md` mentioned Go/Python).
+- **Why:** the workload is ordinary CRUD over relational metadata plus auth and
+  permissions — the part Django is strongest at. The built-in auth, admin and
+  migration tooling means less code for a two-person team, and DRF gives the
+  serializer/viewset layer the `ApiClient` contract already resembles.
+- **Status:** Django + uv scaffolded (`d8af028`, `backend/config/`). **DRF is not
+  installed** — `backend/uv.lock` pins Django alone. No apps or models exist.
+- **Consequence:** choosing Django also chooses its `auth_user` table, which
+  collides with the `user` table in the target schema — see open question 2 in
+  `ARCHITECTURE.md`.
+
+## 2026-12-14 — Neon PostgreSQL as the shared metadata store
+
+- **Decision:** both users share one Neon PostgreSQL database for image
+  metadata, image locations, storage accounts, collections and backup jobs.
+- **Alternatives:** SQLite in a shared volume, a second managed Postgres
+  (Supabase, Railway), keeping metadata in Backblaze B2 object keys.
+- **Why:** two users writing concurrently from two machines need one authoritative
+  relational store; serverless Postgres keeps the ops burden near zero at this
+  scale, and the relations (image ↔ location ↔ backup job) are genuinely
+  relational rather than document-shaped.
+- **Status:** accepted, **not wired**. `backend/config/settings.py:75-80` still
+  points at SQLite.
+- **Consequence:** the database becomes the single point of failure for the
+  archive's discoverability — if Neon is lost the bytes survive but the index
+  does not. Postgres dumps belong in the backup plan alongside the images.
+
+## 2026-12-14 — A logical image is separate from its physical locations
+
+- **Decision:** `image` is the archive's identity and holds no bytes and no
+  provider object ID. Each physical copy is an `image_location` row pointing at a
+  `storage_account` and an `object_key`. See
+  `diagrams/logical-image-vs-locations.jpeg`.
+- **Alternatives:** store B2 object keys directly on the image row; duplicate the
+  image row per provider; treat Drive file IDs as the primary identity.
+- **Why:** the same frame has to be able to live in B2 (primary), Drive
+  (imported) and the other user's B2 (backup) at once. Keeping identity in
+  `image` means collections, tags and search keep working when a copy moves,
+  fails or is deleted, and "is this backed up?" becomes a query over locations
+  rather than a remembered flag.
+- **Status:** accepted, **not built**.
+- **Consequence:** every read path needs a location join and a rule for picking
+  which location to serve. That rule does not exist yet.
+
+## 2026-12-14 — Provider-agnostic storage adapter interface
+
+- **Decision:** one interface (`upload`, `download`, `delete`, `list`,
+  `get_metadata`) with provider-specific adapters behind it. Authentication lives
+  inside the adapter; a storage manager resolves `storage_account` → adapter and
+  is the only code that reads `credentials_reference`.
+- **Alternatives:** hardcode B2 (production S3 SDK) first and generalise later;
+  one fat client with `if provider ==` branches; adopt a third-party storage
+  abstraction library.
+- **Why:** MEGA, R2 and Dropbox are explicitly foreseeable additions, and B2 and
+  Drive differ in nearly every respect (S3 signatures vs OAuth refresh, key vs
+  file ID). One narrow interface absorbs that difference at a single seam.
+- **Status:** accepted, **not built**. No provider is integrated.
+- **Consequence:** the cost is designing against two providers before either
+  works; the mitigation is that only the interface is fixed up front, adapters
+  come one at a time.
+
+## 2026-12-14 — Backup is a separate, verification-gated subsystem
+
+- **Decision:** backup is its own subsystem, not a flag set during upload.
+  `backup_job` records (image, source location, destination account); a durable
+  background worker runs and retries it; the destination object is checksum-
+  verified against `image.checksum_sha256`; the copy is marked verified only
+  after that passes; restores are tested periodically.
+- **Alternatives:** replicate during upload in the same request; trust a
+  successful upload's HTTP status as proof of a backup; treat the second user's
+  account as a mirror without verification.
+- **Why:** upload success proves a write returned, not that a recoverable copy
+  exists. The feasibility assessment rates backup reliability *high* difficulty
+  and calls it out as the biggest gap between "upload works" and "the archive is
+  safe" — verify-then-trust is the only way to know.
+- **Status:** accepted, **not built**. `backup_job` also lacks an attempt count
+  and last-error column, so "retry failed jobs" is not yet expressible in the
+  schema.
+- **Consequence:** durability depends on the worker process staying alive, which
+  makes the hosting choice in open question 3 a correctness concern, not just a
+  cost one.
+
+## 2026-12-14 — Phased rollout: B2 before Drive, extra providers last
+
+- **Decision:** build in this order — (1) Django auth, Neon, the core models and
+  a real gallery read; (2) B2 with presigned direct uploads, Pillow thumbnails
+  and checksum verification; (3) Drive OAuth and import; (4) backup and restore;
+  (5) further providers only after 1–4 are stable.
+- **Alternatives:** all providers in parallel; Drive first because the existing
+  screenshot collections already live there; build the full abstraction before
+  the first upload.
+- **Why:** Drive is the highest-risk integration (per-user OAuth, scope
+  restrictions, verification requirements) and the extra providers are pure
+  optionality. B2 delivers a working archive soonest, and backup only becomes
+  meaningful once there are two accounts to reconcile — which is why it follows
+  Drive rather than preceding it.
+- **Status:** accepted as the build order; phase 1 not started.
+- **Consequence:** the first usable version will not contain the existing Drive
+  collection, so importing it is a deliberate later milestone rather than part of
+  "done".
