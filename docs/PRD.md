@@ -171,14 +171,15 @@ separate.
 
 ## Current Status (2026-12-14)
 
-Front end complete against mock data. Django backend is a scaffold: project
-config only, no apps, no models, no DRF, still SQLite. No storage provider is
-integrated, no backup subsystem exists, and no auth is wired.
+Front end complete and wired over HTTP to a real DRF backend (apps `archive`
+and `storage`): every `ApiClient` method is a real `/api/` endpoint, the
+schema carries every field the UI renders (`width`/`height`, `characters`,
+`favourite`, `notes`, `thumb_url`, …), storage is phase 1 local disk behind
+`ImageLocation` rows, and the database is SQLite locally / Neon via
+`DATABASE_URL`. Still target-only: B2/Drive providers, presigned uploads, the
+backup worker, and auth (intentionally none — open API, Django admin manages).
 
 Previously listed as unfixed, now resolved: uploaded frames keep their episode
 (resolved against the series' own reels), and dialogs trap Tab with focus
 returned to the opener. Remaining gaps are listed in `ARCHITECTURE.md` → Known
-constraints and Open questions — the schema is missing several fields the built
-UI renders (`width`/`height`, `characters`, `favourite`, `notes`, `thumb_url`),
-so no migration can be written before those are settled. Progress is in
-`timeline.md`.
+constraints and Open questions. Progress is in `timeline.md`.

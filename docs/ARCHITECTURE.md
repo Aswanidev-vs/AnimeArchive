@@ -1,27 +1,30 @@
 # ARCHITECTURE — AnimeArchive
 
-Canonical technical reference. `architecture.md` and `workflow.md` at the repo
-root remain as terse quick-reference; if they drift, this file wins.
+Canonical technical reference. The terse root quick-references that once
+shadowed this file (`architecture.md`, `workflow.md`) were removed once the
+backend landed; this file is the only architecture record.
 
 Two things live in this file and they must not be confused:
 
-- **Built** — what exists in the repo today. Front end is real and working
-  against mock data; the backend is a bare Django scaffold.
+- **Built** — what exists in the repo today. The Nuxt front end is wired over
+  HTTP to a real Django REST Framework backend (`archive` + `storage` apps);
+  phase 1 stores bytes on local disk behind `ImageLocation` rows.
 - **Target** — the multi-provider archival system designed on 2026-12-14
   (diagrams in `diagrams/`, feasibility assessment in
-  `assessments/2026-12-14-feasibility.md`). Rated 8/10 feasible, **none of it
-  built yet**.
+  `assessments/2026-12-14-feasibility.md`). Rated 8/10 feasible. The phase 1
+  backend now exists; B2/Drive providers, presigned uploads and the background
+  worker remain target-only.
 
 ## Status at a glance
 
 | Layer | State |
 |---|---|
-| Nuxt 4 front end | Built — 9 routes, full mock data, no network calls |
-| Django backend | Scaffold only — `config/` project, no apps, no models, no DRF |
-| Database | Django default SQLite. Neon PostgreSQL agreed, not wired |
-| Storage providers | None integrated. B2 and Drive are target |
-| Backup subsystem | Designed on paper only |
-| Auth | Django's stock `auth` app installed; nothing uses it |
+| Nuxt 4 front end | Built — 9 routes, data over HTTP via `services/api/http.ts` + `client.ts` |
+| Django backend | Built — DRF apps `archive` (Profile, Anime, Episode, Tag, Image, Collection + through models) and `storage` (StorageAccount, ImageLocation, BackupJob) |
+| Database | SQLite locally; Neon PostgreSQL via `DATABASE_URL` (dj-database-url + psycopg) |
+| Storage providers | Phase 1: local disk (`MEDIA_ROOT`) behind `ImageLocation` rows. B2 and Drive are target |
+| Backup subsystem | `BackupJob` model built (attempts/last_error included); worker still target |
+| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false); management via Django admin (`/admin/`) |
 
 ## Stack
 
@@ -34,23 +37,24 @@ Two things live in this file and they must not be confused:
 | Styling | CSS custom properties + scoped CSS; Tailwind pipeline present via `@nuxtjs/tailwindcss` but the UI is hand-written CSS |
 | Icons | `@lucide/vue`, one set, 16px inline / 20px mobile nav |
 | Package manager | bun (`bun.lock`); `package-lock.json` is stale/untracked |
-| Data | In-memory mock inside `app/services/api/client.ts` |
-| Backend | Django 6.1.4 on Python 3.12, managed with uv (`backend/pyproject.toml`) |
+| Data | HTTP via `app/services/api/http.ts` (ofetch) + `client.ts`; server/public base split via `NUXT_API_BASE` / `NUXT_PUBLIC_API_BASE` |
+| Backend | Django 6.1.4 + DRF 3.18 on Python 3.12, managed with uv (`backend/pyproject.toml`), with Pillow, dj-database-url + psycopg, django-cors-headers, gunicorn |
+| Storage (phase 1) | Local disk under `MEDIA_ROOT` behind `ImageLocation` rows; Pillow derives thumbnails, dimensions and sha256 on upload |
 
 ### Target
 
 | Concern | Choice | State |
 |---|---|---|
-| API layer | Django + Django REST Framework | DRF not installed yet |
-| Database | Neon PostgreSQL, shared by both users | Not wired |
-| Primary storage | Backblaze B2 (S3-compatible API) | Not integrated |
+| API layer | Django + Django REST Framework | Built (phase 1) |
+| Database | Neon PostgreSQL, shared by both users | Wired via `DATABASE_URL`; SQLite locally |
+| Primary storage | Backblaze B2 (S3-compatible API) | Not integrated — local disk is the phase 1 backend |
 | Imported storage | Google Drive, per-user OAuth | Not integrated |
-| Image processing | Pillow — metadata, thumbnails | Not installed |
+| Image processing | Pillow — metadata, thumbnails | Built — runs on upload |
 | Long-running work | Separate background worker | Not created |
-| Hosting | Wasmer — flagged as a risk, not validated | Undecided |
+| Hosting | Wasmer — flagged as a risk, not validated | Undecided; Docker Compose provided |
 
-Django REST Framework, Pillow and a Postgres driver all appear in the design and
-in none of `backend/uv.lock`, which currently pins Django alone.
+DRF, Pillow, dj-database-url + psycopg, django-cors-headers and gunicorn are
+installed and locked in `backend/uv.lock` alongside Django.
 
 ## System architecture (target)
 
@@ -75,23 +79,25 @@ locations that point at providers.
 
 ## Data flow
 
-### Built (mock)
+### Built (HTTP)
 
 ```
 pages ──► composables (useGallery, useAnimeIndex, useTheme, useSidebar)
   │                    │
-  └────────────────────┴──► services/api/client.ts  (ApiClient)
+  └────────────────────┴──► services/api/client.ts  (ApiClient, HTTP impl)
                                   │
-                                  ├── mockData.ts      seed constants
-                                  └── module-level mutable arrays
+                                  ├── services/api/http.ts  (ofetch; server/public base)
+                                  └── /api/*  DRF -> SQLite / Neon, local-disk media
 ```
 
 - **No component touches data directly.** Everything is an `api.*` call, all
   promises (so a network-backed implementation needs no call-site changes).
-- **Mock store is module-level and mutable** (`let screenshots/collections/anime`
-  at `client.ts:5-7`). Mutations persist for the lifetime of the JS context and
-  reset on reload. On the server this state is shared across requests, which is
-  fine only because nothing is persisted.
+- **`http.ts` splits the base by environment**: SSR uses `NUXT_API_BASE`
+  (private/compose address), the browser uses `NUXT_PUBLIC_API_BASE`. One code
+  path, two dialects of the same origin.
+- **Seed data now lives in the backend** (`backend/archive/demo_data.py`,
+  applied by `manage.py seed_archive`; opt out with
+  `ANIMEARCHIVE_SEED_DEMO=false`). The front-end `mockData.ts` was deleted.
 - **`useAnimeIndex`** is a module-scoped cache of the series list with a
   deduplicating promise, so cards and the viewer resolve a series title without
   each refetching or hardcoding a name map.
@@ -170,25 +176,30 @@ provider independence real rather than aspirational:
 - Consequence: "is this frame backed up?" is a query over locations, not a
   remembered boolean.
 
-### Gaps between the schema and the current UI
+### Gaps between the schema and the current UI — resolved in phase 1
 
-The ERD predates a full read of `types.ts` and does not yet carry several fields
-the built front end actually renders. These must be resolved before the first
-migration, or the gallery breaks on real data:
+The ERD predated a full read of `types.ts`. The phase 1 migration now carries
+every field the built front end renders (verified against
+`backend/archive/models.py` and `backend/storage/models.py`):
 
 | Needed by | Field | Status |
 |---|---|---|
-| `GalleryGrid` masonry | `width`, `height` on the image | **Missing** — masonry ratio math has no source |
-| `ImageViewer`, search | `characters[]` | **Missing** — no table, no column |
-| Filter bar | `favourite` | **Missing** — no column on `image` |
-| Viewer notes, collection pages | `notes` / `description` | **Missing** on both `image` and `collection` |
-| Collection detail | `cover_url`, `updated_at` | **Missing** on `collection` |
-| Series page | `season` on episode, `description` on anime | **Missing** |
-| Every card and plate | `thumb_url` | **Missing** — must either be a column or a derivable `object_key` convention |
-| Backup retry (architect §5.3) | attempt count, last error | **Missing** on `backup_job` — "retry failed jobs" is not expressible yet |
+| `GalleryGrid` masonry | `width`, `height` on the image | Built — read by Pillow on upload |
+| `ImageViewer`, search | `characters[]` | Built — JSON list on `Image` |
+| Filter bar | `favourite` | Built — boolean on `Image` (and `Anime`) |
+| Viewer notes, collection pages | `notes` / `description` | Built on `Image`, `Collection` and `Anime` |
+| Collection detail | `cover_url`, `updated_at` | Built on `Collection` |
+| Series page | `season` on episode, `description` on anime | Built |
+| Every card and plate | `thumb_url` | Built — column plus Pillow-generated thumbnail file |
+| Backup retry (architect §5.3) | attempt count, last error | Built — `attempts` / `last_error` on `BackupJob` |
 
-`Screenshot.viewedAt` and `Tag` are modelled in the front end; `viewedAt` has no
-target column and `Tag` is currently unused by the UI.
+`Screenshot.viewedAt` is modelled in the front end and now has a `viewed_at`
+column on `Image`. `Tag` has a real table and read-only endpoint; the UI still
+does not surface tags.
+
+Note the naming split: the front-end `Screenshot` (with `originalUrl` /
+`thumbUrl`) is the backend `Image` model, whose bytes live in `ImageLocation`
+rows under `MEDIA_ROOT` for phase 1.
 
 ## Storage abstraction (target)
 
@@ -293,15 +304,22 @@ app/
   composables/                useTheme, useSidebar, useGallery, useAnimeIndex
   services/api/
     types.ts                  domain interfaces (the contract)
-    mockData.ts               17 screenshots, 6 series, 4 collections, storage info
-    client.ts                 ApiClient interface + mock implementation
+    http.ts                   ofetch wrapper; server/public base split
+    client.ts                 ApiClient interface + HTTP implementation
   utils/catalog.ts            catalogue codes, byte/date/dimension formatting
   assets/css/                 tokens.css → tailwind.css → base.css (load order)
 backend/
   manage.py
-  config/                     settings.py, urls.py, wsgi.py, asgi.py — nothing else
-  pyproject.toml              Django 6.1.4 only
+  config/                     settings.py, urls.py, wsgi.py, asgi.py
+  archive/                    Profile, Anime, Episode, Tag, Image, Collection + through
+                              models; DRF viewsets/serializers; ingest.py (Pillow);
+                              demo_data.py + `seed_archive` management command
+  storage/                    StorageAccount, ImageLocation, BackupJob models
+  pyproject.toml              Django 6.1.4 + DRF, Pillow, dj-database-url/psycopg, gunicorn
   uv.lock
+Dockerfile.backend            migrate + seed + gunicorn
+Dockerfile.frontend           node build of the Nuxt app
+docker-compose.yml            api + web services (see Build & deploy)
 public/                       logo.png, favicon.ico/png, robots.txt
 ```
 
@@ -323,8 +341,12 @@ Other: `search(query)`, `getStorageInfo`.
 alt title, and collection name; results capped at 20 and typed as
 `screenshot | anime | collection | tag`.
 
-This set is the DRF resource list to build against — no endpoint should be
-invented that is not already a method here.
+Every method above is a real endpoint under `/api/` in the DRF backend
+(screenshots CRUD + upload + `toggle_favourite`, anime + `episodes` action,
+episodes, collections + `add_image`/`remove_image`, tags, search, storage).
+`client.ts` is the HTTP implementation of the same interface, over `http.ts`
+(ofetch, server/public base split via `NUXT_API_BASE` / `NUXT_PUBLIC_API_BASE`) —
+no endpoint is invented that is not already a method here.
 
 ## Notable implementation details
 
@@ -336,13 +358,15 @@ invented that is not already a method here.
 - **Viewer** handles `Escape`, `←/→`, `F`, `+/-`, locks body scroll while open,
   and offers zoom (0.5–3×), favourite toggle, fullscreen, and add-to-collection
   via a filterable combobox (`ImageViewer.vue`).
-- **Upload** simulates progress with a `setInterval` ramp to 95% then completes;
-  previews are `URL.createObjectURL` object URLs. Nothing is transmitted.
+- **Upload** posts the file to the API (`POST /api/screenshots/`) with real
+  XHR progress; previews are `URL.createObjectURL` object URLs until the server
+  responds. Pillow derives the thumbnail, dimensions and sha256 server-side.
 - **`nuxt.config.ts`** performance settings: `experimental.watcher: 'builder'`,
   `buildCache: true`, and `.mimocode`/`dist` ignored. Fonts come from Google
   Fonts via `<link>` preconnect.
-- **`runtimeConfig.public.apiBase = '/api'`** is declared but unused by the mock
-  client — it exists for the future HTTP implementation.
+- **`runtimeConfig` API bases**: `apiBase` (server, from `NUXT_API_BASE`) and
+  `public.apiBase` (browser, from `NUXT_PUBLIC_API_BASE`, default
+  `http://127.0.0.1:8000/api`) are read by `http.ts`, which picks per environment.
 
 ## Build & deploy
 
@@ -351,28 +375,33 @@ invented that is not already a method here.
   .nuxt/tsconfig.json` (so `nuxt prepare` must have run, i.e. after install).
 - SSR output: `.output/`, run with `bun .output/server/index.mjs` or any Node
   host. `generate` produces a static build.
-- Backend: `uv sync` then `uv run python manage.py runserver` in `backend/`;
-  `uv run python manage.py migrate` targets SQLite until `DATABASES` changes.
-- `Dockerfile` + `.dockerignore` exist at the root and build from the
-  `astral-sh/uv` image, but the `CMD` points at `main.py`, which does not exist.
-  The image does not run as committed.
-- **Two Python projects.** The root `pyproject.toml` declares `animearchive`
-  with **no dependencies**; `backend/pyproject.toml` is the one that actually
-  holds Django. The root `Dockerfile` builds the empty one and copies `uv.lock`
-  from the root. Until these are reconciled, the container and the backend are
-  unrelated artefacts.
+- Backend: in `backend/`, `uv sync`; `uv run python manage.py migrate`;
+  `uv run python manage.py seed_archive` (idempotent demo seed; opt out with
+  `ANIMEARCHIVE_SEED_DEMO=false`); `uv run python manage.py runserver`. The
+  database is SQLite locally and Neon via `DATABASE_URL` when set.
+- Docker: `docker compose up --build` runs `Dockerfile.backend`
+  (migrate + seed + gunicorn on :8000) and `Dockerfile.frontend` (Nuxt build
+  on :3000), with `NUXT_API_BASE=http://api:8000/api` for SSR and
+  `NUXT_PUBLIC_API_BASE` for the browser. The old broken root `Dockerfile`
+  (built the empty root project, ran nonexistent `main.py`) was deleted, along
+  with that empty root `pyproject.toml`; `backend/pyproject.toml` is the only
+  Python project and the one the Docker image builds.
 
 ## Known constraints
 
-- No persistence — every reload restores mock seed data.
-- No auth wired; the two members and the uploader mapping
-  (`uploadedBy === 'u1' ? 'Haruki' : 'Miyu'`, repeated in home and viewer) are
-  hardcoded.
+- Persistence is real (database + local-disk media), but phase 1 storage is a
+  single local disk behind `ImageLocation` rows — B2/Drive adapters and the
+  backup worker are still target, so `BackupJob` rows have no runner yet.
+- No auth wired, deliberately: the API is open by default (`API_REQUIRE_AUTH`,
+  default false) because only two members use it; management is via Django
+  admin (`/admin/`). Uploads default to the owner profile as sender. The
+  front-end display mapping (`uploadedBy === 'u1' ? 'Haruki' : 'Miyu'`, in the
+  viewer and home) is still hardcoded, fed by seeded `Profile.public_id` values.
 - Search results for screenshots navigate to `/gallery`, not to a specific
   frame; collection results go to `/collections`. No `tag` results are produced.
 - `Screenshot.viewedAt` is modelled but unused, and has no target column.
-- `settings.vue` storage and data sections are placeholders against mock
-  `StorageInfo`; nothing reads a real account.
+- `settings.vue` storage reads go to the real `/api/storage/` endpoint, but it
+  reports the phase 1 local-disk `StorageAccount`; no cloud account is connected.
 - Two defects recorded here on 2026-12-12 are now **fixed** — uploaded frames
   resolve their episode against the series' own reels (`client.ts:65-70`), and
   `AppModal` + `SearchCommand` trap Tab and hand focus back to the opener
