@@ -1,0 +1,356 @@
+"""DRF endpoints implementing `ApiClient` from `app/services/api/client.ts`.
+
+Every route here has a corresponding method in the front end's interface; nothing
+is invented beyond that contract.
+"""
+
+from django.db.models import Count, Q, Sum
+from django.shortcuts import get_object_or_404
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from archive.ingest import default_uploader, ingest_image
+from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
+from archive.serializers import (
+    AnimeSerializer,
+    CollectionSerializer,
+    CollectionWriteSerializer,
+    EpisodeSerializer,
+    ImageSerializer,
+    ImageUpdateSerializer,
+    ImageUploadSerializer,
+    TagSerializer,
+)
+from storage.models import ImageLocation, StorageAccount
+
+
+def _truthy(value: str | None) -> bool | None:
+    if value is None or value == '':
+        return None
+    return value.strip().lower() in {'1', 'true', 'yes'}
+
+
+def image_queryset():
+    return Image.objects.select_related(
+        'anime', 'episode', 'uploaded_by', 'uploaded_by__profile'
+    ).prefetch_related('tags')
+
+
+def anime_queryset():
+    return Anime.objects.select_related('cover_image').annotate(
+        annotated_screenshot_count=Count('images', distinct=True),
+        annotated_episode_count=Count('episodes', distinct=True),
+    )
+
+
+def episode_queryset():
+    return Episode.objects.select_related('anime').annotate(
+        annotated_screenshot_count=Count('images')
+    )
+
+
+def collection_queryset():
+    return Collection.objects.select_related('cover_image').prefetch_related('entries')
+
+
+class ImageViewSet(viewsets.ModelViewSet):
+    """`listScreenshots`, `getScreenshot`, `updateScreenshot`, `deleteScreenshot`,
+    `toggleFavourite`, `upload`."""
+
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        queryset = image_queryset()
+        params = self.request.query_params
+
+        anime_id = params.get('animeId')
+        if anime_id:
+            queryset = queryset.filter(anime_id=anime_id)
+
+        episode_id = params.get('episodeId')
+        if episode_id:
+            queryset = queryset.filter(episode_id=episode_id)
+
+        favourite = _truthy(params.get('favourite'))
+        if favourite is not None:
+            queryset = queryset.filter(favourite=favourite)
+
+        tag = params.get('tag')
+        if tag:
+            queryset = queryset.filter(tags__name=tag)
+
+        collection_id = params.get('collectionId')
+        if collection_id:
+            queryset = queryset.filter(collection_entries__collection_id=collection_id)
+
+        if params.get('q'):
+            term = params['q']
+            queryset = queryset.filter(
+                Q(title__icontains=term)
+                | Q(scene_title__icontains=term)
+                | Q(tags__name__icontains=term)
+            )
+
+        queryset = queryset.distinct()
+
+        limit = params.get('limit')
+        if limit and limit.isdigit():
+            queryset = queryset[: int(limit)]
+
+        return queryset
+
+    def get_serializer_class(self):
+        if self.action == 'create':
+            return ImageUploadSerializer
+        if self.action in {'update', 'partial_update'}:
+            return ImageUpdateSerializer
+        return ImageSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = ImageUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        uploaded = ingest_image(
+            validated_data=dict(serializer.validated_data),
+            uploader=request.user or default_uploader(),
+        )
+        return Response(
+            ImageSerializer(uploaded, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def partial_update(self, request, *args, **kwargs):
+        image = self.get_object()
+        serializer = ImageUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        data = dict(serializer.validated_data)
+        tag_names = data.pop('tags', None)
+        for field, value in data.items():
+            setattr(image, field, value)
+        image.save()
+
+        if tag_names is not None:
+            image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+
+        return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def perform_destroy(self, instance):
+        for field in (instance.original, instance.thumbnail):
+            if field:
+                field.delete(save=False)
+        instance.delete()
+
+    @action(detail=True, methods=['post'])
+    def toggle_favourite(self, request, pk=None):
+        image = self.get_object()
+        image.favourite = not image.favourite
+        image.save(update_fields=['favourite'])
+        return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
+
+
+class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
+    """`listAnime`, `getAnime`."""
+
+    serializer_class = AnimeSerializer
+
+    def get_queryset(self):
+        queryset = anime_queryset()
+        if self.action == 'list' and _truthy(self.request.query_params.get('favourite')):
+            queryset = queryset.filter(favourite=True)
+        return queryset
+
+    @action(detail=True, methods=['get'])
+    def episodes(self, request, pk=None):
+        """`listEpisodes(animeId)`."""
+        anime = self.get_object()
+        episodes = episode_queryset().filter(anime=anime)
+        return Response(EpisodeSerializer(episodes, many=True).data)
+
+
+class EpisodeViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = EpisodeSerializer
+
+    def get_queryset(self):
+        queryset = episode_queryset()
+        anime_id = self.request.query_params.get('animeId')
+        if anime_id:
+            queryset = queryset.filter(anime_id=anime_id)
+        return queryset
+
+
+class CollectionViewSet(viewsets.ModelViewSet):
+    """`listCollections`, `getCollection`, `createCollection`, `updateCollection`,
+    `deleteCollection`, `addToCollection`, `removeFromCollection`."""
+
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        return collection_queryset()
+
+    def get_serializer_class(self):
+        if self.action in {'create', 'update', 'partial_update'}:
+            return CollectionWriteSerializer
+        return CollectionSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = CollectionWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        collection = serializer.save(owner=request.user or default_uploader())
+        return Response(
+            CollectionSerializer(collection, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        collection = self.get_object()
+        serializer = CollectionWriteSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        for field, value in serializer.validated_data.items():
+            setattr(collection, field, value)
+        collection.save()
+        return Response(CollectionSerializer(collection, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=['post'])
+    def add_image(self, request, pk=None):
+        collection = self.get_object()
+        image = get_object_or_404(Image, pk=request.data.get('imageId'))
+        CollectionImage.objects.get_or_create(collection=collection, image=image)
+        collection.save(update_fields=['updated_at'])
+        # Re-read so the prefetched entries cache reflects the new member.
+        fresh = collection_queryset().get(pk=collection.pk)
+        return Response(CollectionSerializer(fresh, context=self.get_serializer_context()).data)
+
+    @action(detail=True, methods=['post'])
+    def remove_image(self, request, pk=None):
+        collection = self.get_object()
+        image = get_object_or_404(Image, pk=request.data.get('imageId'))
+        CollectionImage.objects.filter(collection=collection, image=image).delete()
+        collection.save(update_fields=['updated_at'])
+        fresh = collection_queryset().get(pk=collection.pk)
+        return Response(CollectionSerializer(fresh, context=self.get_serializer_context()).data)
+
+
+class TagViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = TagSerializer
+    queryset = Tag.objects.all()
+
+
+class SearchView(APIView):
+    """`search(query)` — screenshots, series and collections, capped at 20."""
+
+    RESULT_LIMIT = 20
+
+    def get(self, request):
+        term = (request.query_params.get('q') or request.query_params.get('query') or '').strip()
+        if not term:
+            return Response([])
+
+        results = []
+
+        images = (
+            image_queryset()
+            .filter(
+                Q(title__icontains=term)
+                | Q(scene_title__icontains=term)
+                | Q(tags__name__icontains=term)
+                | Q(characters__icontains=term)
+            )
+            .distinct()[: self.RESULT_LIMIT]
+        )
+        for image in images:
+            results.append(
+                {
+                    'type': 'screenshot',
+                    'id': str(image.pk),
+                    'title': image.title or 'Untitled',
+                    'subtitle': image.scene_title,
+                    'thumbUrl': ImageSerializer(image, context={'request': request}).data['thumbUrl'],
+                }
+            )
+
+        for anime in anime_queryset().filter(
+            Q(title__icontains=term) | Q(alt_title__icontains=term)
+        )[: self.RESULT_LIMIT]:
+            results.append(
+                {
+                    'type': 'anime',
+                    'id': str(anime.pk),
+                    'title': anime.title,
+                    'subtitle': anime.alt_title,
+                    'thumbUrl': anime.cover_url,
+                }
+            )
+
+        for collection in Collection.objects.filter(name__icontains=term)[: self.RESULT_LIMIT]:
+            results.append(
+                {
+                    'type': 'collection',
+                    'id': str(collection.pk),
+                    'title': collection.name,
+                    'subtitle': collection.description,
+                }
+            )
+
+        return Response(results[: self.RESULT_LIMIT])
+
+
+class StorageInfoView(APIView):
+    """`getStorageInfo()` — derived from storage accounts and their locations."""
+
+    def get(self, request):
+        accounts = list(StorageAccount.objects.order_by('provider', 'account_label'))
+        if not accounts:
+            return Response(
+                {
+                    'provider': 'Not connected',
+                    'connected': False,
+                    'totalBytes': 0,
+                    'usedBytes': 0,
+                    'volumes': [],
+                }
+            )
+
+        # One row per stored object: originals and thumbnails both occupy space.
+        used_by_account = dict(
+            ImageLocation.objects.values('storage_account_id')
+            .annotate(total=Sum('size_bytes'))
+            .values_list('storage_account_id', 'total')
+        )
+
+        volumes = []
+        total_bytes = 0
+        used_bytes = 0
+        for account in accounts:
+            used = int(used_by_account.get(account.pk) or 0)
+            quota = int(account.quota_bytes or 0)
+            total_bytes += quota
+            used_bytes += used
+            volumes.append(
+                {
+                    'name': account.account_label,
+                    'usedBytes': used,
+                    'totalBytes': quota,
+                }
+            )
+
+        primary = accounts[0]
+        return Response(
+            {
+                'provider': primary.get_provider_display(),
+                'connected': any(a.connection_status == StorageAccount.CONNECTED for a in accounts),
+                'totalBytes': total_bytes,
+                'usedBytes': used_bytes,
+                'volumes': volumes,
+            }
+        )

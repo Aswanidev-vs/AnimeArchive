@@ -1,0 +1,424 @@
+"""API tests ported from the former `_smoke.py` checks.
+
+Each test builds its own fixtures (users/profiles, anime, episodes, tags,
+images, collections, storage accounts) so the suite never depends on the dev
+database or `seed_archive`. File-writing tests run under a temporary
+MEDIA_ROOT so nothing pollutes the repo.
+"""
+
+import io
+import os
+import shutil
+import tempfile
+
+from django.contrib.auth.models import User
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test.utils import override_settings
+from PIL import Image as PILImage
+from rest_framework import status
+from rest_framework.test import APIClient, APITestCase
+
+from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
+from storage.models import ImageLocation, StorageAccount
+
+
+def make_png(name='frame.png', size=(1600, 1200)):
+    buffer = io.BytesIO()
+    PILImage.new('RGB', size, (24, 24, 32)).save(buffer, format='PNG')
+    buffer.seek(0)
+    buffer.name = name
+    return buffer
+
+
+class ArchiveBase(APITestCase):
+    """Shared fixtures. Subclasses add the actual test methods."""
+
+    def setUp(self):
+        self.client = APIClient()
+
+        self.media_dir = tempfile.mkdtemp(prefix='aa-test-media-')
+        self._media_override = override_settings(
+            MEDIA_ROOT=self.media_dir,
+            ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'],
+        )
+        self._media_override.enable()
+        self.addCleanup(self._media_override.disable)
+        self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
+
+        # Users + profiles (`uploaded_by` serializes to `public_id`).
+        self.owner = User.objects.create_user(username='haruki', first_name='Haruki')
+        Profile.objects.create(user=self.owner, public_id='u1', role=Profile.OWNER)
+        self.collab = User.objects.create_user(username='miyu', first_name='Miyu')
+        Profile.objects.create(user=self.collab, public_id='u2', role=Profile.COLLABORATOR)
+
+        # Series.
+        self.edo = Anime.objects.create(
+            title='Shadows of Edo', alt_title='Edo no Kage', favourite=True,
+            description='Rain-soaked streets.',
+        )
+        self.neon = Anime.objects.create(
+            title='Neon Kowloon', alt_title='Kowloon no Yoru', favourite=True,
+        )
+        self.garden = Anime.objects.create(title='The Last Garden', favourite=False)
+
+        # Episodes: edo has 4, neon 2, garden 1 (foreign-episode source).
+        self.edo_eps = [
+            Episode.objects.create(anime=self.edo, number=n, title=f'Edo Episode {n}')
+            for n in (1, 2, 3, 4)
+        ]
+        self.neon_ep1 = Episode.objects.create(anime=self.neon, number=1, title='Neon Episode 1')
+        Episode.objects.create(anime=self.neon, number=2, title='Neon Episode 2')
+        self.garden_ep1 = Episode.objects.create(
+            anime=self.garden, number=1, title='Garden Episode 1'
+        )
+
+        # Tags.
+        self.tag_rain = Tag.objects.create(name='rain')
+        self.tag_night = Tag.objects.create(name='night')
+        self.tag_neon = Tag.objects.create(name='neon')
+        self.tag_shrine = Tag.objects.create(name='shrine')
+
+        # Screenshots (remote URLs only; no files on disk for read fixtures).
+        def shot(anime, episode, title, scene_title='', characters=(), tags=(),
+                 favourite=False, uploaded_by=None, **kw):
+            image = Image.objects.create(
+                anime=anime, episode=episode, title=title, scene_title=scene_title,
+                characters=list(characters), favourite=favourite,
+                uploaded_by=uploaded_by or self.owner,
+                thumb_url=f'https://example.com/{title.casefold().replace(" ", "-")}-thumb.jpg',
+                original_url='https://example.com/original.jpg',
+                width=1600, height=1200,
+                **kw,
+            )
+            if tags:
+                image.tags.set(tags)
+            return image
+
+        self.img_rain = shot(
+            self.edo, self.edo_eps[0], 'Rain on Stone', 'Opening', ['Ren'],
+            [self.tag_rain, self.tag_night], favourite=True,
+        )
+        self.img_shrine = shot(
+            self.edo, self.edo_eps[1], 'Shrine Lantern', '', ['Ren', 'Yuki'],
+            [self.tag_shrine], favourite=False, uploaded_by=self.collab,
+        )
+        self.img_neon = shot(
+            self.neon, self.neon_ep1, 'Neon Alley', 'Chase', ['Kai'],
+            [self.tag_neon], favourite=True,
+        )
+        self.img_rooftop = shot(
+            self.neon, self.neon_ep1, 'Rooftop Signal', '', ['Kai', 'Mira'],
+            [self.tag_night], favourite=False, uploaded_by=self.collab,
+        )
+
+        # Collections.
+        self.cinematic = Collection.objects.create(
+            name='Favourite Cinematic Cuts', owner=self.owner,
+            description='The frames we keep coming back to.',
+        )
+        CollectionImage.objects.create(collection=self.cinematic, image=self.img_rain)
+        CollectionImage.objects.create(collection=self.cinematic, image=self.img_neon)
+        self.empty_collection = Collection.objects.create(
+            name='Background Art', owner=self.owner, description='Environments.',
+        )
+
+        # Storage: one local account with locations sized for the storage test.
+        self.account = StorageAccount.objects.create(
+            owner=self.owner, provider=StorageAccount.LOCAL,
+            account_label='Local archive disk',
+            connection_status=StorageAccount.CONNECTED,
+            quota_bytes=50 * 1024 * 1024 * 1024,
+        )
+        ImageLocation.objects.create(
+            image=self.img_rain, storage_account=self.account,
+            object_key='originals/remote/rain.png',
+            location_type=ImageLocation.ORIGINAL, size_bytes=12345,
+        )
+        ImageLocation.objects.create(
+            image=self.img_neon, storage_account=self.account,
+            object_key='originals/remote/neon.png',
+            location_type=ImageLocation.ORIGINAL, size_bytes=5000,
+        )
+
+    # -- helpers -------------------------------------------------------------
+    def get_list(self, url):
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        return res.json()
+
+    def upload_frame(self, **extra):
+        data = {
+            'original': make_png(),
+            'animeId': str(self.edo.pk),
+            'episodeNumber': 2,
+            'title': 'Smoke Frame',
+            'sceneTitle': 'Test',
+            'characters': '["Ren"]',
+            'tags': '["smoke","testing"]',
+            'notes': 'uploaded by the test suite',
+        }
+        data.update(extra)
+        # Multipart encoding cannot carry None; drop overrides meant as "omit".
+        data = {k: v for k, v in data.items() if v is not None}
+        return self.client.post('/api/screenshots/', data, format='multipart')
+
+
+class ScreenshotListTests(ArchiveBase):
+    def test_list_returns_all_screenshots(self):
+        frames = self.get_list('/api/screenshots/')
+        self.assertEqual(len(frames), 4)
+
+    def test_screenshot_contract_keys_and_types(self):
+        frame = self.get_list('/api/screenshots/')[0]
+        expected_keys = {
+            'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
+            'notes', 'description', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
+            'uploadedAt', 'viewedAt', 'width', 'height',
+        }
+        self.assertLessEqual(expected_keys, set(frame))
+        self.assertIsInstance(frame['id'], str)
+        self.assertIsInstance(frame['animeId'], str)
+        self.assertIn(frame['uploadedBy'], {'u1', 'u2'})
+        self.assertIsInstance(frame['tags'], list)
+        self.assertTrue(all(isinstance(t, str) for t in frame['tags']))
+        self.assertIsInstance(frame['characters'], list)
+        self.assertTrue(frame['thumbUrl'].startswith('http'))
+
+    def test_detail_returns_single_screenshot(self):
+        res = self.client.get(f'/api/screenshots/{self.img_rain.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        body = res.json()
+        self.assertEqual(body['id'], str(self.img_rain.pk))
+        self.assertEqual(body['title'], 'Rain on Stone')
+        self.assertEqual(body['uploadedBy'], 'u1')
+        self.assertEqual(sorted(body['tags']), ['night', 'rain'])
+
+    def test_filter_by_anime_id(self):
+        frames = self.get_list(f'/api/screenshots/?animeId={self.edo.pk}')
+        self.assertEqual(len(frames), 2)
+        self.assertTrue(all(f['animeId'] == str(self.edo.pk) for f in frames))
+
+    def test_filter_by_episode_id(self):
+        frames = self.get_list(f'/api/screenshots/?episodeId={self.edo_eps[0].pk}')
+        self.assertEqual([f['id'] for f in frames], [str(self.img_rain.pk)])
+
+    def test_filter_by_favourite(self):
+        frames = self.get_list('/api/screenshots/?favourite=true')
+        self.assertEqual(len(frames), 2)
+        self.assertTrue(all(f['favourite'] for f in frames))
+
+    def test_filter_by_tag(self):
+        frames = self.get_list('/api/screenshots/?tag=rain')
+        self.assertEqual([f['id'] for f in frames], [str(self.img_rain.pk)])
+        night = self.get_list('/api/screenshots/?tag=night')
+        self.assertEqual(len(night), 2)
+
+    def test_filter_by_collection_id(self):
+        frames = self.get_list(f'/api/screenshots/?collectionId={self.cinematic.pk}')
+        self.assertEqual(
+            {f['id'] for f in frames},
+            {str(self.img_rain.pk), str(self.img_neon.pk)},
+        )
+
+    def test_limit_caps_results(self):
+        frames = self.get_list('/api/screenshots/?limit=1')
+        self.assertEqual(len(frames), 1)
+
+
+class AnimeAndEpisodeTests(ArchiveBase):
+    def test_anime_list_annotations(self):
+        rows = self.get_list('/api/anime/')
+        self.assertEqual(len(rows), 3)
+        edo = next(r for r in rows if r['title'] == 'Shadows of Edo')
+        self.assertEqual(edo['screenshotCount'], 2)
+        self.assertEqual(edo['episodeCount'], 4)
+        self.assertIs(edo['favourite'], True)
+        self.assertIsInstance(edo['id'], str)
+
+    def test_anime_detail_counts(self):
+        res = self.client.get(f'/api/anime/{self.neon.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.json()['screenshotCount'], 2)
+        self.assertEqual(res.json()['episodeCount'], 2)
+
+    def test_anime_episodes_action(self):
+        episodes = self.get_list(f'/api/anime/{self.edo.pk}/episodes/')
+        self.assertEqual(len(episodes), 4)
+        self.assertEqual([e['number'] for e in episodes], [1, 2, 3, 4])
+        self.assertTrue(all(isinstance(e['screenshotCount'], int) for e in episodes))
+        ep1 = next(e for e in episodes if e['number'] == 1)
+        self.assertEqual(ep1['screenshotCount'], 1)
+
+    def test_episodes_listing_filter_by_anime(self):
+        episodes = self.get_list(f'/api/episodes/?animeId={self.neon.pk}')
+        self.assertEqual(len(episodes), 2)
+
+    def test_tags_listing(self):
+        tags = self.get_list('/api/tags/')
+        names = {t['name'] for t in tags}
+        self.assertEqual(names, {'rain', 'night', 'neon', 'shrine'})
+
+
+class CollectionTests(ArchiveBase):
+    def test_collections_list_with_screenshot_ids(self):
+        collections = self.get_list('/api/collections/')
+        self.assertEqual(len(collections), 2)
+        cinematic = next(c for c in collections if c['name'] == 'Favourite Cinematic Cuts')
+        self.assertEqual(
+            set(cinematic['screenshotIds']),
+            {str(self.img_rain.pk), str(self.img_neon.pk)},
+        )
+
+    def test_create_collection_starts_empty(self):
+        res = self.client.post(
+            '/api/collections/', {'name': 'Smoke Vault', 'description': 'temp'}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['screenshotIds'], [])
+
+    def test_update_collection(self):
+        res = self.client.patch(
+            f'/api/collections/{self.empty_collection.pk}/',
+            {'name': 'Background Art 2'}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['name'], 'Background Art 2')
+
+    def test_delete_collection(self):
+        res = self.client.delete(f'/api/collections/{self.empty_collection.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Collection.objects.filter(pk=self.empty_collection.pk).exists())
+        # Deleting a collection must not delete its frames.
+        self.assertTrue(Image.objects.filter(pk=self.img_rain.pk).exists())
+
+    def test_add_and_remove_image(self):
+        vault_id = self.client.post(
+            '/api/collections/', {'name': 'Smoke Vault'}, format='json',
+        ).json()['id']
+
+        res = self.client.post(
+            f'/api/collections/{vault_id}/add_image/',
+            {'imageId': str(self.img_shrine.pk)}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['screenshotIds'], [str(self.img_shrine.pk)])
+
+        res = self.client.post(
+            f'/api/collections/{vault_id}/remove_image/',
+            {'imageId': str(self.img_shrine.pk)}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['screenshotIds'], [])
+
+
+class SearchTests(ArchiveBase):
+    def test_search_finds_screenshot_by_title_and_tag(self):
+        results = self.get_list('/api/search/?q=neon')
+        self.assertTrue(any(r['type'] == 'screenshot' for r in results))
+        hits = self.get_list('/api/search/?q=rain')
+        self.assertTrue(any(r['type'] == 'screenshot' and r['title'] == 'Rain on Stone' for r in hits))
+
+    def test_search_finds_anime(self):
+        results = self.get_list('/api/search/?q=edo')
+        self.assertTrue(any(r['type'] == 'anime' for r in results))
+
+    def test_search_empty_query_returns_nothing(self):
+        self.assertEqual(self.get_list('/api/search/?q='), [])
+
+
+class ScreenshotWriteTests(ArchiveBase):
+    def test_patch_updates_metadata(self):
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'title': 'Renamed Frame', 'favourite': True}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['title'], 'Renamed Frame')
+        self.assertIs(res.json()['favourite'], True)
+        self.img_shrine.refresh_from_db()
+        self.assertEqual(self.img_shrine.title, 'Renamed Frame')
+
+    def test_toggle_favourite_flips_both_ways(self):
+        res = self.client.post(f'/api/screenshots/{self.img_shrine.pk}/toggle_favourite/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertIs(res.json()['favourite'], True)
+        res = self.client.post(f'/api/screenshots/{self.img_shrine.pk}/toggle_favourite/')
+        self.assertIs(res.json()['favourite'], False)
+
+
+class ScreenshotUploadTests(ArchiveBase):
+    def test_upload_happy_path(self):
+        before = Image.objects.count()
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        created = res.json()
+        self.assertEqual(Image.objects.count(), before + 1)
+        self.assertEqual((created['width'], created['height']), (1600, 1200))
+        self.assertEqual(created['characters'], ['Ren'])
+        self.assertEqual(sorted(created['tags']), ['smoke', 'testing'])
+        # episodeNumber=2 resolved to the real season-1 episode 2 reel.
+        self.assertEqual(created['episodeId'], str(self.edo_eps[1].pk))
+        self.assertTrue(created['thumbUrl'].startswith('http'))
+
+        record = Image.objects.get(pk=created['id'])
+        self.assertTrue(record.original and record.original.storage.exists(record.original.name))
+        self.assertTrue(record.thumbnail and record.thumbnail.storage.exists(record.thumbnail.name))
+        self.assertEqual(len(record.checksum_sha256), 64)
+        self.assertEqual(ImageLocation.objects.filter(image=record).count(), 2)
+
+    def test_upload_with_episode_id(self):
+        res = self.upload_frame(episodeNumber=None, episodeId=str(self.edo_eps[2].pk))
+        # episodeNumber=None is dropped by multipart encoding; episodeId wins.
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeId'], str(self.edo_eps[2].pk))
+
+    def test_delete_removes_files_from_disk(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        created_id = res.json()['id']
+        record = Image.objects.get(pk=created_id)
+        original_path, thumbnail_path = record.original.path, record.thumbnail.path
+        self.assertTrue(record.original.storage.exists(record.original.name))
+
+        res = self.client.delete(f'/api/screenshots/{created_id}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Image.objects.filter(pk=created_id).exists())
+        self.assertFalse(os.path.exists(original_path))
+        self.assertFalse(os.path.exists(thumbnail_path))
+
+    def test_upload_without_file_rejected(self):
+        res = self.client.post(
+            '/api/screenshots/', {'animeId': str(self.edo.pk)}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(Image.objects.filter(title='Smoke Frame').count(), 0)
+
+    def test_non_image_file_rejected(self):
+        bad = SimpleUploadedFile('notes.txt', b'not an image', content_type='text/plain')
+        res = self.client.post(
+            '/api/screenshots/',
+            {'original': bad, 'animeId': str(self.edo.pk)},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+    def test_fake_image_bytes_rejected(self):
+        fake = SimpleUploadedFile('frame.png', b'not an image', content_type='image/png')
+        res = self.client.post(
+            '/api/screenshots/',
+            {'original': fake, 'animeId': str(self.edo.pk)},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+    def test_cross_series_episode_rejected(self):
+        res = self.client.post(
+            '/api/screenshots/',
+            {
+                'original': make_png('x.png'),
+                'animeId': str(self.edo.pk),
+                'episodeId': str(self.garden_ep1.pk),
+            },
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
