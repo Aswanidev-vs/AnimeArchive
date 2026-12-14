@@ -161,35 +161,14 @@ const startUpload = async () => {
   for (const item of queue.value) {
     if (item.status !== 'queued') continue
     item.status = 'uploading'
-    // simulate progress
-    await new Promise<void>((resolve) => {
-      let p = 0
-      const t = setInterval(() => {
-        p += 12
-        item.progress = Math.min(95, p)
-        if (p >= 95) {
-          clearInterval(t)
-          resolve()
-        }
-      }, 120)
-    })
     try {
-      // normalize tags
-      const meta: any = { ...item.metadata }
-      if (typeof meta.tags === 'string') {
-        meta.tags = (meta.tags as string)
-          .split(',')
-          .map((s: string) => s.trim())
-          .filter(Boolean)
-      }
-      item.metadata = meta
       await api.upload(item)
       item.progress = 100
       item.status = 'done'
       successCount.value++
-    } catch {
+    } catch (error) {
       item.status = 'error'
-      item.error = 'Upload failed'
+      item.error = error instanceof Error ? error.message : 'Upload failed'
     }
   }
   uploading.value = false
