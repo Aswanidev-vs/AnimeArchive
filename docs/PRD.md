@@ -3,6 +3,12 @@
 > Reconstructed on 2026-12-12 from `README.md`, `architecture.md`, `workflow.md`
 > and the implementation in `app/`. Statements marked _(inferred)_ are read from
 > the code rather than stated by the team — correct them if they are wrong.
+>
+> **Revised 2026-12-14** for a scope change: the project is no longer
+> front-end-only. It gains a Django backend, real user accounts, files held in
+> each owner's own cloud storage, and a verified backup system. Goals, Non-Goals,
+> User Stories and Success Criteria were all updated; the rationale is in
+> `DECISIONS.md` (2026-12-14) and the design in `ARCHITECTURE.md`.
 
 ## Overview
 
@@ -17,6 +23,14 @@ room" default with a light "light table" alternative.
 
 Two people keep it — Haruki (owner) and Miyu (collaborator). Every frame records
 who added it.
+
+**Storage ownership is the point.** Neither person's screenshots are handed to a
+third party as the price of using the tool: files stay in storage accounts the
+two of them already own — one Backblaze B2 account each, plus each person's
+existing Google Drive collection to import — and the application keeps only the
+metadata needed to find them. One shared database indexes frames that live in two
+separate people's storage, so the archive feels unified while ownership stays
+separate.
 
 ## Goals
 
@@ -33,29 +47,66 @@ who added it.
 - **Stay replaceable at the data boundary.** All reads and writes go through one
   `ApiClient` interface so a real backend can replace the mock without touching
   components.
+- **Never lose a frame.** Every uploaded frame ends up in at least two
+  independent places, and a copy counts as a backup only after its checksum has
+  been verified — not after an upload reported success.
+- **Keep the bytes in accounts we own.** No provider lock-in: an image is a
+  catalogue record, not a B2 object key, so storage can move between providers
+  without changing what the archive knows about a frame.
+- **One gallery across two people's storage.** Search, filter and browse see a
+  single archive even though the files sit in two separate sets of credentials.
+- **Run at close to zero cost** for two users and modest usage, without relying
+  on any allowance staying free forever.
 
 ## Non-Goals
 
-- **Public sharing.** No public profiles, share links, embeds or feeds. The
-  archive is private by design _(inferred: no auth, no visibility model)_.
+- **Public sharing.** No public profiles, share links, embeds, feeds or public
+  API. Accessibility is the two accounts' own access to their own storage —
+  there is no external audience to design for. Visibility exists only as
+  private/shared _between the two members_.
 - **Playback.** Video and audio are out of scope; only still images are kept.
 - **Social features.** No likes, comments, following or discovery.
-- **Multi-tenant accounts.** Exactly two fixed members; no registration, login
-  or per-user permissions in the current build.
+- **Public registration or growth.** Two invited accounts, no signup page, no
+  roles beyond owner and collaborator, no per-tenant billing. Added
+  2026-12-14: login and per-user credentials are now **in** scope (they were
+  excluded when the build was front-end only), but the user count is still fixed
+  by design, not by invitation limits to be lifted later.
+- **A general-purpose drive.** Anime screenshots only. No arbitrary documents,
+  no folder trees, no desktop sync client, no file versioning beyond
+  point-in-time backup copies.
 - **Anime metadata provider.** No MAL/AniList sync, no episode thumbnails, no
   scraped synopses. Series and episodes are entered by hand.
 - **Editing images.** No crop, rotate, filter or retouch. Originals are preserved
-  as captured.
+  as captured; thumbnails are derived copies, not replacements.
 - **Native apps.** Web only, mobile-first responsive.
 
 ## User Stories / Use Cases
 
 **Capture**
 - As Haruki, I drop 20 screenshots onto the upload page, set the series and
-  episode per file, tag them, and upload in one pass. (The episode field is
-  collected but not yet persisted — see **Current Status**.)
+  episode per file, tag them, and upload in one pass.
 - As Miyu, I add a single frame from a scene I just watched, with a note about
   why it matters.
+- As either user, the bytes go straight from my browser to my own storage
+  account, so a large batch does not wait on the application server.
+
+**Connect storage** _(added 2026-12-14)_
+- As Haruki, I connect my own Backblaze B2 account once. It stays mine — Miyu
+  does not gain read access to my bucket because I connected it.
+- As Miyu, I authorize Google Drive, pick the folders that already hold my
+  screenshots, and see them in the same gallery as new uploads rather than in a
+  separate Drive view.
+- As either user, when a token or key expires I am told which account needs
+  reconnecting, and frames in that account are marked unavailable rather than
+  silently disappearing.
+
+**Durability** _(added 2026-12-14)_
+- As either user, I can see which frames are verified in two places, and which
+  exist in only one.
+- As either user, I can restore a frame from its copy and trust that the bytes
+  match the original.
+- As either user, when a backup fails I can see that it failed, why, and that it
+  is being retried — rather than assuming the archive is safe.
 
 **Browse**
 - As either user, I open Home and immediately see the latest featured frame,
@@ -78,7 +129,8 @@ who added it.
   the frames stay in the archive.
 
 **Administer**
-- As either user, I check storage headroom (total, per-volume) and switch theme.
+- As either user, I check storage headroom per account (not one fake total),
+  see connection status for each, and switch theme.
 
 ## Success Criteria
 
@@ -100,10 +152,33 @@ who added it.
   exhaustively)_.
 - Mobile (≤767px) is a first-class layout: bottom nav, single-column grids,
   full-width viewer panel.
+- A frame whose primary location is deleted can be restored from its copy, and
+  the restored file's SHA-256 matches the original's recorded checksum.
+  _(added 2026-12-14)_
+- Only verified copies count as backed up. An upload that reported success but
+  whose duplicate never verified is reported as single-copy, not as safe.
+  _(added 2026-12-14)_
+- One user's credentials never authorize a read of the other's storage: the
+  isolation is enforced in the application, not by convention. _(added
+  2026-12-14)_
+- No screen depends on a provider's identity. Replacing Backblaze B2 with R2, or
+  adding MEGA, requires no component change. _(added 2026-12-14)_
+- Uploading N frames produces N archive records and at least N physical
+  locations, each traceable to the account that holds it. _(added 2026-12-14)_
+- Framework: the backend exposes exactly the operations `ApiClient` already
+  declares — no endpoint is invented that the UI does not call. _(added
+  2026-12-14)_
 
-## Current Status (2026-12-12)
+## Current Status (2026-12-14)
 
-Front-end complete against mock data. No persistence, no auth, no real upload
-transport. Two defects are known and unfixed: uploaded frames lose their episode
-selection, and dialogs do not trap Tab focus. Both are written up in
-`ARCHITECTURE.md` → Known constraints; progress is in `timeline.md`.
+Front end complete against mock data. Django backend is a scaffold: project
+config only, no apps, no models, no DRF, still SQLite. No storage provider is
+integrated, no backup subsystem exists, and no auth is wired.
+
+Previously listed as unfixed, now resolved: uploaded frames keep their episode
+(resolved against the series' own reels), and dialogs trap Tab with focus
+returned to the opener. Remaining gaps are listed in `ARCHITECTURE.md` → Known
+constraints and Open questions — the schema is missing several fields the built
+UI renders (`width`/`height`, `characters`, `favourite`, `notes`, `thumb_url`),
+so no migration can be written before those are settled. Progress is in
+`timeline.md`.
