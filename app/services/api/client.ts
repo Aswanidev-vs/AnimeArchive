@@ -1,10 +1,20 @@
-import type { Anime, Collection, Episode, Screenshot, SearchResult, StorageInfo, UploadItem } from './types'
-import { ANIME, COLLECTIONS, EPISODES, SCREENSHOTS, STORAGE_INFO } from './mockData'
+/**
+ * HTTP implementation of the archive `ApiClient`.
+ *
+ * The interface is unchanged from the mock it replaces, so every page and
+ * composable keeps calling `api.*` and never learns where the data lives.
+ */
 
-// In-memory mutable store for mock interactions
-let screenshots = [...SCREENSHOTS]
-let collections = [...COLLECTIONS]
-let anime = [...ANIME]
+import { apiBase, errorMessage, isNotFound, request, requestOrNull } from './http'
+import type {
+  Anime,
+  Collection,
+  Episode,
+  Screenshot,
+  SearchResult,
+  StorageInfo,
+  UploadItem,
+} from './types'
 
 export interface ApiClient {
   listScreenshots(filters?: { animeId?: string; episodeId?: string; favourite?: boolean; tag?: string; collectionId?: string }): Promise<Screenshot[]>
@@ -27,115 +37,189 @@ export interface ApiClient {
   getStorageInfo(): Promise<StorageInfo>
 }
 
+/** Django filters reject `undefined`, `null` and empty strings, so drop them. */
+function toQuery(filters: Record<string, unknown>): Record<string, string> {
+  const query: Record<string, string> = {}
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === undefined || value === null || value === '') continue
+    query[key] = String(value)
+  }
+  return query
+}
+
+function asList(value: unknown): string[] | undefined {
+  if (Array.isArray(value)) return value.map(String)
+  if (typeof value === 'string') {
+    return value.split(',').map((item) => item.trim()).filter(Boolean)
+  }
+  return undefined
+}
+
+function appendList(form: FormData, key: string, value: unknown) {
+  const list = asList(value)
+  if (list && list.length) form.append(key, JSON.stringify(list))
+}
+
+function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${apiBase()}/screenshots/`)
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        item.progress = Math.round((event.loaded / event.total) * 100)
+      }
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          resolve(JSON.parse(xhr.responseText) as Screenshot)
+        } catch {
+          reject(new Error('The archive returned a response it could not read.'))
+        }
+        return
+      }
+      let message = `Upload failed (${xhr.status})`
+      try {
+        message = errorMessage({ data: JSON.parse(xhr.responseText) }, message)
+      } catch {
+        /* keep the status-code message */
+      }
+      reject(new Error(message))
+    }
+    xhr.onerror = () => reject(new Error('The archive could not be reached during upload.'))
+    xhr.send(form)
+  })
+}
+
 export const api: ApiClient = {
   async listScreenshots(filters = {}) {
-    let res = [...screenshots]
-    if (filters.animeId) res = res.filter((s) => s.animeId === filters.animeId)
-    if (filters.episodeId) res = res.filter((s) => s.episodeId === filters.episodeId)
-    if (filters.favourite) res = res.filter((s) => s.favourite)
-    if (filters.tag) res = res.filter((s) => s.tags.includes(filters.tag!))
-    if (filters.collectionId) {
-      const c = collections.find((x) => x.id === filters.collectionId)
-      if (c) res = res.filter((s) => c.screenshotIds.includes(s.id))
-    }
-    return res
+    return await request<Screenshot[]>('/screenshots/', { query: toQuery(filters) })
   },
+
   async getScreenshot(id) {
-    return screenshots.find((s) => s.id === id) ?? null
+    return await requestOrNull<Screenshot>(`/screenshots/${id}/`)
   },
+
   async updateScreenshot(id, patch) {
-    const idx = screenshots.findIndex((s) => s.id === id)
-    if (idx < 0) return null
-    const cur = screenshots[idx]!
-    screenshots[idx] = { ...cur, ...patch }
-    return screenshots[idx]!
+    const body: Record<string, unknown> = {}
+    const writable = ['title', 'sceneTitle', 'notes', 'description', 'favourite', 'animeId', 'episodeId'] as const
+    for (const key of writable) {
+      if (patch[key] !== undefined) body[key] = patch[key]
+    }
+    const characters = asList(patch.characters)
+    if (characters) body.characters = characters
+    const tags = asList(patch.tags)
+    if (tags) body.tags = tags
+
+    try {
+      return await request<Screenshot>(`/screenshots/${id}/`, { method: 'PATCH', body })
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
   },
+
   async deleteScreenshot(id) {
-    screenshots = screenshots.filter((s) => s.id !== id)
-    collections = collections.map((c) => ({ ...c, screenshotIds: c.screenshotIds.filter((x) => x !== id) }))
+    await request(`/screenshots/${id}/`, { method: 'DELETE' })
   },
+
   async toggleFavourite(id) {
-    const s = screenshots.find((x) => x.id === id)
-    if (!s) return null
-    s.favourite = !s.favourite
-    return { ...s }
+    try {
+      return await request<Screenshot>(`/screenshots/${id}/toggle_favourite/`, { method: 'POST' })
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
   },
+
   async upload(item) {
-    const animeId = (item.metadata.animeId as string) || anime[0]!.id
-    // The form collects an episode number; resolve it against the series' own
-    // episodes so a frame can only be filed under a reel that actually exists.
-    const episodeNumber = Number(item.metadata.episodeNumber)
-    const episodeId =
-      (item.metadata.episodeId as string | undefined) ||
-      EPISODES.find((e) => e.animeId === animeId && e.number === episodeNumber)?.id
-    const newShot: Screenshot = {
-      id: `s${Date.now()}`,
-      animeId,
-      episodeId,
-      title: item.metadata.title as string | undefined,
-      sceneTitle: item.metadata.sceneTitle as string | undefined,
-      characters: (item.metadata.characters as string[]) ?? [],
-      tags: (item.metadata.tags as string[]) ?? [],
-      notes: item.metadata.notes as string | undefined,
-      description: item.metadata.description as string | undefined,
-      thumbUrl: item.previewUrl,
-      originalUrl: item.previewUrl,
-      favourite: false,
-      uploadedBy: 'u1',
-      uploadedAt: new Date().toISOString(),
-      width: 1200,
-      height: 1600,
+    const form = new FormData()
+    form.append('original', item.file, item.file.name || 'frame')
+
+    const metadata = item.metadata ?? {}
+    if (metadata.animeId) form.append('animeId', String(metadata.animeId))
+    if (metadata.episodeId) form.append('episodeId', String(metadata.episodeId))
+    else if (metadata.episodeNumber != null) {
+      form.append('episodeNumber', String(metadata.episodeNumber))
     }
-    screenshots = [newShot, ...screenshots]
-    return newShot
+    for (const key of ['title', 'sceneTitle', 'notes', 'description'] as const) {
+      if (metadata[key]) form.append(key, String(metadata[key]))
+    }
+    appendList(form, 'characters', metadata.characters)
+    appendList(form, 'tags', metadata.tags)
+
+    return await uploadWithProgress(item, form)
   },
-  async listAnime() { return [...anime] },
-  async getAnime(id) { return anime.find((a) => a.id === id) ?? null },
-  async listEpisodes(animeId) { return EPISODES.filter((e) => e.animeId === animeId) },
-  async listCollections() { return [...collections] },
-  async getCollection(id) { return collections.find((c) => c.id === id) ?? null },
+
+  async listAnime() {
+    return await request<Anime[]>('/anime/')
+  },
+
+  async getAnime(id) {
+    return await requestOrNull<Anime>(`/anime/${id}/`)
+  },
+
+  async listEpisodes(animeId) {
+    return await request<Episode[]>(`/anime/${animeId}/episodes/`)
+  },
+
+  async listCollections() {
+    return await request<Collection[]>('/collections/')
+  },
+
+  async getCollection(id) {
+    return await requestOrNull<Collection>(`/collections/${id}/`)
+  },
+
   async createCollection(data) {
-    const c: Collection = { ...data, id: `c${Date.now()}`, screenshotIds: [], createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() }
-    collections = [c, ...collections]
-    return c
+    return await request<Collection>('/collections/', {
+      method: 'POST',
+      body: {
+        name: data.name,
+        description: data.description ?? '',
+        coverUrl: data.coverUrl ?? '',
+      },
+    })
   },
+
   async updateCollection(id, patch) {
-    const idx = collections.findIndex((c) => c.id === id)
-    if (idx < 0) return null
-    const cur = collections[idx]!
-    collections[idx] = { ...cur, ...patch, updatedAt: new Date().toISOString() }
-    return collections[idx]!
+    const body: Record<string, unknown> = {}
+    if (patch.name !== undefined) body.name = patch.name
+    if (patch.description !== undefined) body.description = patch.description
+    if (patch.coverUrl !== undefined) body.coverUrl = patch.coverUrl
+
+    try {
+      return await request<Collection>(`/collections/${id}/`, { method: 'PATCH', body })
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
   },
+
   async deleteCollection(id) {
-    collections = collections.filter((c) => c.id !== id)
+    await request(`/collections/${id}/`, { method: 'DELETE' })
   },
+
   async addToCollection(collectionId, screenshotId) {
-    const c = collections.find((x) => x.id === collectionId)
-    if (c && !c.screenshotIds.includes(screenshotId)) c.screenshotIds.push(screenshotId)
+    await request(`/collections/${collectionId}/add_image/`, {
+      method: 'POST',
+      body: { imageId: screenshotId },
+    })
   },
+
   async removeFromCollection(collectionId, screenshotId) {
-    const c = collections.find((x) => x.id === collectionId)
-    if (c) c.screenshotIds = c.screenshotIds.filter((x) => x !== screenshotId)
+    await request(`/collections/${collectionId}/remove_image/`, {
+      method: 'POST',
+      body: { imageId: screenshotId },
+    })
   },
+
   async search(query) {
-    const q = query.toLowerCase()
-    const res: SearchResult[] = []
-    for (const s of screenshots) {
-      if (s.title?.toLowerCase().includes(q) || s.sceneTitle?.toLowerCase().includes(q) || s.tags.some((t) => t.includes(q)) || s.characters.some((c) => c.toLowerCase().includes(q))) {
-        res.push({ type: 'screenshot', id: s.id, title: s.title ?? 'Untitled', subtitle: s.sceneTitle, thumbUrl: s.thumbUrl })
-      }
-    }
-    for (const a of anime) {
-      if (a.title.toLowerCase().includes(q) || a.altTitle?.toLowerCase().includes(q)) {
-        res.push({ type: 'anime', id: a.id, title: a.title, subtitle: a.altTitle, thumbUrl: a.coverUrl })
-      }
-    }
-    for (const c of collections) {
-      if (c.name.toLowerCase().includes(q)) {
-        res.push({ type: 'collection', id: c.id, title: c.name, subtitle: c.description })
-      }
-    }
-    return res.slice(0, 20)
+    if (!query.trim()) return []
+    return await request<SearchResult[]>('/search/', { query: { q: query.trim() } })
   },
-  async getStorageInfo() { return STORAGE_INFO },
+
+  async getStorageInfo() {
+    return await request<StorageInfo>('/storage/')
+  },
 }

@@ -221,3 +221,47 @@ the decisions themselves predate it.
 - **Consequence:** the first usable version will not contain the existing Drive
   collection, so importing it is a deliberate later milestone rather than part of
   "done".
+
+## 2026-12-14 — Phase 1 backend built with local storage behind the location seam
+
+- **Decision:** ship the DRF backend now (`archive` + `storage` apps) with all
+  `ApiClient` methods as real `/api/` endpoints, storing bytes on local disk
+  (`MEDIA_ROOT`) behind `ImageLocation` rows. Pillow derives thumbnails,
+  dimensions and sha256 on upload. B2/Drive adapters and the backup worker
+  stay future phases; the broken root `Dockerfile` was replaced by
+  `Dockerfile.backend` / `Dockerfile.frontend` + `docker-compose.yml`.
+- **Alternatives:** wait until B2 could be integrated before shipping any
+  backend; presigned direct uploads from day one.
+- **Why:** the image/location split means the local-disk adapter can be swapped
+  for B2 without touching call sites, and a working end-to-end slice now
+  de-risks the schema (every UI-rendered field — width/height, characters JSON,
+  favourite, notes/description, cover_url, thumb, season, backup
+  attempts/last_error — is modelled).
+- **Consequence:** "is this backed up?" is queryable but nothing runs backups
+  yet; local disk is a single point of failure until a provider lands.
+
+## 2026-12-14 — Open-by-default API, Django admin as the management surface
+
+- **Decision:** no auth on the API by default (`API_REQUIRE_AUTH` env, default
+  false). Data is managed through Django admin (`/admin/`); uploads default to
+  the owner profile as sender.
+- **Alternatives:** session/JWT auth for the two members before exposing the API.
+- **Why:** the archive is a private two-person tool; auth ceremony buys nothing
+  at this audience size, and admin already covers CRUD management.
+- **Consequence:** the API must not be exposed to the public internet without
+  setting `API_REQUIRE_AUTH=true`.
+
+## 2026-12-14 — mockData removal and seed relocation to the backend
+
+- **Decision:** delete the front-end `mockData.ts`; the same demo content now
+  lives in `backend/archive/demo_data.py`, applied by
+  `manage.py seed_archive` (opt out with `ANIMEARCHIVE_SEED_DEMO=false`).
+  `client.ts` was rewritten as the HTTP implementation over `http.ts` (ofetch,
+  `NUXT_API_BASE` server-side / `NUXT_PUBLIC_API_BASE` browser-side), same
+  interface.
+- **Alternatives:** keep front-end fixtures and swap only the client; duplicate
+  seed content in both places.
+- **Why:** one seed source of truth, and the database — not a JS module — is
+  now the state the UI renders.
+- **Consequence:** a fresh clone needs `migrate` + `seed_archive` before the
+  gallery has content; the Docker backend entrypoint does both.

@@ -1,0 +1,27 @@
+"""API routes. One route per `ApiClient` method, nothing else."""
+
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from archive.views import (
+    AnimeViewSet,
+    CollectionViewSet,
+    EpisodeViewSet,
+    ImageViewSet,
+    SearchView,
+    StorageInfoView,
+    TagViewSet,
+)
+
+router = DefaultRouter()
+router.register('screenshots', ImageViewSet, basename='screenshot')
+router.register('anime', AnimeViewSet, basename='anime')
+router.register('episodes', EpisodeViewSet, basename='episode')
+router.register('collections', CollectionViewSet, basename='collection')
+router.register('tags', TagViewSet, basename='tag')
+
+urlpatterns = [
+    path('', include(router.urls)),
+    path('search/', SearchView.as_view(), name='search'),
+    path('storage/', StorageInfoView.as_view(), name='storage-info'),
+]

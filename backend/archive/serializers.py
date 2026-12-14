@@ -1,0 +1,308 @@
+"""Serializers that speak the front end's contract verbatim.
+
+`app/services/api/types.ts` is the source of truth: camelCase keys, ids as
+strings, and every optional field still present so the TypeScript interfaces
+type-check without a translation layer on the client.
+"""
+
+import json
+
+from django.contrib.auth.models import User
+from rest_framework import serializers
+
+from archive.models import Anime, Collection, Episode, Image, Tag
+
+
+def public_user_id(user: User | None) -> str:
+    if user is None:
+        return ''
+    profile = getattr(user, 'profile', None)
+    return profile.public_id if profile else str(user.pk)
+
+
+class JSONOrListField(serializers.Field):
+    """Accepts `["a","b"]`, a JSON-encoded array, or repeated form fields."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, str):
+            raw = data.strip()
+            if not raw:
+                return []
+            if raw.startswith('['):
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    return [raw]
+                if isinstance(parsed, list):
+                    return [str(item) for item in parsed]
+                return [str(parsed)]
+            return [raw]
+        if isinstance(data, (list, tuple)):
+            return [str(item) for item in data]
+        raise serializers.ValidationError('Expected a list or a JSON array string.')
+
+    def to_representation(self, value):
+        return list(value or [])
+
+
+class UserSerializer(serializers.ModelSerializer):
+    id = serializers.SerializerMethodField()
+    name = serializers.SerializerMethodField()
+    avatarUrl = serializers.SerializerMethodField()
+    role = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ['id', 'name', 'avatarUrl', 'role']
+
+    def get_id(self, obj):
+        return public_user_id(obj)
+
+    def get_name(self, obj):
+        return obj.get_full_name() or obj.username
+
+    def get_avatarUrl(self, obj):
+        profile = getattr(obj, 'profile', None)
+        return profile.avatar_url if profile else ''
+
+    def get_role(self, obj):
+        profile = getattr(obj, 'profile', None)
+        return profile.role if profile else 'collaborator'
+
+
+class TagSerializer(serializers.ModelSerializer):
+    id = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Tag
+        fields = ['id', 'name']
+
+    def get_id(self, obj):
+        return str(obj.pk)
+
+
+class AnimeSerializer(serializers.ModelSerializer):
+    id = serializers.SerializerMethodField()
+    altTitle = serializers.CharField(source='alt_title', allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    coverUrl = serializers.SerializerMethodField()
+    screenshotCount = serializers.SerializerMethodField()
+    episodeCount = serializers.SerializerMethodField()
+    updatedAt = serializers.DateTimeField(source='updated_at')
+    createdAt = serializers.DateTimeField(source='created_at')
+
+    class Meta:
+        model = Anime
+        fields = [
+            'id', 'title', 'altTitle', 'description', 'coverUrl',
+            'screenshotCount', 'episodeCount', 'favourite', 'updatedAt', 'createdAt',
+        ]
+
+    def get_id(self, obj):
+        return str(obj.pk)
+
+    def get_coverUrl(self, obj):
+        if obj.cover_image is not None and obj.cover_image.thumbnail:
+            request = self.context.get('request')
+            url = obj.cover_image.thumbnail.url
+            return request.build_absolute_uri(url) if request else url
+        return obj.cover_url or ''
+
+    def get_screenshotCount(self, obj):
+        annotated = getattr(obj, 'annotated_screenshot_count', None)
+        return annotated if annotated is not None else obj.images.count()
+
+    def get_episodeCount(self, obj):
+        annotated = getattr(obj, 'annotated_episode_count', None)
+        return annotated if annotated is not None else obj.episodes.count()
+
+
+class EpisodeSerializer(serializers.ModelSerializer):
+    id = serializers.SerializerMethodField()
+    animeId = serializers.SerializerMethodField()
+    number = serializers.IntegerField()
+    title = serializers.CharField(allow_blank=True)
+    screenshotCount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Episode
+        fields = ['id', 'animeId', 'number', 'title', 'season', 'screenshotCount']
+
+    def get_id(self, obj):
+        return str(obj.pk)
+
+    def get_animeId(self, obj):
+        return str(obj.anime_id)
+
+    def get_screenshotCount(self, obj):
+        annotated = getattr(obj, 'annotated_screenshot_count', None)
+        return annotated if annotated is not None else obj.images.count()
+
+
+class ImageSerializer(serializers.ModelSerializer):
+    """The front end's `Screenshot`."""
+
+    id = serializers.SerializerMethodField()
+    animeId = serializers.SerializerMethodField()
+    episodeId = serializers.SerializerMethodField()
+    title = serializers.CharField(allow_blank=True)
+    sceneTitle = serializers.CharField(source='scene_title', allow_blank=True)
+    characters = JSONOrListField()
+    tags = serializers.SerializerMethodField()
+    notes = serializers.CharField(allow_blank=True)
+    description = serializers.CharField(allow_blank=True)
+    thumbUrl = serializers.SerializerMethodField()
+    originalUrl = serializers.SerializerMethodField()
+    uploadedBy = serializers.SerializerMethodField()
+    uploadedAt = serializers.DateTimeField(source='created_at')
+    viewedAt = serializers.DateTimeField(source='viewed_at', allow_null=True)
+
+    class Meta:
+        model = Image
+        fields = [
+            'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
+            'notes', 'description', 'thumbUrl', 'originalUrl', 'favourite',
+            'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+        ]
+
+    def get_id(self, obj):
+        return str(obj.pk)
+
+    def get_animeId(self, obj):
+        return str(obj.anime_id)
+
+    def get_episodeId(self, obj):
+        return str(obj.episode_id) if obj.episode_id else None
+
+    def get_tags(self, obj):
+        # Prefetched by the viewset; falls back to a query for ad-hoc use.
+        return [tag.name for tag in obj.tags.all()]
+
+    def _file_url(self, field):
+        if not field:
+            return ''
+        request = self.context.get('request')
+        url = field.url
+        return request.build_absolute_uri(url) if request else url
+
+    def get_thumbUrl(self, obj):
+        return self._file_url(obj.thumbnail) or obj.thumb_url or ''
+
+    def get_originalUrl(self, obj):
+        return self._file_url(obj.original) or obj.original_url or ''
+
+    def get_uploadedBy(self, obj):
+        return public_user_id(obj.uploaded_by)
+
+
+class CollectionSerializer(serializers.ModelSerializer):
+    id = serializers.SerializerMethodField()
+    description = serializers.CharField(allow_blank=True)
+    coverUrl = serializers.SerializerMethodField()
+    screenshotIds = serializers.SerializerMethodField()
+    createdAt = serializers.DateTimeField(source='created_at')
+    updatedAt = serializers.DateTimeField(source='updated_at')
+
+    class Meta:
+        model = Collection
+        fields = [
+            'id', 'name', 'description', 'coverUrl', 'screenshotIds',
+            'createdAt', 'updatedAt',
+        ]
+
+    def get_id(self, obj):
+        return str(obj.pk)
+
+    def get_coverUrl(self, obj):
+        if obj.cover_image is not None and obj.cover_image.thumbnail:
+            request = self.context.get('request')
+            url = obj.cover_image.thumbnail.url
+            return request.build_absolute_uri(url) if request else url
+        return obj.cover_url or ''
+
+    def get_screenshotIds(self, obj):
+        return [str(entry.image_id) for entry in obj.entries.all()]
+
+
+class CollectionWriteSerializer(serializers.ModelSerializer):
+    description = serializers.CharField(allow_blank=True, required=False, default='')
+    coverUrl = serializers.URLField(source='cover_url', required=False, allow_blank=True)
+
+    class Meta:
+        model = Collection
+        fields = ['name', 'description', 'coverUrl']
+
+    def validate_name(self, value):
+        if not value.strip():
+            raise serializers.ValidationError('A collection needs a name.')
+        return value.strip()
+
+
+class ImageUpdateSerializer(serializers.Serializer):
+    """Write side of `PATCH /api/screenshots/{id}/` — metadata only, no bytes."""
+
+    title = serializers.CharField(required=False, allow_blank=True)
+    sceneTitle = serializers.CharField(
+        source='scene_title', required=False, allow_blank=True
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
+    description = serializers.CharField(required=False, allow_blank=True)
+    characters = JSONOrListField(required=False)
+    tags = JSONOrListField(required=False)
+    favourite = serializers.BooleanField(required=False)
+    animeId = serializers.PrimaryKeyRelatedField(
+        source='anime', queryset=Anime.objects.all(), required=False
+    )
+    episodeId = serializers.PrimaryKeyRelatedField(
+        source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
+    )
+
+    def validate(self, attrs):
+        anime = attrs.get('anime')
+        episode = attrs.get('episode')
+        if anime is not None and episode is not None and episode.anime_id != anime.pk:
+            raise serializers.ValidationError(
+                {'episodeId': 'That episode belongs to a different series.'}
+            )
+        return attrs
+
+
+class ImageUploadSerializer(serializers.Serializer):
+    """Write side of `POST /api/screenshots/` — multipart with a file."""
+
+    original = serializers.FileField(required=False)
+    animeId = serializers.PrimaryKeyRelatedField(source='anime', queryset=Anime.objects.all())
+    episodeId = serializers.PrimaryKeyRelatedField(
+        source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
+    )
+    episodeNumber = serializers.IntegerField(required=False, allow_null=True, write_only=True)
+    title = serializers.CharField(required=False, allow_blank=True, default='')
+    sceneTitle = serializers.CharField(
+        source='scene_title', required=False, allow_blank=True, default=''
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default='')
+    description = serializers.CharField(required=False, allow_blank=True, default='')
+    characters = JSONOrListField(required=False, default=list)
+    tags = JSONOrListField(required=False, default=list)
+
+    def validate(self, attrs):
+        anime = attrs['anime']
+        episode = attrs.get('episode')
+        episode_number = attrs.pop('episodeNumber', None)
+
+        if episode is not None and episode.anime_id != anime.pk:
+            raise serializers.ValidationError(
+                {'episodeId': 'That episode belongs to a different series.'}
+            )
+
+        if episode is None and episode_number is not None:
+            resolved = Episode.objects.filter(
+                anime=anime, season=1, number=episode_number
+            ).first()
+            if resolved is None:
+                raise serializers.ValidationError(
+                    {'episodeNumber': f'{anime.title} has no episode {episode_number}.'}
+                )
+            attrs['episode'] = resolved
+
+        return attrs

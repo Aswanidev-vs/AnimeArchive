@@ -1,5 +1,6 @@
 .git
 .venv
+backend/.venv
 __pycache__
 *.pyc
 .nuxt
@@ -7,3 +8,7 @@ __pycache__
 node_modules
 dist
 .env
+backend/db.sqlite3
+backend/media
+backend/staticfiles
+.mimocode

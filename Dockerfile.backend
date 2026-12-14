@@ -1,0 +1,24 @@
+# AnimeArchive API (Django 6 + DRF).
+# Build context is this directory's parent via docker-compose.yml; the
+# Dockerfile lives beside the backend it builds.
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PYTHON_DOWNLOADS=never \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
+
+WORKDIR /app
+
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-install-project --no-dev
+
+COPY backend/ ./
+
+EXPOSE 8000
+
+# Migrations and (idempotent) demo seeding run before the server so a fresh
+# volume comes up populated. Set ANIMEARCHIVE_SEED_DEMO=false for a real archive.
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_archive && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120"]

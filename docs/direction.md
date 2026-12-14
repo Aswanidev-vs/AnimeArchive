@@ -11,10 +11,10 @@ The user supplied a reference image and asked to replicate it. Its read: a float
 
 ## Material
 
-- Exists: 17 screenshot stand-ins (picsum seeds via the mock client), 6 series covers, 4 collection covers, the AA logo, real metadata (series, episode, characters, tags, notes, dimensions, dates)
-- Missing: real anime screenshots — the mock images are photographs standing in for frames; avatars for the two users
+- Exists: 17 screenshot stand-ins (picsum seeds served by the backend seed), 6 series covers, 4 collection covers, the AA logo, real metadata (series, episode, characters, tags, notes, dimensions, dates)
+- Missing: real anime screenshots — the seed images are photographs standing in for frames; avatars for the two users
 - Route for missing material: let the frame carry the label — scrim, CUT slug, series and episode chip — so any image file reads as a cut; never invent anime artwork
-- Never: grey placeholder boxes, stock anime imagery, invented counts beyond the mock data
+- Never: grey placeholder boxes, stock anime imagery, invented counts beyond the seeded data
 
 ## Dial
 
@@ -81,6 +81,6 @@ Light theme: soft lavender paper — bg #e9ecf5, surface #ffffff, ink #171b28, a
 
 ## Assumptions
 
-- Mock picsum images stand in for real screenshots until the backend lands; framing is built for any image file
-- Two hardcoded users (Haruki, Miyu) remain until auth exists
-- Bun is the only package manager; the Django `backend/` scaffold and root Python files are not part of this surface and stay untouched
+- Seeded picsum images stand in for real screenshots until real frames are uploaded; framing is built for any image file
+- Two members (Haruki, Miyu) with no login — the API is open and management is the Django admin
+- Scripts are bun-first (npm works); the Django `backend/` is the API the surface talks to

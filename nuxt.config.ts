@@ -51,8 +51,13 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
+    // Server-only: where Nitro reaches the API (a compose service name).
+    // Set via NUXT_API_BASE; empty means "fall back to the public base".
+    apiBase: '',
     public: {
-      apiBase: '/api',
+      // Browser-visible: where client JS reaches the API.
+      // Override with NUXT_PUBLIC_API_BASE when the API is not on localhost.
+      apiBase: 'http://127.0.0.1:8000/api',
     },
   },
 
