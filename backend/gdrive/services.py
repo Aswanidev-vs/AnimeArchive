@@ -167,8 +167,15 @@ def authorization_url_for_user(user) -> tuple[str, str]:
     return url, state
 
 
-def exchange_code(user, code, state) -> GoogleDriveConnection:
+def exchange_code(code, state) -> GoogleDriveConnection:
     """Complete an OAuth flow: validate state, exchange, connect the account.
+
+    The user is resolved from the state row, not from the request session:
+    Google redirects the browser to our registered redirect URI, which may
+    be a different host than the one the session cookie was issued for, so
+    the callback routinely arrives anonymous. The state token itself is
+    the credential — random, single-use, ten-minute expiry, and only ever
+    minted for an already-authenticated user at login time.
 
     The state row is deleted *before* the token exchange so it is strictly
     single-use even if the exchange fails. Folder initialization happens
@@ -177,12 +184,10 @@ def exchange_code(user, code, state) -> GoogleDriveConnection:
     """
     OAuthState.purge_expired()
     row = OAuthState.objects.filter(state=state).first()
-    if (
-        row is None
-        or row.user_id != user.id
-        or (timezone.now() - row.created_at) > timedelta(minutes=10)
-    ):
+    if row is None or (timezone.now() - row.created_at) > timedelta(minutes=10):
         raise InvalidOAuthState()
+
+    user = row.user
 
     code_verifier = row.code_verifier or None
     row.delete()

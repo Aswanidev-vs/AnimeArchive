@@ -161,9 +161,15 @@ class GoogleLoginView(APIView):
 
 
 class GoogleCallbackView(APIView):
-    """`GET auth/google/callback/` — finish the OAuth consent flow."""
+    """`GET auth/google/callback/` — finish the OAuth consent flow.
 
-    permission_classes = [IsAuthenticated]
+    Deliberately unauthenticated: Google redirects the browser to the
+    registered redirect URI, which may be a different host than the one
+    the session cookie was issued for. The single-use state token (minted
+    only for signed-in users, ten-minute expiry) identifies the user.
+    """
+
+    permission_classes = [AllowAny]
 
     def get(self, request):
         code = request.query_params.get('code')
@@ -172,7 +178,7 @@ class GoogleCallbackView(APIView):
             raise InvalidOAuthState()
 
         try:
-            connection = services.exchange_code(request.user, code, state)
+            connection = services.exchange_code(code, state)
         except HttpError as exc:
             raise map_http_error(exc)
 

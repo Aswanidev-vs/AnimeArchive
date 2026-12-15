@@ -100,12 +100,28 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertFalse(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
 
-    def test_callback_state_of_other_user_rejected(self):
+    def test_callback_binds_to_state_owner_not_caller(self):
+        # The browser arrives from Google without our session cookie (the
+        # redirect host differs from the app host), so the connection must
+        # belong to whoever the state was minted for — here miyu — even
+        # when haruki's session happens to be the caller.
         OAuthState.objects.create(
             state='state-miyu', user=self.miyu, code_verifier='test-verifier')
         response = self._callback(self.haruki, 'state-miyu')
-        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        self.assertTrue(
+            GoogleDriveConnection.objects.filter(user=self.miyu).exists())
         self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_anonymous_with_valid_state_succeeds(self):
+        # The real cross-host redirect: no session at all, state carries it.
+        state, _ = self.login_state(self.haruki)
+        self.client.force_authenticate(user=None)
+        response = self.client.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        self.assertTrue(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
 
     def test_callback_preserves_existing_refresh_token(self):
