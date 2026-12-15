@@ -17,6 +17,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@nuxt/vite-builder@4.7.1": "patches/@nuxt%2Fvite-builder@4.7.1.patch",
+  },
   "overrides": {
     "cross-spawn": "7.1.1",
     "glob": "14.0.6",
