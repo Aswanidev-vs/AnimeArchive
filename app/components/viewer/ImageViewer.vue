@@ -31,11 +31,13 @@
           <ChevronLeft :size="20" />
         </button>
         <img
+          v-if="current.originalUrl"
           :src="current.originalUrl"
           :alt="current.title || 'Anime screenshot'"
           class="viewer__img"
           :style="{ transform: `scale(${zoom})` }"
         />
+        <div v-else class="viewer__empty" aria-hidden="true"><Images :size="40" /></div>
         <button
           class="viewer__nav viewer__nav--next"
           type="button"
@@ -166,6 +168,7 @@ import {
   Maximize,
   ChevronDown,
   Check,
+  Images,
 } from '@lucide/vue'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { api } from '~/services/api/client'
@@ -338,6 +341,13 @@ onUnmounted(() => {
   object-fit: contain;
   transition: transform var(--dur-2) var(--ease);
   transform-origin: center;
+}
+.viewer__empty {
+  display: grid;
+  place-items: center;
+  width: min(420px, 80%);
+  aspect-ratio: 4 / 3;
+  color: var(--booth-muted);
 }
 .viewer__nav {
   position: absolute;

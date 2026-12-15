@@ -14,6 +14,8 @@ from PIL import UnidentifiedImageError
 from rest_framework import serializers
 
 from archive.models import Image, Profile, Tag
+from gdrive import services as drive_services
+from gdrive.exceptions import GoogleReauthRequired
 from storage.models import ImageLocation, StorageAccount
 
 THUMBNAIL_MAX_EDGE = 1200
@@ -74,6 +76,37 @@ def _build_thumbnail(upload) -> ContentFile:
     return ContentFile(buffer.getvalue())
 
 
+def _drive_connection_for(uploader: User | None):
+    """The uploader's connected Drive, or None to stay on local storage.
+
+    A connection that exists but needs re-authentication is an error, not
+    a silent fallback to local disk: the member asked for Drive storage
+    and must hear that it needs reconnecting (and must never spill into
+    anyone else's account).
+    """
+    if uploader is None:
+        return None
+    connection = drive_services.get_user_connection(uploader)
+    if connection is None:
+        return None
+    if connection.reauth_required or not connection.is_connected:
+        raise GoogleReauthRequired()
+    return connection
+
+
+def _drive_account(connection, uploader: User | None) -> StorageAccount:
+    account, _ = StorageAccount.objects.get_or_create(
+        provider=StorageAccount.GDRIVE,
+        account_label=connection.google_email or 'Google Drive',
+        defaults={
+            'owner': uploader,
+            'connection_status': StorageAccount.CONNECTED,
+            'credentials_reference': f'gdrive-connection:{connection.pk}',
+        },
+    )
+    return account
+
+
 def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image:
     upload = validated_data.pop('original', None)
     tag_names = validated_data.pop('tags', []) or []
@@ -92,6 +125,8 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     width, height = _read_dimensions(upload)
     thumbnail = _build_thumbnail(upload)
 
+    connection = _drive_connection_for(uploader)
+
     image = Image(
         **validated_data,
         characters=characters,
@@ -103,28 +138,60 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         checksum_sha256=checksum,
         upload_status=Image.UPLOAD_READY,
     )
-    image.original.save(upload.name or 'original', upload, save=False)
-    image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
-    image.save()
 
-    image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+    if connection is None:
+        image.original.save(upload.name or 'original', upload, save=False)
+        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+        image.save()
 
-    account = local_account()
-    for location_type, field in (
-        (ImageLocation.ORIGINAL, image.original),
-        (ImageLocation.THUMBNAIL, image.thumbnail),
-    ):
-        if not field:
-            continue
-        ImageLocation.objects.get_or_create(
+        account = local_account()
+        for location_type, field in (
+            (ImageLocation.ORIGINAL, image.original),
+            (ImageLocation.THUMBNAIL, image.thumbnail),
+        ):
+            if not field:
+                continue
+            ImageLocation.objects.get_or_create(
+                image=image,
+                storage_account=account,
+                object_key=field.name,
+                defaults={
+                    'location_type': location_type,
+                    'verification_status': ImageLocation.VERIFIED,
+                    'size_bytes': image.file_size,
+                },
+            )
+    else:
+        # Bytes go to the uploader's own Drive; the archive row keeps only
+        # metadata plus locations pointing at the Drive file ids. Upload
+        # before saving the row so a Drive failure leaves no phantom frame.
+        upload.seek(0)
+        drive_shot = drive_services.upload_screenshot(
+            connection,
+            uploader,
+            upload,
+            upload.name or 'original',
+            content_type,
+            description=str(
+                validated_data.get('description') or validated_data.get('notes') or ''
+            ),
+            tags=','.join(tag_names),
+        )
+        # No separate thumbnail file in Drive: the serializer points thumb
+        # URLs at the original's signed preview and the browser downscales.
+        # (A raw thumbnail upload would have no gallery row to preview by.)
+        image.save()
+
+        account = _drive_account(connection, uploader)
+        ImageLocation.objects.create(
             image=image,
             storage_account=account,
-            object_key=field.name,
-            defaults={
-                'location_type': location_type,
-                'verification_status': ImageLocation.VERIFIED,
-                'size_bytes': image.file_size,
-            },
+            object_key=drive_shot.google_file_id,
+            location_type=ImageLocation.ORIGINAL,
+            verification_status=ImageLocation.VERIFIED,
+            size_bytes=image.file_size,
         )
+
+    image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
 
     return image

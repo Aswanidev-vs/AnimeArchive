@@ -14,6 +14,9 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
+# The repo-root .env (where DATABASE_URL for Neon lives) is loaded as a
+# fallback so `manage.py` works from a plain checkout without exporting vars.
+load_dotenv(BASE_DIR.parent / '.env')
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -47,10 +50,14 @@ INSTALLED_APPS = [
     'rest_framework',
     'archive',
     'storage',
+    'gdrive',
 ]
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Serves collected static files (admin CSS/JS) in production, where
+    # Django itself no longer does. Harmless in dev.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'corsheaders.middleware.CorsMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -103,6 +110,16 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {
+        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+    },
+    'staticfiles': {
+        # Non-manifest variant: admin templates must never 500 over a
+        # missing collected entry when collectstatic hasn't run (tests).
+        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
+    },
+}
 
 # Local disk for phase 1. Image bytes stay behind object keys in the database so
 # the B2/Drive adapters can take over without touching any call site.
@@ -144,6 +161,9 @@ REST_FRAMEWORK = {
     'DEFAULT_PAGINATION_CLASS': None,
     'PAGE_SIZE': None,
     'UNAUTHENTICATED_USER': None,
+    # gdrive maps Google failures to the API's {code, message} shape and
+    # delegates everything else to DRF's default handler.
+    'EXCEPTION_HANDLER': 'gdrive.exceptions.google_exception_handler',
 }
 
 CORS_ALLOWED_ORIGINS = env_list(
@@ -153,5 +173,32 @@ CORS_ALLOWED_ORIGINS = env_list(
 
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS', 'http://localhost:3000,http://127.0.0.1:3000')
 
+# --- Google Drive integration (gdrive app) ---------------------------------
+# Scopes are deliberately the narrow drive.file set plus identity basics:
+# the app only ever touches files it created itself.
+GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
+GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '')
+GOOGLE_REDIRECT_URI = os.environ.get(
+    'GOOGLE_REDIRECT_URI', 'http://127.0.0.1:8000/api/auth/google/callback/'
+)
+# Fernet key(s) for encrypting OAuth tokens at rest; comma-separate to rotate.
+GOOGLE_TOKEN_ENCRYPTION_KEY = os.environ.get('GOOGLE_TOKEN_ENCRYPTION_KEY', '')
+GOOGLE_OAUTH_SCOPES = env_list(
+    'GOOGLE_OAUTH_SCOPES',
+    'openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/userinfo.profile,https://www.googleapis.com/auth/drive.file',
+)
+# 'production' once the OAuth consent screen is published; in Google's
+# Testing mode, Drive-scope refresh tokens expire after seven days.
+GOOGLE_OAUTH_ENVIRONMENT = os.environ.get('GOOGLE_OAUTH_ENVIRONMENT', 'production')
+MAX_UPLOAD_SIZE_MB = int(os.environ.get('MAX_UPLOAD_SIZE_MB', '50'))
+GOOGLE_DRIVE_MAX_UPLOAD_MB = int(
+    os.environ.get('GOOGLE_DRIVE_MAX_UPLOAD_MB', str(MAX_UPLOAD_SIZE_MB))
+)
+
+# The SPA needs credentialed requests for the OAuth session flow; origins are
+# already an explicit allowlist above, so this stays opt-in per environment.
+CORS_ALLOW_CREDENTIALS = env_bool('CORS_ALLOW_CREDENTIALS', False)
+
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
-DATA_UPLOAD_MAX_MEMORY_SIZE = 20 * 1024 * 1024
+# Whole-request limit must clear the largest accepted upload plus form fields.
+DATA_UPLOAD_MAX_MEMORY_SIZE = (max(MAX_UPLOAD_SIZE_MB, GOOGLE_DRIVE_MAX_UPLOAD_MB) + 5) * 1024 * 1024

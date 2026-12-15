@@ -77,7 +77,32 @@ export interface UploadItem {
   progress: number
   status: 'queued' | 'uploading' | 'done' | 'error'
   error?: string
-  metadata: Record<string, any>
+  metadata: UploadMetadata
+}
+
+export interface AppUser {
+  id: number
+  username: string
+}
+
+export interface GoogleStatus {
+  connected: boolean
+  googleAccountId: string | null
+  googleEmail: string
+  status: 'connected' | 'disconnected' | 'reauth_required' | 'not_connected'
+  reauthRequired: boolean
+  hasRefreshToken: boolean
+}
+
+export interface DriveQuota {
+  connectionId: number
+  googleAccountId: string
+  googleEmail: string
+  limit: number | null
+  usage: number
+  usageInDrive: number
+  remainingBytes: number | null
+  isUnlimited: boolean
 }
 
 export interface SearchResult {
@@ -86,4 +111,16 @@ export interface SearchResult {
   title: string
   subtitle?: string
   thumbUrl?: string
+}
+
+export interface UploadMetadata {
+  animeId?: string
+  episodeId?: string
+  episodeNumber?: number
+  title?: string
+  sceneTitle?: string
+  notes?: string
+  description?: string
+  characters?: string[] | string
+  tags?: string[] | string
 }

@@ -12,10 +12,19 @@ services:
       DJANGO_ALLOWED_HOSTS: "*"
       DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/db.sqlite3}
       DJANGO_MEDIA_ROOT: /app/media
+      # Google Drive OAuth + storage (values come from the root .env)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://127.0.0.1:8000/api/auth/google/callback/}
+      GOOGLE_TOKEN_ENCRYPTION_KEY: ${GOOGLE_TOKEN_ENCRYPTION_KEY:-}
+      GOOGLE_OAUTH_SCOPES: ${GOOGLE_OAUTH_SCOPES:-openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/userinfo.profile,https://www.googleapis.com/auth/drive.file}
+      GOOGLE_OAUTH_ENVIRONMENT: ${GOOGLE_OAUTH_ENVIRONMENT:-production}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
       # Public API base reachable from e.g. http://localhost:8000/api
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
-      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:3000}
-      ANIMEARCHIVE_SEED_DEMO: ${ANIMEARCHIVE_SEED_DEMO:-true}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      ANIMEARCHIVE_SEED_DEMO: ${ANIMEARCHIVE_SEED_DEMO:-false}
     ports:
       - "8000:8000"
     volumes:
@@ -29,7 +38,8 @@ services:
     environment:
       # SSR reaches the API by service name; the browser uses 127.0.0.1:8000.
       NUXT_API_BASE: http://api:8000/api
-      NUXT_PUBLIC_API_BASE: ${NUXT_PUBLIC_API_BASE:-http://127.0.0.1:8000/api}
+      NUXT_PUBLIC_API_BASE: ${NUXT_PUBLIC_API_BASE:-http://localhost:8000/api}
+      NUXT_PUBLIC_MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
     ports:
       - "3000:3000"
     depends_on:

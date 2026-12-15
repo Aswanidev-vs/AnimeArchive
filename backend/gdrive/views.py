@@ -1,0 +1,406 @@
+"""DRF endpoints for connecting Google Drive and browsing the shared gallery.
+
+Errors are raised, not hand-built: every view lets `gdrive.exceptions`
+exceptions (and raw Google `HttpError`s, mapped via `map_http_error`) bubble
+up to the project's exception handler, which renders them as
+``{'code', 'message'}`` JSON. That keeps each failure mode in exactly one
+place.
+
+Every endpoint requires authentication explicitly, regardless of the global
+default permission class, because Drive operations act on a real Google
+account. Gallery reads additionally require shared-gallery membership, and
+uploads always use the requesting user's *own* connection — never another
+member's — so a screenshot can never be written into someone else's Drive
+account by mistake.
+"""
+
+from django.conf import settings
+from django.contrib.auth import authenticate, login, logout
+from django.http import StreamingHttpResponse
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from rest_framework import status
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from gdrive import services
+from gdrive.exceptions import (
+    FileTooLarge,
+    GalleryFileNotFound,
+    GoogleNotConnected,
+    InvalidFile,
+    InvalidOAuthState,
+    PermissionDenied,
+    UnsupportedFileType,
+    map_http_error,
+)
+from gdrive.models import Screenshot
+from gdrive.serializers import (
+    GoogleStatusSerializer,
+    ScreenshotSerializer,
+    StorageQuotaSerializer,
+)
+
+from gdrive.permissions import IsGalleryMember, require_gallery_member
+from googleapiclient.errors import HttpError
+
+
+ALLOWED_IMAGE_MIME_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
+
+
+def _get_gallery_screenshot(user, file_id):
+    """Return the gallery screenshot for `file_id`, or raise the 404 error.
+
+    Scoping goes through `services.gallery_screenshots_for`, so a file that
+    exists but is outside the shared gallery looks exactly like a missing
+    file rather than leaking its existence.
+    """
+    shot = services.gallery_screenshots_for(user).filter(google_file_id=file_id).first()
+    if shot is None:
+        raise GalleryFileNotFound()
+    return shot
+
+
+def _screenshot_stream_response(request, file_id, *, download: bool, shot=None):
+    """Stream a gallery screenshot's bytes inline (preview) or as a file."""
+    if shot is None:
+        shot = _get_gallery_screenshot(request.user, file_id)
+
+    # The bytes live in the source member's Drive account; if that member has
+    # since disconnected, there is nothing to stream. That is a different
+    # failure from the requesting user not being connected, hence the
+    # dedicated error rather than a downstream Google API failure.
+    connection = getattr(shot, 'connection', None)
+    if connection is None or not connection.is_connected:
+        raise GoogleNotConnected()
+
+    try:
+        chunks = services.download_screenshot(shot)
+    except HttpError as exc:
+        raise map_http_error(exc)
+
+    response = StreamingHttpResponse(
+        chunks,
+        content_type=shot.mime_type or 'application/octet-stream',
+    )
+    disposition = 'attachment' if download else 'inline'
+    # The filename goes inside a quoted header value, so strip characters
+    # that would break out of the quotes (or the header itself).
+    safe_filename = (
+        (shot.filename or '')
+        .replace('"', '_')
+        .replace('\r', '_')
+        .replace('\n', '_')
+    )
+    response['Content-Disposition'] = f'{disposition}; filename="{safe_filename}"'
+    if shot.file_size:
+        response['Content-Length'] = str(shot.file_size)
+    return response
+
+
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class AppSessionView(APIView):
+    """Who is signed in — and the CSRF cookie the SPA needs for its POSTs."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        user = request.user
+        if user is not None and user.is_authenticated:
+            return Response({'id': user.id, 'username': user.username})
+        return Response(
+            {'code': 'NOT_AUTHENTICATED', 'message': 'Not signed in.'},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class AppLoginView(APIView):
+    """Password sign-in for the two app members (Django session cookie).
+
+    Exempt from CSRF because there is no authenticated session to protect
+    yet — the same posture as Django's own login view. Every later POST
+    (disconnect, upload) goes through DRF's session CSRF enforcement.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        username = (request.data.get('username') or '').strip()
+        password = request.data.get('password') or ''
+        user = authenticate(request, username=username, password=password)
+        if user is None:
+            return Response(
+                {'code': 'INVALID_CREDENTIALS', 'message': 'Invalid username or password.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        login(request, user)
+        return Response({'id': user.id, 'username': user.username})
+
+
+class AppLogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        logout(request)
+        return Response({'ok': True})
+
+
+class GoogleLoginView(APIView):
+    """`GET auth/google/login/` — start the OAuth consent flow."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            url, _state = services.authorization_url_for_user(request.user)
+        except HttpError as exc:
+            raise map_http_error(exc)
+        return Response({'authorization_url': url})
+
+
+class GoogleCallbackView(APIView):
+    """`GET auth/google/callback/` — finish the OAuth consent flow.
+
+    Deliberately unauthenticated: Google redirects the browser to the
+    registered redirect URI, which may be a different host than the one
+    the session cookie was issued for. The single-use state token (minted
+    only for signed-in users, thirty-minute expiry) identifies the user.
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        code = request.query_params.get('code')
+        state = request.query_params.get('state')
+        if not code or not state:
+            raise InvalidOAuthState()
+
+        try:
+            connection = services.exchange_code(code, state)
+        except HttpError as exc:
+            raise map_http_error(exc)
+
+        # Token material deliberately stays out of the response.
+        return Response({
+            'connected': True,
+            'google_email': connection.google_email,
+            'google_account_id': connection.google_account_id,
+        })
+
+
+class GoogleStatusView(APIView):
+    """`GET auth/google/status/` — the requesting user's connection state."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        conn = services.get_user_connection(request.user)
+
+        if conn is None:
+            conn_status = 'not_connected'
+        elif conn.reauth_required:
+            conn_status = 'reauth_required'
+        elif conn.is_connected:
+            conn_status = 'connected'
+        else:
+            conn_status = 'disconnected'
+
+        data = {
+            'connected': bool(conn and conn.is_connected),
+            'google_account_id': conn.google_account_id if conn else None,
+            'google_email': conn.google_email if conn else '',
+            'status': conn_status,
+            'reauth_required': bool(conn and conn.reauth_required),
+            'has_refresh_token': bool(conn and conn.has_refresh_token),
+        }
+        return Response(GoogleStatusSerializer(data).data)
+
+
+class GoogleDisconnectView(APIView):
+    """`POST auth/google/disconnect/` — tear down the user's connection."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        conn = services.require_user_connection(request.user)
+        # Capture the email before disconnecting: teardown may clear fields
+        # on the connection row, but the response should still name the
+        # account that was disconnected.
+        google_email = conn.google_email
+        try:
+            services.disconnect_connection(conn)
+        except HttpError as exc:
+            raise map_http_error(exc)
+        return Response({'connected': False, 'google_email': google_email})
+
+
+class DriveStorageView(APIView):
+    """`GET drive/storage/` — quota for the requesting user's connection."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        conn = services.require_user_connection(request.user)
+        try:
+            quota = services.get_storage_quota(conn)
+        except HttpError as exc:
+            raise map_http_error(exc)
+        return Response(StorageQuotaSerializer(quota).data)
+
+
+class DriveUploadView(APIView):
+    """`POST drive/upload/` — upload one screenshot to the shared folder."""
+
+    permission_classes = [IsAuthenticated, IsGalleryMember]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def post(self, request):
+        file_obj = request.FILES.get('file')
+        if file_obj is None or not file_obj.name:
+            raise InvalidFile()
+
+        filename = request.data.get('filename') or file_obj.name
+        mime_type = (file_obj.content_type or '').lower()
+        if mime_type not in ALLOWED_IMAGE_MIME_TYPES:
+            raise UnsupportedFileType()
+
+        max_upload_bytes = getattr(settings, 'GOOGLE_DRIVE_MAX_UPLOAD_MB', 50) * 1024 * 1024
+        file_size = getattr(file_obj, 'size', None)
+        if file_size is not None and file_size > max_upload_bytes:
+            raise FileTooLarge()
+
+        # The declared content type is client-supplied, so verify the bytes
+        # really are an image before anything is sent to Drive.
+        try:
+            from PIL import Image
+
+            image = Image.open(file_obj)
+            image.verify()
+            file_obj.seek(0)
+        except Exception:
+            raise InvalidFile()
+
+        description = request.data.get('description', '') or ''
+        tags = request.data.get('tags', '') or ''
+
+        # Always the requesting user's OWN connection: gallery membership
+        # grants read access to the shared folder, but an upload must land
+        # in the uploader's account, never fall back to another member's.
+        conn = services.require_user_connection(request.user)
+
+        try:
+            shot = services.upload_screenshot(
+                conn,
+                request.user,
+                file_obj,
+                filename,
+                mime_type,
+                description=str(description),
+                tags=str(tags),
+            )
+        except HttpError as exc:
+            raise map_http_error(exc)
+
+        return Response(
+            ScreenshotSerializer(shot).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ScreenshotPagination(PageNumberPagination):
+    page_size = 50
+    page_size_query_param = 'page_size'
+    max_page_size = 200
+
+
+class DriveFileListView(APIView):
+    """`GET drive/files/` — the shared gallery's screenshots, paginated."""
+
+    permission_classes = [IsAuthenticated, IsGalleryMember]
+
+    ordering_map = {
+        'created_at': 'drive_created_at',
+        '-created_at': '-drive_created_at',
+        'size': 'file_size',
+        '-size': '-file_size',
+    }
+
+    def get(self, request):
+        qs = services.gallery_screenshots_for(request.user)
+
+        connection_id = request.query_params.get('connection') or request.query_params.get(
+            'connection_id'
+        )
+        # A non-numeric filter value is ignored rather than passed to an
+        # integer field, where it would raise a ValueError.
+        if connection_id and connection_id.isdigit():
+            qs = qs.filter(connection_id=int(connection_id))
+
+        google_account_id = request.query_params.get('google_account_id')
+        if google_account_id:
+            qs = qs.filter(connection__google_account_id=google_account_id)
+
+        mime_type = request.query_params.get('mime_type')
+        if mime_type:
+            qs = qs.filter(mime_type=mime_type)
+
+        ordering = request.query_params.get('ordering')
+        qs = qs.order_by(self.ordering_map.get(ordering, '-drive_created_at'))
+
+        paginator = ScreenshotPagination()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        data = ScreenshotSerializer(page, many=True).data
+        return paginator.get_paginated_response(data)
+
+
+class DriveFileDetailView(APIView):
+    """`GET drive/files/<file_id>/` — one gallery screenshot's metadata."""
+
+    permission_classes = [IsAuthenticated, IsGalleryMember]
+
+    def get(self, request, file_id):
+        shot = _get_gallery_screenshot(request.user, file_id)
+        return Response(ScreenshotSerializer(shot).data)
+
+
+class DriveFilePreviewView(APIView):
+    """`GET drive/files/<file_id>/preview/` — stream the image inline.
+
+    Two ways in: a signed URL minted by the archive serializer (gallery
+    ``<img>`` tags send no cookies cross-origin), or a signed-in gallery
+    member's session. The signature is bound to this one file id.
+    """
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, file_id):
+        token = request.query_params.get('sig', '')
+        if token and services.verify_drive_preview(file_id, token):
+            shot = (
+                Screenshot.objects.filter(google_file_id=file_id, status='available')
+                .select_related('connection')
+                .first()
+            )
+            if shot is None:
+                raise GalleryFileNotFound()
+            return _screenshot_stream_response(request, file_id, download=False, shot=shot)
+
+        user = request.user
+        if user is None or not user.is_authenticated:
+            raise PermissionDenied()
+        require_gallery_member(user)
+        return _screenshot_stream_response(request, file_id, download=False)
+
+
+class DriveFileDownloadView(APIView):
+    """`GET drive/files/<file_id>/download/` — stream the image as a file."""
+
+    permission_classes = [IsAuthenticated, IsGalleryMember]
+
+    def get(self, request, file_id):
+        return _screenshot_stream_response(request, file_id, download=True)

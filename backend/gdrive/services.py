@@ -1,0 +1,865 @@
+"""Google Drive service layer: OAuth, folder/quota access, upload, sync.
+
+This module is the only place that talks to Google. Views call these
+functions and let the typed exceptions from ``gdrive.exceptions`` bubble up
+to the central exception handler, so HTTP mapping lives in exactly one
+place. Nothing here returns token material to callers: decrypted tokens are
+used to build Google credentials in memory and then discarded.
+"""
+
+import io
+import logging
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone as dt_timezone
+
+from django.conf import settings
+from django.core import signing
+from django.db import transaction
+from django.utils import timezone
+from google.auth.exceptions import RefreshError
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2 import id_token
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import Flow
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+
+from .exceptions import (
+    GoogleAPIError,
+    GoogleNotConnected,
+    GoogleReauthRequired,
+    InvalidOAuthState,
+    PermissionDenied,
+    StorageQuotaExceeded,
+    map_http_error,
+)
+from .models import (
+    DriveStorageSnapshot,
+    DriveSyncRecord,
+    Gallery,
+    GalleryMember,
+    GoogleDriveConnection,
+    OAuthState,
+    Screenshot,
+    UploadRecord,
+)
+
+_DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8000/api/auth/google/callback/'
+_DEFAULT_SCOPES = [
+    'openid',
+    'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/userinfo.profile',
+    'https://www.googleapis.com/auth/drive.file',
+]
+_SCOPE_ALIASES = {
+    'email': 'https://www.googleapis.com/auth/userinfo.email',
+    'profile': 'https://www.googleapis.com/auth/userinfo.profile',
+}
+_TOKEN_URI = 'https://oauth2.googleapis.com/token'
+_REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
+_FOLDER_NAME = 'ScreenshotLibrary'
+_FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder'
+logger = logging.getLogger(__name__)
+
+
+def _setting(name, default):
+    return getattr(settings, name, default)
+
+
+def _oauth_scopes() -> list[str]:
+    """Return unique canonical scopes for Google's token response."""
+    scopes = []
+    for scope in list(_setting('GOOGLE_OAUTH_SCOPES', _DEFAULT_SCOPES) or _DEFAULT_SCOPES):
+        canonical_scope = _SCOPE_ALIASES.get(scope, scope)
+        if canonical_scope not in scopes:
+            scopes.append(canonical_scope)
+    return scopes
+
+
+def _ensure_aware(value):
+    """Return `value` as a timezone-aware datetime (naive means UTC).
+
+    Google returns naive expiry/creation times in places, while Django with
+    ``USE_TZ`` requires aware values on save; untouched non-datetime values
+    (e.g. from test doubles) pass through as-is.
+    """
+    if isinstance(value, datetime):
+        if timezone.is_naive(value):
+            return timezone.make_aware(value, dt_timezone.utc)
+        return value
+    return value
+
+
+def _naive_utc(value):
+    """Return `value` as a naive UTC datetime, the form google-auth expects.
+
+    The library compares expiry against its own naive-UTC clock in places;
+    handing it an aware datetime crashes ``Credentials.expired`` with a
+    naive-vs-aware TypeError (seen live against a real connection).
+    """
+    if not isinstance(value, datetime):
+        return value
+    if timezone.is_aware(value):
+        return value.astimezone(dt_timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _is_token_expired(expiry) -> bool:
+    """Expiry check on our side, mirroring google-auth's five-minute skew."""
+    if not isinstance(expiry, datetime):
+        return True
+    return timezone.now() >= _ensure_aware(expiry) - timedelta(minutes=5)
+
+
+def sign_drive_preview(google_file_id: str) -> str:
+    """Short-lived capability token for one file's preview URL.
+
+    Gallery ``<img>`` tags load cross-origin without cookies, so they
+    cannot use the session-authenticated preview endpoint. The archive
+    serializer mints these instead; the preview view accepts a valid
+    signature (24h) in place of a session. Signing covers the file id, so
+    a token minted for one screenshot opens no other.
+    """
+    return signing.TimestampSigner(salt='gdrive.preview').sign(google_file_id)
+
+
+def verify_drive_preview(google_file_id: str, token: str) -> bool:
+    try:
+        signed = signing.TimestampSigner(salt='gdrive.preview').unsign(
+            token, max_age=60 * 60 * 24,
+        )
+    except signing.BadSignature:
+        return False
+    return signed == google_file_id
+
+
+def _int_or_none(value):
+    """Parse Google's stringified integers, returning ``None`` when absent."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_drive_time(value):
+    """Parse an RFC 3339 Drive timestamp into an aware datetime, or ``None``."""
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        return _ensure_aware(value)
+    try:
+        text = str(value).replace('Z', '+00:00')
+        parsed = datetime.fromisoformat(text)
+    except (TypeError, ValueError):
+        return None
+    return _ensure_aware(parsed)
+
+
+def google_client_config() -> dict:
+    """OAuth client config for ``Flow.from_client_config``.
+
+    Fails fast with a clean 503 when the client id/secret are missing,
+    because every OAuth entry point would otherwise die later with an
+    opaque error from the Google libraries.
+    """
+    client_id = _setting('GOOGLE_CLIENT_ID', '') or ''
+    client_secret = _setting('GOOGLE_CLIENT_SECRET', '') or ''
+    if not client_id or not client_secret:
+        # A clean 503 the frontend can show verbatim, rather than a 500
+        # stack page, until the operator fills in the OAuth client.
+        raise GoogleAPIError(
+            'GOOGLE_NOT_CONFIGURED',
+            503,
+            'Google sign-in is not configured on the server yet.',
+        )
+    redirect_uri = _setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI
+    return {
+        'web': {
+            'client_id': client_id,
+            'client_secret': client_secret,
+            'redirect_uris': [redirect_uri],
+            'auth_uri': 'https://accounts.google.com/o/oauth2/auth',
+            'token_uri': _TOKEN_URI,
+        }
+    }
+
+
+def build_flow(redirect_uri=None, code_verifier=None) -> Flow:
+    """Build an OAuth flow for the configured client and scopes."""
+    config = google_client_config()
+    scopes = _oauth_scopes()
+    effective_redirect_uri = (
+        redirect_uri
+        if redirect_uri is not None
+        else (_setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI)
+    )
+    flow_kwargs = {'redirect_uri': effective_redirect_uri}
+    if code_verifier:
+        # Pass the persisted verifier through the library's constructor so it
+        # is restored as part of the OAuth session used by fetch_token().
+        flow_kwargs['code_verifier'] = code_verifier
+    return Flow.from_client_config(config, scopes=scopes, **flow_kwargs)
+
+
+def authorization_url_for_user(user) -> tuple[str, str]:
+    """Start an OAuth flow for `user`, persist its state, return ``(url, state)``.
+
+    The state row is what binds the eventual callback to this user, and the
+    PKCE verifier generated by the flow is stored alongside it so the token
+    exchange can complete the handshake the redirect started.
+    """
+    OAuthState.purge_expired()
+    flow = build_flow()
+    # Passing no state lets the flow generate one and return it with the URL.
+    url, state = flow.authorization_url(access_type='offline', prompt='consent')
+    verifier = getattr(flow, 'code_verifier', '') or ''
+    OAuthState.objects.create(state=state, user=user, code_verifier=verifier or '')
+    return url, state
+
+
+def exchange_code(code, state) -> GoogleDriveConnection:
+    """Complete an OAuth flow: validate state, exchange, connect the account.
+
+    The user is resolved from the state row, not from the request session:
+    Google redirects the browser to our registered redirect URI, which may
+    be a different host than the one the session cookie was issued for, so
+    the callback routinely arrives anonymous. The state token itself is
+    the credential — random, single-use, thirty-minute expiry, and only ever
+    minted for an already-authenticated user at login time.
+
+    The state row is deleted *before* the token exchange so it is strictly
+    single-use even if the exchange fails. Folder initialization happens
+    after the connection (and its tokens) are safely persisted, so a Drive
+    hiccup there cannot lose a valid connection.
+    """
+    OAuthState.purge_expired()
+    row = OAuthState.objects.filter(state=state).first()
+    if row is None or (timezone.now() - row.created_at) > timedelta(minutes=30):
+        raise InvalidOAuthState()
+
+    user = row.user
+
+    code_verifier = row.code_verifier or None
+    row.delete()
+
+    flow = build_flow(code_verifier=code_verifier)
+    try:
+        flow.fetch_token(code=code)
+    except Exception as exc:
+        if getattr(exc, 'error', None) == 'invalid_grant':
+            raise GoogleAPIError(
+                code='GOOGLE_AUTH_CODE_INVALID',
+                http_status=400,
+                message='Google authorization could not be verified. Start sign-in again.',
+            ) from exc
+        logger.exception('Google OAuth token exchange failed.')
+        raise GoogleAPIError(
+            code='GOOGLE_TOKEN_EXCHANGE_FAILED',
+            http_status=502,
+            message='Google sign-in failed. Please try again.',
+        ) from exc
+
+    creds = flow.credentials
+    info = id_token.verify_oauth2_token(
+        creds.id_token,
+        GoogleRequest(),
+        audience=_setting('GOOGLE_CLIENT_ID', '') or '',
+    )
+    sub = info['sub']
+    email = info.get('email', '') or ''
+
+    with transaction.atomic():
+        existing_by_account = GoogleDriveConnection.objects.filter(
+            google_account_id=sub
+        ).first()
+        if existing_by_account is not None and existing_by_account.user_id != user.id:
+            raise PermissionDenied(
+                'This Google account is already connected to another user.'
+            )
+
+        # Both uniques must hold (per-user and per-Google-account). Reusing
+        # the user's own row when they reconnect — even with a *different*
+        # Google account — keeps one row per user while still enforcing that
+        # no account can belong to two users (checked just above).
+        connection = GoogleDriveConnection.objects.filter(user=user).first()
+        if connection is None:
+            connection = existing_by_account
+        if connection is None:
+            connection = GoogleDriveConnection(user=user, google_account_id=sub)
+        elif connection.google_account_id != sub:
+            connection.google_account_id = sub
+
+        connection.google_email = email
+        access_token = getattr(creds, 'token', None)
+        if access_token:
+            connection.set_access_token(access_token)
+        refresh_token = getattr(creds, 'refresh_token', None)
+        if refresh_token:
+            # Google only sends a refresh token on first consent; a missing
+            # one must never overwrite the stored credential with nothing.
+            connection.set_refresh_token(refresh_token)
+        connection.token_expiry = _ensure_aware(getattr(creds, 'expiry', None))
+        connection.is_connected = True
+        connection.reauth_required = False
+        connection.save()
+
+    # Membership first: it must persist even if Drive folder setup fails.
+    GalleryMember.ensure_member(user)
+    ensure_screenshot_library_folder(connection)
+    return connection
+
+
+def disconnect_connection(connection) -> None:
+    """Revoke the connection's tokens at Google and clear them locally.
+
+    Revocation is best-effort (the token may already be dead, which is often
+    exactly why the user is disconnecting), but local clearing always runs.
+    The Drive folder id and historical screenshots are intentionally kept so
+    a later reconnect reuses the same library instead of orphaning it.
+    """
+    try:
+        token = connection.get_refresh_token() or connection.get_access_token()
+    except Exception:
+        token = None
+    if token:
+        try:
+            data = urllib.parse.urlencode(
+                {'token': token, 'token_type_hint': 'refresh_token'}
+            ).encode('utf-8')
+            urllib.request.urlopen(_REVOKE_URL, data=data)
+        except Exception:
+            pass
+
+    connection.set_access_token(None)
+    connection.set_refresh_token(None)
+    connection.is_connected = False
+    connection.reauth_required = False
+    connection.save(
+        update_fields=[
+            'access_token',
+            'refresh_token',
+            'is_connected',
+            'reauth_required',
+            'updated_at',
+        ]
+    )
+
+
+def _mark_reauth_required(connection) -> None:
+    connection.reauth_required = True
+    connection.save()
+
+
+def get_credentials(connection) -> Credentials:
+    """Build (and, when expired, refresh) Google credentials for a connection.
+
+    A failed refresh means the stored grant is gone — expired, revoked, or
+    the password changed — so the connection is flagged ``reauth_required``
+    and the caller gets ``GoogleReauthRequired``, which the front end turns
+    into a reconnect prompt instead of a generic error.
+    """
+    # Imported here so the module-level Google imports stay exactly the
+    # patched surface; RefreshError is a GoogleAuthError subclass, but both
+    # are named explicitly to document the failure family being handled.
+    from google.auth.exceptions import GoogleAuthError
+
+    access_token = connection.get_access_token()
+    refresh_token = connection.get_refresh_token()
+    creds = Credentials(
+        token=access_token or None,
+        refresh_token=refresh_token or None,
+        token_uri=_TOKEN_URI,
+        client_id=_setting('GOOGLE_CLIENT_ID', '') or '',
+        client_secret=_setting('GOOGLE_CLIENT_SECRET', '') or '',
+        expiry=_naive_utc(connection.token_expiry),
+    )
+
+    if _is_token_expired(connection.token_expiry):
+        if not refresh_token:
+            _mark_reauth_required(connection)
+            raise GoogleReauthRequired()
+        try:
+            creds.refresh(GoogleRequest())
+        except (RefreshError, GoogleAuthError) as exc:
+            _mark_reauth_required(connection)
+            raise GoogleReauthRequired() from exc
+        new_access_token = getattr(creds, 'token', None)
+        if new_access_token:
+            connection.set_access_token(new_access_token)
+        new_refresh_token = getattr(creds, 'refresh_token', None)
+        if new_refresh_token:
+            connection.set_refresh_token(new_refresh_token)
+        connection.token_expiry = _ensure_aware(getattr(creds, 'expiry', None))
+        connection.reauth_required = False
+        connection.save()
+
+    return creds
+
+
+def get_drive_service(connection):
+    """Return an authenticated Drive v3 service for `connection`."""
+    return build(
+        'drive',
+        'v3',
+        credentials=get_credentials(connection),
+        cache_discovery=False,
+    )
+
+
+def _http_error_status(exc) -> int | None:
+    resp = getattr(exc, 'resp', None)
+    status = getattr(resp, 'status', None) if not isinstance(resp, dict) else resp.get('status')
+    if status is None:
+        return None
+    try:
+        return int(status)
+    except (TypeError, ValueError):
+        return None
+
+
+def ensure_screenshot_library_folder(connection, service=None) -> str:
+    """Find or create the ``ScreenshotLibrary`` folder; return its Drive id.
+
+    The id is persisted on the connection so later uploads/syncs skip the
+    search. A stored id that Drive reports as gone (404) falls through to
+    search/create rather than failing forever on a deleted folder.
+    """
+    service = service or get_drive_service(connection)
+
+    folder_id = connection.drive_folder_id
+    if folder_id:
+        try:
+            service.files().get(fileId=folder_id, fields='id').execute()
+            return folder_id
+        except HttpError as exc:
+            if _http_error_status(exc) != 404:
+                raise map_http_error(exc) from exc
+            # Stale pointer: fall through and (re)discover the folder.
+
+    try:
+        query = (
+            "name = 'ScreenshotLibrary' and "
+            "mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+        )
+        response = service.files().list(
+            q=query, fields='files(id,name)', pageSize=1
+        ).execute()
+        files = response.get('files', []) if isinstance(response, dict) else []
+        if files:
+            folder_id = files[0]['id']
+        else:
+            folder_id = service.files().create(
+                body={'name': _FOLDER_NAME, 'mimeType': _FOLDER_MIME_TYPE},
+                fields='id',
+            ).execute()['id']
+    except HttpError as exc:
+        raise map_http_error(exc) from exc
+
+    connection.drive_folder_id = folder_id
+    connection.save()
+    return folder_id
+
+
+def get_storage_quota(connection, service=None) -> dict:
+    """Read Drive quota for `connection`, snapshot it, and return it as a dict.
+
+    Google omits ``limit`` for unlimited accounts; that is reported as
+    ``is_unlimited`` with a ``None`` limit/remaining rather than a fake zero.
+    """
+    service = service or get_drive_service(connection)
+    try:
+        data = service.about().get(fields='storageQuota').execute().get('storageQuota', {})
+    except HttpError as exc:
+        raise map_http_error(exc) from exc
+    if not isinstance(data, dict):
+        data = {}
+
+    limit = _int_or_none(data.get('limit'))
+    usage = _int_or_none(data.get('usage'))
+    usage_in_drive = _int_or_none(data.get('usageInDrive'))
+    usage_value = usage or 0
+    usage_in_drive_value = usage_in_drive or 0
+    is_unlimited = limit is None
+    remaining = max(0, limit - usage_value) if limit is not None else None
+
+    DriveStorageSnapshot.objects.create(
+        connection=connection,
+        limit_bytes=limit,
+        usage_bytes=usage_value,
+        usage_in_drive_bytes=usage_in_drive_value,
+        remaining_bytes=remaining,
+        is_unlimited=is_unlimited,
+    )
+
+    return {
+        'connection_id': connection.id,
+        'google_account_id': connection.google_account_id,
+        'google_email': connection.google_email,
+        'limit': limit,
+        'usage': usage_value,
+        'usageInDrive': usage_in_drive_value,
+        'remaining_bytes': remaining,
+        'is_unlimited': is_unlimited,
+    }
+
+
+def check_upload_fits(connection, size_bytes, service=None) -> dict:
+    """Return the quota dict, raising ``StorageQuotaExceeded`` if it won't fit."""
+    quota = get_storage_quota(connection, service=service)
+    if (
+        quota['limit'] is not None
+        and quota['remaining_bytes'] is not None
+        and quota['remaining_bytes'] < size_bytes
+    ):
+        raise StorageQuotaExceeded()
+    return quota
+
+
+def _detect_file_size(file_obj):
+    """Best-effort byte length of an upload stream, restoring its position."""
+    size = getattr(file_obj, 'size', None)
+    if size is not None:
+        try:
+            return int(size)
+        except (TypeError, ValueError):
+            size = None
+    try:
+        position = file_obj.tell()
+    except Exception:
+        return None
+    try:
+        file_obj.seek(0, 2)
+        size = file_obj.tell()
+    except Exception:
+        return None
+    finally:
+        try:
+            file_obj.seek(position)
+        except Exception:
+            pass
+    return size
+
+
+def _probe_image_dimensions(file_obj):
+    """Best-effort ``(width, height)`` via PIL, restoring the stream position."""
+    width = height = None
+    try:
+        from PIL import Image
+    except Exception:
+        return None, None
+    try:
+        position = file_obj.tell()
+    except Exception:
+        position = None
+    try:
+        file_obj.seek(0)
+        image = Image.open(file_obj)
+        width, height = image.size
+        # Deliberately no image.close(): closing a PIL image opened from a
+        # caller-owned stream closes that stream too, which would destroy
+        # the upload file before it is sent. Dropping the reference is safe.
+    except Exception:
+        width = height = None
+    finally:
+        try:
+            file_obj.seek(position if position is not None else 0)
+        except Exception:
+            pass
+    return width, height
+
+
+def _fail_upload_record(record, code, message) -> None:
+    record.status = 'failed'
+    record.error_code = code
+    record.error_message = message
+    record.completed_at = timezone.now()
+    record.save()
+
+
+def upload_screenshot(
+    connection, user, file_obj, filename, mime_type, description='', tags=''
+) -> Screenshot:
+    """Upload one file into the connection's ScreenshotLibrary folder.
+
+    An ``UploadRecord`` is created up front and resolved to completed/failed,
+    so both successes and failures are auditable. Image dimensions are
+    probed (best-effort) before the stream is handed to the resumable
+    uploader, since the stream cannot be rewound reliably mid-upload.
+    """
+    size = _detect_file_size(file_obj)
+    record = UploadRecord.objects.create(
+        user=user,
+        connection=connection,
+        original_filename=filename,
+        file_size=size,
+        mime_type=mime_type,
+        status='uploading',
+    )
+
+    try:
+        # Create the audit row before resolving the folder. Folder discovery
+        # can call Drive and fail independently of the actual file upload.
+        folder_id = connection.drive_folder_id or ensure_screenshot_library_folder(connection)
+        check_upload_fits(connection, size or 0)
+        width, height = _probe_image_dimensions(file_obj)
+        try:
+            file_obj.seek(0)
+        except Exception:
+            pass
+        media = MediaIoBaseUpload(file_obj, mimetype=mime_type, resumable=True)
+        body = {'name': filename, 'parents': [folder_id]}
+        if description:
+            body['description'] = description
+        created = (
+            get_drive_service(connection)
+            .files()
+            .create(
+                body=body,
+                media_body=media,
+                fields='id,name,mimeType,size,createdTime,thumbnailLink,description',
+            )
+            .execute()
+        )
+
+        created_size = _int_or_none(created.get('size')) if isinstance(created, dict) else None
+        now = timezone.now()
+        with transaction.atomic():
+            shot = Screenshot.objects.create(
+                connection=connection,
+                uploaded_by=user,
+                google_file_id=created['id'],
+                filename=created.get('name', filename),
+                mime_type=created.get('mimeType', mime_type),
+                file_size=created_size if created_size is not None else size,
+                width=width,
+                height=height,
+                thumbnail_url=created.get('thumbnailLink', '') or '',
+                drive_created_at=_parse_drive_time(created.get('createdTime')),
+                description=description,
+                tags=tags,
+                last_synced_at=now,
+            )
+            record.screenshot = shot
+            record.google_file_id = shot.google_file_id
+            record.status = 'completed'
+            record.completed_at = now
+            record.save()
+    except HttpError as exc:
+        mapped = map_http_error(exc)
+        _fail_upload_record(record, mapped.code, mapped.message)
+        raise mapped from exc
+    except GoogleReauthRequired as exc:
+        _fail_upload_record(record, 'GOOGLE_REAUTH_REQUIRED', exc.message)
+        raise
+    except GoogleAPIError as exc:
+        _fail_upload_record(record, exc.code, exc.message)
+        raise
+    except Exception as exc:
+        # Transport errors, malformed Drive responses, and unexpected stream
+        # failures are still user-facing upload failures. Do not leave the
+        # audit row stuck in ``uploading`` or expose a Django 500 page.
+        logger.exception('Google Drive upload failed unexpectedly.')
+        mapped = GoogleAPIError(
+            code='GOOGLE_UPLOAD_FAILED',
+            http_status=502,
+            message='Google Drive could not complete the upload. Please try again.',
+        )
+        _fail_upload_record(record, mapped.code, mapped.message)
+        raise mapped from exc
+
+    # Refreshing the quota snapshot after a successful upload is useful but
+    # must never turn a landed file into a reported failure, so it is
+    # strictly best-effort.
+    try:
+        get_storage_quota(connection)
+    except Exception:
+        pass
+
+    return shot
+
+
+def download_screenshot(screenshot):
+    """Yield the screenshot's bytes from Drive in 1 MiB chunks.
+
+    Implemented as a generator over a ``BytesIO`` sink: each ``next_chunk``
+    appends to the sink and the newly arrived slice is yielded, keeping
+    memory bounded by the chunk size rather than the whole file. ``HttpError``
+    propagates to the caller (the view/handler maps it).
+    """
+    service = get_drive_service(screenshot.connection)
+    request = service.files().get_media(fileId=screenshot.google_file_id)
+    sink = io.BytesIO()
+    downloader = MediaIoBaseDownload(sink, request, chunksize=1024 * 1024)
+    offset = 0
+    while True:
+        _status, done = downloader.next_chunk()
+        buffered = sink.getvalue()
+        data = buffered[offset:]
+        offset = len(buffered)
+        if data:
+            yield data
+        if done:
+            break
+
+
+def sync_connection(connection, sync_type='full') -> DriveSyncRecord:
+    """Reconcile the connection's folder contents with ``Screenshot`` rows.
+
+    Every listed file is upserted (new files are attributed to the
+    connection's user; existing files keep their original uploader). On a
+    full sync, rows no longer present in Drive are marked ``missing``;
+    incremental syncs never retire rows they did not see.
+    """
+    record = DriveSyncRecord.objects.create(
+        connection=connection, sync_type=sync_type, status='running'
+    )
+    seen: set[str] = set()
+    files_processed = 0
+    files_updated = 0
+
+    try:
+        service = get_drive_service(connection)
+        folder_id = ensure_screenshot_library_folder(connection, service=service)
+        now = timezone.now()
+        page_token = None
+
+        while True:
+            kwargs = {
+                'q': f"'{folder_id}' in parents and trashed = false",
+                'fields': (
+                    'nextPageToken,files(id,name,mimeType,size,createdTime,'
+                    'thumbnailLink,modifiedTime,description)'
+                ),
+                'pageSize': 100,
+            }
+            if page_token:
+                kwargs['pageToken'] = page_token
+            response = service.files().list(**kwargs).execute()
+            if not isinstance(response, dict):
+                response = {}
+            files = response.get('files', []) or []
+
+            for drive_file in files:
+                if not isinstance(drive_file, dict):
+                    continue
+                google_file_id = drive_file.get('id')
+                if not google_file_id:
+                    continue
+                seen.add(google_file_id)
+                files_processed += 1
+
+                defaults = {
+                    'filename': drive_file.get('name', ''),
+                    'mime_type': drive_file.get('mimeType', ''),
+                    'file_size': _int_or_none(drive_file.get('size')),
+                    'thumbnail_url': drive_file.get('thumbnailLink', '') or '',
+                    'drive_created_at': _parse_drive_time(drive_file.get('createdTime')),
+                    'description': drive_file.get('description', '') or '',
+                    'last_synced_at': now,
+                    'status': Screenshot.AVAILABLE,
+                }
+                shot = Screenshot.objects.filter(
+                    connection=connection, google_file_id=google_file_id
+                ).first()
+                if shot is None:
+                    Screenshot.objects.create(
+                        connection=connection,
+                        uploaded_by=connection.user,
+                        google_file_id=google_file_id,
+                        tags='',
+                        **defaults,
+                    )
+                else:
+                    for field, value in defaults.items():
+                        setattr(shot, field, value)
+                    shot.save()
+                # "Updated" counts every row written by the sync (created or
+                # refreshed), mirroring files_processed for this pass.
+                files_updated += 1
+
+            page_token = response.get('nextPageToken')
+            record.last_page_token = page_token or ''
+            record.files_processed = files_processed
+            record.files_updated = files_updated
+            record.save()
+
+            if not page_token:
+                break
+
+        if sync_type == 'full':
+            Screenshot.objects.filter(connection=connection).exclude(
+                google_file_id__in=seen
+            ).update(status=Screenshot.MISSING)
+
+        record.status = DriveSyncRecord.COMPLETED
+        record.completed_at = timezone.now()
+        record.files_processed = files_processed
+        record.files_updated = files_updated
+        record.save()
+
+        connection.last_synced_at = timezone.now()
+        connection.save()
+        return record
+    except HttpError as exc:
+        mapped = map_http_error(exc)
+        record.status = DriveSyncRecord.FAILED
+        record.completed_at = timezone.now()
+        record.files_processed = files_processed
+        record.files_updated = files_updated
+        record.error_details = mapped.code
+        record.save()
+        raise mapped from exc
+    except GoogleReauthRequired as exc:
+        record.status = DriveSyncRecord.FAILED
+        record.completed_at = timezone.now()
+        record.files_processed = files_processed
+        record.files_updated = files_updated
+        record.error_details = 'GOOGLE_REAUTH_REQUIRED'
+        record.save()
+        raise
+    except GoogleAPIError as exc:
+        record.status = DriveSyncRecord.FAILED
+        record.completed_at = timezone.now()
+        record.files_processed = files_processed
+        record.files_updated = files_updated
+        record.error_details = exc.code
+        record.save()
+        raise
+
+
+def gallery_screenshots_for(user):
+    """Available screenshots from every member of the shared gallery.
+
+    Non-members get an empty queryset (not an error): the gallery is simply
+    invisible to them, which also prevents probing other members' files.
+    """
+    shared = Gallery.get_shared()
+    is_member = GalleryMember.objects.filter(gallery=shared, user=user).exists()
+    if not is_member:
+        return Screenshot.objects.none()
+    member_user_ids = GalleryMember.objects.filter(gallery=shared).values('user')
+    return (
+        Screenshot.objects.filter(
+            status='available',
+            connection__in=GoogleDriveConnection.objects.filter(user__in=member_user_ids),
+        )
+        .select_related('connection', 'connection__user', 'uploaded_by')
+        .order_by('-drive_created_at', '-created_at')
+    )
+
+
+def get_user_connection(user) -> GoogleDriveConnection | None:
+    """Return `user`'s own Drive connection, if any."""
+    return GoogleDriveConnection.objects.filter(user=user).first()
+
+
+def require_user_connection(user) -> GoogleDriveConnection:
+    """Return `user`'s connection or raise ``GoogleNotConnected``."""
+    connection = get_user_connection(user)
+    if connection is None:
+        raise GoogleNotConnected()
+    return connection

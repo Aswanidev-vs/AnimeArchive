@@ -411,6 +411,18 @@ class ScreenshotUploadTests(ArchiveBase):
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
 
+    def test_upload_too_large_rejected_before_ingest(self):
+        big = SimpleUploadedFile(
+            'big.png', b'x' * (2 * 1024 * 1024), content_type='image/png')
+        with override_settings(MAX_UPLOAD_SIZE_MB=1):
+            res = self.client.post(
+                '/api/screenshots/',
+                {'original': big, 'animeId': str(self.edo.pk)},
+                format='multipart',
+            )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('original', res.json())
+
     def test_cross_series_episode_rejected(self):
         res = self.client.post(
             '/api/screenshots/',
@@ -422,3 +434,71 @@ class ScreenshotUploadTests(ArchiveBase):
             format='multipart',
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+
+class DriveBackedUploadTests(ArchiveBase):
+    """Uploads by a Drive-connected member land in their own Drive."""
+
+    def setUp(self):
+        super().setUp()
+        from gdrive.models import GoogleDriveConnection
+
+        self.connection = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-owner',
+            google_email='owner@example.com', drive_folder_id='folder-owner',
+            is_connected=True,
+        )
+
+    def test_upload_goes_to_uploader_drive_and_previews_with_signature(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        uploaded = []
+
+        def fake_upload(connection, user, file_obj, filename, mime_type, description='', tags=''):
+            uploaded.append((connection, filename, mime_type))
+            DriveScreenshot.objects.create(
+                connection=connection, uploaded_by=user,
+                google_file_id='drive-file-1', filename='frame.png',
+                mime_type='image/png', status='available',
+            )
+            return SimpleNamespace(google_file_id='drive-file-1')
+
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload):
+            res = self.client.post(
+                '/api/screenshots/',
+                {'original': make_png('frame.png'), 'animeId': str(self.edo.pk)},
+                format='multipart',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual(uploaded[0][0].pk, self.connection.pk)
+
+        payload = res.json()
+        self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['originalUrl'])
+        # Drive-backed thumbs preview the original (browser downscales).
+        self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['thumbUrl'])
+
+        image = Image.objects.get(pk=payload['id'])
+        providers = set(image.locations.values_list('storage_account__provider', flat=True))
+        self.assertEqual(providers, {StorageAccount.GDRIVE})
+
+        # Signed preview streams anonymously (gallery <img> sends no cookies).
+        with mock.patch('gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])):
+            preview = self.client.get(payload['thumbUrl'])
+        self.assertEqual(preview.status_code, status.HTTP_200_OK)
+        self.assertEqual(b''.join(preview.streaming_content), b'imgbytes')
+
+    def test_upload_without_connection_stays_local(self):
+        self.connection.delete()
+        res = self.client.post(
+            '/api/screenshots/',
+            {'original': make_png('frame.png'), 'animeId': str(self.edo.pk)},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        image = Image.objects.get(pk=res.json()['id'])
+        providers = set(image.locations.values_list('storage_account__provider', flat=True))
+        self.assertEqual(providers, {StorageAccount.LOCAL})

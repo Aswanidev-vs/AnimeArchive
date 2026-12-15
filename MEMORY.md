@@ -1,0 +1,9 @@
+# Project Memory
+
+## Discovered durable knowledge
+
+- Restore Google OAuth PKCE by passing the saved verifier into `Flow.from_client_config(..., code_verifier=...)`; mutating the flow after construction can cause `invalid_grant` during token exchange.
+- Map Google `invalid_grant` callback failures to a client-actionable 400 that asks for a fresh sign-in; keep raw provider details out of API responses.
+- Request canonical Google `userinfo.email` and `userinfo.profile` scopes; Google may return those URLs even when shorthand `email`/`profile` aliases were requested, and strict oauthlib validation rejects that apparent scope change.
+- The Upload page uses the local `/api/screenshots/` endpoint for series/episode metadata; Google Drive `/api/drive/upload/` is a separate model and is not interchangeable without a gallery integration decision.
+- Keep the upload limit in `MAX_UPLOAD_SIZE_MB` for both local validation and request sizing; default Docker CORS/CSRF origins must include both `localhost:3000` and `127.0.0.1:3000` because the browser treats them as different sites.

@@ -29,5 +29,8 @@
     "ws": "8.23.0",
     "node-forge": "1.4.4",
     "terser": "5.51.3"
+  },
+  "patchedDependencies": {
+    "@nuxt/vite-builder@4.7.1": "patches/@nuxt%2Fvite-builder@4.7.1.patch"
   }
 }

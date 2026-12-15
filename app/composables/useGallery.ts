@@ -13,8 +13,11 @@ export function useGallery() {
 
   const load = async () => {
     loading.value = true
-    items.value = await api.listScreenshots(filters.value)
-    loading.value = false
+    try {
+      items.value = await api.listScreenshots(filters.value)
+    } finally {
+      loading.value = false
+    }
   }
 
   const toggleSelect = (id: string) => {

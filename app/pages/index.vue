@@ -15,7 +15,7 @@
 
     <!-- Featured cut: the frame is full-bleed, its caption sits in the scrim -->
     <section v-if="featured" class="hero" :aria-label="`Featured cut: ${featured.title || 'Untitled'}`">
-      <img :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" />
+      <img v-if="featured.thumbUrl" :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" />
       <div class="hero__scrim" />
       <div class="hero__top">
         <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured cut</span>

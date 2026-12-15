@@ -4,11 +4,15 @@ Kept data-only so the management command stays readable and the same fixture can
 back tests later.
 """
 
-IMG = 'https://picsum.photos/seed/{seed}/{w}/{h}'.format
-
-
 def img(seed: str, width: int = 900, height: int = 1200) -> str:
-    return IMG(seed=seed, w=width, h=height)
+    """No image for seed rows.
+
+    Demo frames carry no artwork at all — no CDN stand-ins, no generated
+    placeholders. Real screenshots arrive through the upload flow (local
+    storage today, Google Drive via the gdrive app), and the UI renders an
+    empty frame until then.
+    """
+    return ''
 
 
 # key, title, alt title, description, cover seed, episode count, favourite, created, updated

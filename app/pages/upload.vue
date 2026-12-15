@@ -21,8 +21,11 @@
       <input ref="fileInput" type="file" multiple accept="image/*" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
       <p class="dropzone__title">Drop images here or browse</p>
-      <p class="dropzone__hint">JPEG, PNG or WebP · up to 25 MB each</p>
+      <p class="dropzone__hint">Images up to 50 MB each</p>
     </div>
+
+    <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
+    <div v-if="animeLoadError" class="upload__error" role="alert">{{ animeLoadError }}</div>
 
     <section v-if="queue.length" class="queue">
       <div class="section-head">
@@ -43,6 +46,7 @@
             />
           </div>
           <div class="queue__status">{{ statusLabel(item.status) }}</div>
+          <div v-if="item.error" class="queue__error" role="alert">{{ item.error }}</div>
         </div>
 
         <div class="queue__meta">
@@ -81,9 +85,9 @@
 
     <div v-if="queue.length" class="upload__actions">
       <button class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
-      <button class="btn btn--primary" :disabled="uploading || !queue.length" @click="startUpload">
+      <button class="btn btn--primary" :disabled="uploading || !pendingCount" @click="startUpload">
         <Upload :size="16" />
-        {{ uploading ? 'Uploading' : `Upload ${queue.length} ${queue.length === 1 ? 'cut' : 'cuts'}` }}
+        {{ uploading ? 'Uploading' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
       </button>
     </div>
 
@@ -95,17 +99,23 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { Upload, Check } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { UploadItem, Anime } from '~/services/api/types'
 
+const runtimeConfig = useRuntimeConfig()
+const MAX_UPLOAD_SIZE_MB = Number(runtimeConfig.public.maxUploadSizeMb) || 50
+const MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 const queue = ref<UploadItem[]>([])
 const animeList = ref<Anime[]>([])
 const uploading = ref(false)
 const successCount = ref(0)
+const selectionError = ref('')
+const animeLoadError = ref('')
+const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
@@ -118,8 +128,12 @@ const episodeMax = (animeId?: string) =>
 const pick = () => fileInput.value?.click()
 
 const onPick = (e: Event) => {
-  const files = (e.target as HTMLInputElement).files
+  const input = e.target as HTMLInputElement
+  const files = input.files
   if (files) addFiles(Array.from(files))
+  // Selecting the same file again must still emit a change event after a
+  // failed upload or a rejected selection.
+  input.value = ''
 }
 
 const onDrop = (e: DragEvent) => {
@@ -129,8 +143,33 @@ const onDrop = (e: DragEvent) => {
 }
 
 const addFiles = (files: File[]) => {
-  // Enforce the limits the dropzone states: images only, up to 25 MB each.
-  const accepted = files.filter((f) => f.type.startsWith('image/') && f.size <= 25 * 1024 * 1024)
+  selectionError.value = ''
+  if (!animeList.value.length) {
+    selectionError.value = animeLoadError.value || 'Load a series before adding images.'
+    return
+  }
+  const defaultAnimeId = animeList.value[0]?.id
+  if (!defaultAnimeId) {
+    selectionError.value = 'Select a series before adding images.'
+    return
+  }
+
+  const rejected: string[] = []
+  const accepted: File[] = []
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) {
+      rejected.push(`${file.name}: not an image`)
+    } else if (file.size > MAX_UPLOAD_BYTES) {
+      rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
+    } else {
+      accepted.push(file)
+    }
+  }
+
+  if (rejected.length) {
+    selectionError.value = `Skipped ${rejected.join('; ')}.`
+  }
+
   for (const f of accepted) {
     const previewUrl = URL.createObjectURL(f)
     queue.value.push({
@@ -139,7 +178,7 @@ const addFiles = (files: File[]) => {
       previewUrl,
       progress: 0,
       status: 'queued',
-      metadata: { animeId: animeList.value[0]?.id, episodeNumber: 1, tags: [] as any },
+      metadata: { animeId: defaultAnimeId, episodeNumber: 1, tags: '' },
     })
   }
 }
@@ -180,7 +219,14 @@ const startUpload = async () => {
 }
 
 onMounted(async () => {
-  animeList.value = await api.listAnime()
+  try {
+    animeList.value = await api.listAnime()
+    if (!animeList.value.length) {
+      animeLoadError.value = 'Create a series before uploading screenshots.'
+    }
+  } catch (error) {
+    animeLoadError.value = error instanceof Error ? error.message : 'Could not load series.'
+  }
 })
 </script>
 
@@ -297,6 +343,19 @@ onMounted(async () => {
   font-size: 10px;
   color: var(--text-muted);
   margin-top: 3px;
+}
+.queue__error,
+.upload__error {
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 15px;
+}
+.upload__error {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  border-radius: var(--r-3);
+  background: var(--surface);
 }
 .queue__meta {
   display: flex;

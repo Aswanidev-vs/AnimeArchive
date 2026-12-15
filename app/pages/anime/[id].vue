@@ -2,7 +2,8 @@
   <div v-if="anime" class="detail">
     <div class="detail__hero">
       <div class="detail__cover">
-        <img :src="anime.coverUrl" :alt="anime.title" />
+        <img v-if="anime.coverUrl" :src="anime.coverUrl" :alt="anime.title" />
+        <div v-else class="detail__cover-empty" aria-hidden="true"><Images :size="30" /></div>
         <span class="detail__code slug">{{ animeNo(anime.id) }}</span>
       </div>
       <div class="detail__lead">
@@ -70,7 +71,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
-import { Heart } from '@lucide/vue'
+import { Heart, Images } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import type { Anime, Screenshot, Episode } from '~/services/api/types'
 import { animeNo } from '~/utils/catalog'
@@ -126,6 +127,13 @@ onMounted(async () => {
   width: 100%;
   aspect-ratio: 2 / 3;
   object-fit: cover;
+}
+.detail__cover-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  color: var(--text-muted);
 }
 .detail__code {
   position: absolute;

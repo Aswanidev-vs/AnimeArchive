@@ -36,7 +36,7 @@ def _truthy(value: str | None) -> bool | None:
 def image_queryset():
     return Image.objects.select_related(
         'anime', 'episode', 'uploaded_by', 'uploaded_by__profile'
-    ).prefetch_related('tags')
+    ).prefetch_related('tags', 'locations')
 
 
 def anime_queryset():

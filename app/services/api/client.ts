@@ -5,11 +5,14 @@
  * composable keeps calling `api.*` and never learns where the data lives.
  */
 
-import { apiBase, errorMessage, isNotFound, request, requestOrNull } from './http'
+import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
   Anime,
+  AppUser,
   Collection,
+  DriveQuota,
   Episode,
+  GoogleStatus,
   Screenshot,
   SearchResult,
   StorageInfo,
@@ -35,6 +38,13 @@ export interface ApiClient {
   removeFromCollection(collectionId: string, screenshotId: string): Promise<void>
   search(query: string): Promise<SearchResult[]>
   getStorageInfo(): Promise<StorageInfo>
+  appSession(): Promise<AppUser | null>
+  appLogin(username: string, password: string): Promise<AppUser>
+  appLogout(): Promise<void>
+  googleStatus(): Promise<GoogleStatus>
+  googleLoginUrl(): Promise<string>
+  googleDisconnect(): Promise<void>
+  driveStorage(): Promise<DriveQuota>
 }
 
 /** Django filters reject `undefined`, `null` and empty strings, so drop them. */
@@ -64,6 +74,9 @@ function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screensho
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${apiBase()}/screenshots/`)
+    xhr.withCredentials = true
+    const token = csrfToken()
+    if (token) xhr.setRequestHeader('X-CSRFToken', token)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
         item.progress = Math.round((event.loaded / event.total) * 100)
@@ -221,5 +234,62 @@ export const api: ApiClient = {
 
   async getStorageInfo() {
     return await request<StorageInfo>('/storage/')
+  },
+
+  async appSession() {
+    try {
+      return await request<AppUser>('/auth/app-session/')
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number; status?: number } | null)?.statusCode
+        ?? (error as { statusCode?: number; status?: number } | null)?.status
+      if (statusCode === 401) return null
+      throw error
+    }
+  },
+
+  async appLogin(username, password) {
+    return await request<AppUser>('/auth/app-login/', {
+      method: 'POST',
+      body: { username, password },
+    })
+  },
+
+  async appLogout() {
+    await request('/auth/app-logout/', { method: 'POST' })
+  },
+
+  async googleStatus() {
+    const raw = await request<Record<string, any>>('/auth/google/status/')
+    return {
+      connected: Boolean(raw.connected),
+      googleAccountId: raw.google_account_id ?? null,
+      googleEmail: raw.google_email ?? '',
+      status: raw.status,
+      reauthRequired: Boolean(raw.reauth_required),
+      hasRefreshToken: Boolean(raw.has_refresh_token),
+    }
+  },
+
+  async googleLoginUrl() {
+    const raw = await request<{ authorization_url: string }>('/auth/google/login/')
+    return raw.authorization_url
+  },
+
+  async googleDisconnect() {
+    await request('/auth/google/disconnect/', { method: 'POST' })
+  },
+
+  async driveStorage() {
+    const raw = await request<Record<string, any>>('/drive/storage/')
+    return {
+      connectionId: raw.connection_id,
+      googleAccountId: raw.google_account_id,
+      googleEmail: raw.google_email,
+      limit: raw.limit ?? null,
+      usage: raw.usage ?? 0,
+      usageInDrive: raw.usageInDrive ?? 0,
+      remainingBytes: raw.remaining_bytes ?? null,
+      isUnlimited: Boolean(raw.is_unlimited),
+    }
   },
 }
