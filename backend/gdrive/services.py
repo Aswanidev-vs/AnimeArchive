@@ -8,6 +8,7 @@ used to build Google credentials in memory and then discarded.
 """
 
 import io
+import logging
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone as dt_timezone
@@ -47,18 +48,33 @@ from .models import (
 _DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8000/api/auth/google/callback/'
 _DEFAULT_SCOPES = [
     'openid',
-    'email',
-    'profile',
+    'https://www.googleapis.com/auth/userinfo.email',
+    'https://www.googleapis.com/auth/userinfo.profile',
     'https://www.googleapis.com/auth/drive.file',
 ]
+_SCOPE_ALIASES = {
+    'email': 'https://www.googleapis.com/auth/userinfo.email',
+    'profile': 'https://www.googleapis.com/auth/userinfo.profile',
+}
 _TOKEN_URI = 'https://oauth2.googleapis.com/token'
 _REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
 _FOLDER_NAME = 'ScreenshotLibrary'
 _FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder'
+logger = logging.getLogger(__name__)
 
 
 def _setting(name, default):
     return getattr(settings, name, default)
+
+
+def _oauth_scopes() -> list[str]:
+    """Return unique canonical scopes for Google's token response."""
+    scopes = []
+    for scope in list(_setting('GOOGLE_OAUTH_SCOPES', _DEFAULT_SCOPES) or _DEFAULT_SCOPES):
+        canonical_scope = _SCOPE_ALIASES.get(scope, scope)
+        if canonical_scope not in scopes:
+            scopes.append(canonical_scope)
+    return scopes
 
 
 def _ensure_aware(value):
@@ -73,6 +89,27 @@ def _ensure_aware(value):
             return timezone.make_aware(value, dt_timezone.utc)
         return value
     return value
+
+
+def _naive_utc(value):
+    """Return `value` as a naive UTC datetime, the form google-auth expects.
+
+    The library compares expiry against its own naive-UTC clock in places;
+    handing it an aware datetime crashes ``Credentials.expired`` with a
+    naive-vs-aware TypeError (seen live against a real connection).
+    """
+    if not isinstance(value, datetime):
+        return value
+    if timezone.is_aware(value):
+        return value.astimezone(dt_timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _is_token_expired(expiry) -> bool:
+    """Expiry check on our side, mirroring google-auth's five-minute skew."""
+    if not isinstance(expiry, datetime):
+        return True
+    return timezone.now() >= _ensure_aware(expiry) - timedelta(minutes=5)
 
 
 def _int_or_none(value):
@@ -131,24 +168,18 @@ def google_client_config() -> dict:
 def build_flow(redirect_uri=None, code_verifier=None) -> Flow:
     """Build an OAuth flow for the configured client and scopes."""
     config = google_client_config()
-    scopes = list(_setting('GOOGLE_OAUTH_SCOPES', _DEFAULT_SCOPES) or _DEFAULT_SCOPES)
+    scopes = _oauth_scopes()
     effective_redirect_uri = (
         redirect_uri
         if redirect_uri is not None
         else (_setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI)
     )
-    flow = Flow.from_client_config(
-        config, scopes=scopes, redirect_uri=effective_redirect_uri
-    )
+    flow_kwargs = {'redirect_uri': effective_redirect_uri}
     if code_verifier:
-        # oauthlib stores the verifier generated during authorization_url()
-        # for later use by fetch_token(); restoring the persisted one is
-        # best-effort because the attribute is not settable on every build.
-        try:
-            flow.code_verifier = code_verifier
-        except (AttributeError, TypeError):
-            pass
-    return flow
+        # Pass the persisted verifier through the library's constructor so it
+        # is restored as part of the OAuth session used by fetch_token().
+        flow_kwargs['code_verifier'] = code_verifier
+    return Flow.from_client_config(config, scopes=scopes, **flow_kwargs)
 
 
 def authorization_url_for_user(user) -> tuple[str, str]:
@@ -195,9 +226,14 @@ def exchange_code(code, state) -> GoogleDriveConnection:
     flow = build_flow(code_verifier=code_verifier)
     try:
         flow.fetch_token(code=code)
-    except InvalidOAuthState:
-        raise
     except Exception as exc:
+        if getattr(exc, 'error', None) == 'invalid_grant':
+            raise GoogleAPIError(
+                code='GOOGLE_AUTH_CODE_INVALID',
+                http_status=400,
+                message='Google authorization could not be verified. Start sign-in again.',
+            ) from exc
+        logger.exception('Google OAuth token exchange failed.')
         raise GoogleAPIError(
             code='GOOGLE_TOKEN_EXCHANGE_FAILED',
             http_status=502,
@@ -248,8 +284,9 @@ def exchange_code(code, state) -> GoogleDriveConnection:
         connection.reauth_required = False
         connection.save()
 
-    ensure_screenshot_library_folder(connection)
+    # Membership first: it must persist even if Drive folder setup fails.
     GalleryMember.ensure_member(user)
+    ensure_screenshot_library_folder(connection)
     return connection
 
 
@@ -315,10 +352,10 @@ def get_credentials(connection) -> Credentials:
         token_uri=_TOKEN_URI,
         client_id=_setting('GOOGLE_CLIENT_ID', '') or '',
         client_secret=_setting('GOOGLE_CLIENT_SECRET', '') or '',
-        expiry=connection.token_expiry,
+        expiry=_naive_utc(connection.token_expiry),
     )
 
-    if creds.expired:
+    if _is_token_expired(connection.token_expiry):
         if not refresh_token:
             _mark_reauth_required(connection)
             raise GoogleReauthRequired()
@@ -530,7 +567,6 @@ def upload_screenshot(
     probed (best-effort) before the stream is handed to the resumable
     uploader, since the stream cannot be rewound reliably mid-upload.
     """
-    folder_id = connection.drive_folder_id or ensure_screenshot_library_folder(connection)
     size = _detect_file_size(file_obj)
     record = UploadRecord.objects.create(
         user=user,
@@ -542,6 +578,9 @@ def upload_screenshot(
     )
 
     try:
+        # Create the audit row before resolving the folder. Folder discovery
+        # can call Drive and fail independently of the actual file upload.
+        folder_id = connection.drive_folder_id or ensure_screenshot_library_folder(connection)
         check_upload_fits(connection, size or 0)
         width, height = _probe_image_dimensions(file_obj)
         try:
@@ -596,6 +635,18 @@ def upload_screenshot(
     except GoogleAPIError as exc:
         _fail_upload_record(record, exc.code, exc.message)
         raise
+    except Exception as exc:
+        # Transport errors, malformed Drive responses, and unexpected stream
+        # failures are still user-facing upload failures. Do not leave the
+        # audit row stuck in ``uploading`` or expose a Django 500 page.
+        logger.exception('Google Drive upload failed unexpectedly.')
+        mapped = GoogleAPIError(
+            code='GOOGLE_UPLOAD_FAILED',
+            http_status=502,
+            message='Google Drive could not complete the upload. Please try again.',
+        )
+        _fail_upload_record(record, mapped.code, mapped.message)
+        raise mapped from exc
 
     # Refreshing the quota snapshot after a successful upload is useful but
     # must never turn a landed file into a reported failure, so it is
