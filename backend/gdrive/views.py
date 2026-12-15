@@ -33,16 +33,18 @@ from gdrive.exceptions import (
     GoogleNotConnected,
     InvalidFile,
     InvalidOAuthState,
+    PermissionDenied,
     UnsupportedFileType,
     map_http_error,
 )
+from gdrive.models import Screenshot
 from gdrive.serializers import (
     GoogleStatusSerializer,
     ScreenshotSerializer,
     StorageQuotaSerializer,
 )
 
-from gdrive.permissions import IsGalleryMember
+from gdrive.permissions import IsGalleryMember, require_gallery_member
 from googleapiclient.errors import HttpError
 
 
@@ -62,9 +64,10 @@ def _get_gallery_screenshot(user, file_id):
     return shot
 
 
-def _screenshot_stream_response(request, file_id, *, download: bool):
+def _screenshot_stream_response(request, file_id, *, download: bool, shot=None):
     """Stream a gallery screenshot's bytes inline (preview) or as a file."""
-    shot = _get_gallery_screenshot(request.user, file_id)
+    if shot is None:
+        shot = _get_gallery_screenshot(request.user, file_id)
 
     # The bytes live in the source member's Drive account; if that member has
     # since disconnected, there is nothing to stream. That is a different
@@ -366,11 +369,31 @@ class DriveFileDetailView(APIView):
 
 
 class DriveFilePreviewView(APIView):
-    """`GET drive/files/<file_id>/preview/` — stream the image inline."""
+    """`GET drive/files/<file_id>/preview/` — stream the image inline.
 
-    permission_classes = [IsAuthenticated, IsGalleryMember]
+    Two ways in: a signed URL minted by the archive serializer (gallery
+    ``<img>`` tags send no cookies cross-origin), or a signed-in gallery
+    member's session. The signature is bound to this one file id.
+    """
+
+    permission_classes = [AllowAny]
 
     def get(self, request, file_id):
+        token = request.query_params.get('sig', '')
+        if token and services.verify_drive_preview(file_id, token):
+            shot = (
+                Screenshot.objects.filter(google_file_id=file_id, status='available')
+                .select_related('connection')
+                .first()
+            )
+            if shot is None:
+                raise GalleryFileNotFound()
+            return _screenshot_stream_response(request, file_id, download=False, shot=shot)
+
+        user = request.user
+        if user is None or not user.is_authenticated:
+            raise PermissionDenied()
+        require_gallery_member(user)
         return _screenshot_stream_response(request, file_id, download=False)
 
 

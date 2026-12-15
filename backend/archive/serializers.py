@@ -8,9 +8,12 @@ type-check without a translation layer on the client.
 import json
 
 from django.contrib.auth.models import User
+from django.conf import settings
 from rest_framework import serializers
 
 from archive.models import Anime, Collection, Episode, Image, Tag
+from gdrive.services import sign_drive_preview
+from storage.models import ImageLocation, StorageAccount
 
 
 def public_user_id(user: User | None) -> str:
@@ -185,11 +188,43 @@ class ImageSerializer(serializers.ModelSerializer):
         url = field.url
         return request.build_absolute_uri(url) if request else url
 
+    def _drive_preview_url(self, obj, location_type):
+        """Signed preview URL for Drive-backed frames (see gdrive preview view)."""
+        location = (
+            obj.locations.filter(
+                location_type=location_type,
+                storage_account__provider=StorageAccount.GDRIVE,
+            )
+            .order_by('-created_at')
+            .first()
+        )
+        if location is None:
+            return ''
+        path = (
+            f'/api/drive/files/{location.object_key}/preview/'
+            f'?sig={sign_drive_preview(location.object_key)}'
+        )
+        request = self.context.get('request')
+        return request.build_absolute_uri(path) if request else path
+
     def get_thumbUrl(self, obj):
-        return self._file_url(obj.thumbnail) or obj.thumb_url or ''
+        # Drive-backed frames have no thumbnail file: preview the original
+        # (browser downscales) rather than a raw thumb with no gallery row.
+        return (
+            self._file_url(obj.thumbnail)
+            or self._drive_preview_url(obj, ImageLocation.ORIGINAL)
+            or self._drive_preview_url(obj, ImageLocation.THUMBNAIL)
+            or obj.thumb_url
+            or ''
+        )
 
     def get_originalUrl(self, obj):
-        return self._file_url(obj.original) or obj.original_url or ''
+        return (
+            self._file_url(obj.original)
+            or self._drive_preview_url(obj, ImageLocation.ORIGINAL)
+            or obj.original_url
+            or ''
+        )
 
     def get_uploadedBy(self, obj):
         return public_user_id(obj.uploaded_by)
@@ -284,6 +319,14 @@ class ImageUploadSerializer(serializers.Serializer):
     description = serializers.CharField(required=False, allow_blank=True, default='')
     characters = JSONOrListField(required=False, default=list)
     tags = JSONOrListField(required=False, default=list)
+
+    def validate_original(self, value):
+        max_upload_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+        if value.size > max_upload_bytes:
+            raise serializers.ValidationError(
+                f'Maximum upload size is {settings.MAX_UPLOAD_SIZE_MB} MB.'
+            )
+        return value
 
     def validate(self, attrs):
         anime = attrs['anime']

@@ -14,6 +14,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.conf import settings
+from django.core import signing
 from django.db import transaction
 from django.utils import timezone
 from google.auth.exceptions import RefreshError
@@ -110,6 +111,28 @@ def _is_token_expired(expiry) -> bool:
     if not isinstance(expiry, datetime):
         return True
     return timezone.now() >= _ensure_aware(expiry) - timedelta(minutes=5)
+
+
+def sign_drive_preview(google_file_id: str) -> str:
+    """Short-lived capability token for one file's preview URL.
+
+    Gallery ``<img>`` tags load cross-origin without cookies, so they
+    cannot use the session-authenticated preview endpoint. The archive
+    serializer mints these instead; the preview view accepts a valid
+    signature (24h) in place of a session. Signing covers the file id, so
+    a token minted for one screenshot opens no other.
+    """
+    return signing.TimestampSigner(salt='gdrive.preview').sign(google_file_id)
+
+
+def verify_drive_preview(google_file_id: str, token: str) -> bool:
+    try:
+        signed = signing.TimestampSigner(salt='gdrive.preview').unsign(
+            token, max_age=60 * 60 * 24,
+        )
+    except signing.BadSignature:
+        return False
+    return signed == google_file_id
 
 
 def _int_or_none(value):
