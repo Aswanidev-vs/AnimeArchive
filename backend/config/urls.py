@@ -1,10 +1,10 @@
 """Root URL configuration for the AnimeArchive API."""
 
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from django.views.generic import RedirectView
+from django.views.static import serve
 
 urlpatterns = [
     # The API has no landing page; the browser's natural destination is admin.
@@ -14,6 +14,10 @@ urlpatterns = [
     path('api/', include('gdrive.urls')),
 ]
 
-if settings.DEBUG:
-    # Dev only: the reverse proxy serves media in production.
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded frames live under MEDIA_ROOT and the SPA loads them straight
+# from the API origin, so media must be served in every mode — the
+# DEBUG-only static() helper would 404 them under gunicorn. Private
+# two-person app; serve() normalizes paths against MEDIA_ROOT.
+urlpatterns += [
+    path('media/<path:path>', serve, {'document_root': settings.MEDIA_ROOT}),
+]
