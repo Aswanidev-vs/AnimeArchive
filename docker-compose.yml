@@ -22,6 +22,7 @@ services:
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
       # Public API base reachable from e.g. http://localhost:8000/api
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:3000}
       ANIMEARCHIVE_SEED_DEMO: ${ANIMEARCHIVE_SEED_DEMO:-false}
     ports:
@@ -37,7 +38,7 @@ services:
     environment:
       # SSR reaches the API by service name; the browser uses 127.0.0.1:8000.
       NUXT_API_BASE: http://api:8000/api
-      NUXT_PUBLIC_API_BASE: ${NUXT_PUBLIC_API_BASE:-http://127.0.0.1:8000/api}
+      NUXT_PUBLIC_API_BASE: ${NUXT_PUBLIC_API_BASE:-http://localhost:8000/api}
     ports:
       - "3000:3000"
     depends_on:

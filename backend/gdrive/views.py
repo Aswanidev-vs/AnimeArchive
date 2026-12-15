@@ -15,11 +15,14 @@ account by mistake.
 """
 
 from django.conf import settings
+from django.contrib.auth import authenticate, login, logout
 from django.http import StreamingHttpResponse
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -93,6 +96,55 @@ def _screenshot_stream_response(request, file_id, *, download: bool):
     if shot.file_size:
         response['Content-Length'] = str(shot.file_size)
     return response
+
+
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class AppSessionView(APIView):
+    """Who is signed in — and the CSRF cookie the SPA needs for its POSTs."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        user = request.user
+        if user is not None and user.is_authenticated:
+            return Response({'id': user.id, 'username': user.username})
+        return Response(
+            {'code': 'NOT_AUTHENTICATED', 'message': 'Not signed in.'},
+            status=status.HTTP_401_UNAUTHORIZED,
+        )
+
+
+@method_decorator(csrf_exempt, name='dispatch')
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class AppLoginView(APIView):
+    """Password sign-in for the two app members (Django session cookie).
+
+    Exempt from CSRF because there is no authenticated session to protect
+    yet — the same posture as Django's own login view. Every later POST
+    (disconnect, upload) goes through DRF's session CSRF enforcement.
+    """
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        username = (request.data.get('username') or '').strip()
+        password = request.data.get('password') or ''
+        user = authenticate(request, username=username, password=password)
+        if user is None:
+            return Response(
+                {'code': 'INVALID_CREDENTIALS', 'message': 'Invalid username or password.'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        login(request, user)
+        return Response({'id': user.id, 'username': user.username})
+
+
+class AppLogoutView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        logout(request)
+        return Response({'ok': True})
 
 
 class GoogleLoginView(APIView):

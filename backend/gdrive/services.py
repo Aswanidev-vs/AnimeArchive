@@ -13,7 +13,6 @@ import urllib.request
 from datetime import datetime, timedelta, timezone as dt_timezone
 
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from django.utils import timezone
 from google.auth.exceptions import RefreshError
@@ -103,16 +102,19 @@ def _parse_drive_time(value):
 def google_client_config() -> dict:
     """OAuth client config for ``Flow.from_client_config``.
 
-    Fails fast with ``ImproperlyConfigured`` when the client id/secret are
-    missing, because every OAuth entry point would otherwise die later with
-    an opaque error from the Google libraries.
+    Fails fast with a clean 503 when the client id/secret are missing,
+    because every OAuth entry point would otherwise die later with an
+    opaque error from the Google libraries.
     """
     client_id = _setting('GOOGLE_CLIENT_ID', '') or ''
     client_secret = _setting('GOOGLE_CLIENT_SECRET', '') or ''
     if not client_id or not client_secret:
-        raise ImproperlyConfigured(
-            'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be configured '
-            'to use the Google Drive integration.'
+        # A clean 503 the frontend can show verbatim, rather than a 500
+        # stack page, until the operator fills in the OAuth client.
+        raise GoogleAPIError(
+            'GOOGLE_NOT_CONFIGURED',
+            503,
+            'Google sign-in is not configured on the server yet.',
         )
     redirect_uri = _setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI
     return {

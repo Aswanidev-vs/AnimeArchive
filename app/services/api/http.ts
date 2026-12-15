@@ -17,7 +17,26 @@ export function apiBase(): string {
     const serverBase = (config.apiBase as string | undefined) || ''
     if (serverBase) return clean(serverBase)
   }
-  return clean(config.public.apiBase as string)
+  const base = clean(config.public.apiBase as string)
+  // localhost and 127.0.0.1 are different sites to the browser: with the
+  // frontend on one and the API on the other, SameSite=Lax session cookies
+  // are withheld from fetch calls and every authed request looks anonymous.
+  // Point loopback API bases at the hostname the page was actually loaded
+  // from so the two stay same-site either way.
+  if (import.meta.client) {
+    try {
+      const url = new URL(base)
+      if ((url.hostname === '127.0.0.1' || url.hostname === 'localhost')
+        && window.location.hostname
+        && window.location.hostname !== url.hostname) {
+        url.hostname = window.location.hostname
+        return clean(url.toString())
+      }
+    } catch {
+      /* not an absolute URL — relative bases need no alignment */
+    }
+  }
+  return base
 }
 
 /** The API could not be reached at all (backend down, wrong port, offline). */
@@ -74,11 +93,28 @@ export function errorMessage(error: unknown, fallback = 'The archive request fai
   return (error as Error | null)?.message || fallback
 }
 
+/** Django's CSRF cookie, echoed back as a header on unsafe methods. */
+export function csrfToken(): string | null {
+  if (!import.meta.client) return null
+  const value = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/)?.[1]
+  return value ? decodeURIComponent(value) : null
+}
+
 export async function request<T>(path: string, options: Record<string, unknown> = {}): Promise<T> {
+  const method = String(options.method ?? 'GET').toUpperCase()
+  const headers: Record<string, string> = { ...((options.headers as Record<string, string>) || {}) }
+  if (method !== 'GET' && method !== 'HEAD') {
+    const token = csrfToken()
+    if (token) headers['X-CSRFToken'] = token
+  }
   try {
     return await $fetch<T>(path, {
       baseURL: apiBase(),
       ...options,
+      // Session cookie rides along so Drive/OAuth endpoints know which
+      // app user is signed in; harmless for the open archive endpoints.
+      credentials: 'include',
+      headers,
     }) as T
   } catch (error) {
     if (isNetworkError(error)) throw new ApiUnreachableError(apiBase())

@@ -9,21 +9,47 @@
     <div class="settings__grid">
       <section class="panel card">
         <header class="card__head">
-          <h2 class="card__title">Profile</h2>
-          <span class="label">2 members</span>
+          <h2 class="card__title">Account</h2>
+          <span class="label">{{ sessionUser ? sessionUser.username : 'Not signed in' }}</span>
         </header>
-        <div class="rows">
+
+        <form v-if="!sessionUser" class="signin" @submit.prevent="signIn">
+          <div class="signin__members">
+            <span class="label">Member</span>
+            <button type="button" class="btn btn--sm btn--ghost" @click="username = 'haruki'">Haruki</button>
+            <button type="button" class="btn btn--sm btn--ghost" @click="username = 'miyu'">Miyu</button>
+          </div>
+          <label class="signin__field">
+            <span class="label">Username</span>
+            <input v-model="username" class="field" autocomplete="username" required />
+          </label>
+          <label class="signin__field">
+            <span class="label">Password</span>
+            <input v-model="password" type="password" class="field" autocomplete="current-password" required />
+          </label>
+          <p v-if="authError" class="form-error" role="alert">{{ authError }}</p>
+          <button type="submit" class="btn btn--primary signin__submit" :disabled="busy">
+            <LogIn :size="15" />
+            Sign in
+          </button>
+          <p class="card__note">Each member signs in with their own account, then connects their own Google Drive below.</p>
+        </form>
+
+        <div v-else class="rows">
           <div class="row">
-            <span class="row__key">Name</span>
-            <span class="row__val">Haruki</span>
+            <span class="row__key">Signed in as</span>
+            <span class="row__val">{{ sessionUser.username }}</span>
           </div>
           <div class="row">
-            <span class="row__key">Role</span>
-            <span class="row__val">Owner</span>
-          </div>
-          <div class="row">
-            <span class="row__key">Collaborator</span>
-            <span class="row__val">Miyu</span>
+            <span class="row__key">Session</span>
+            <span class="row__val row__val--inline">
+              <span class="dot" />
+              Active
+              <button type="button" class="btn btn--sm btn--ghost" @click="signOut">
+                <LogOut :size="14" />
+                Sign out
+              </button>
+            </span>
           </div>
         </div>
       </section>
@@ -40,6 +66,65 @@
           </span>
         </div>
         <p class="card__note">Dark is the night desk. Light is the paper sheet.</p>
+      </section>
+
+      <section class="panel card card--wide">
+        <header class="card__head">
+          <h2 class="card__title">Google Drive</h2>
+          <span class="label">
+            {{ !sessionUser ? 'Sign in first' : google?.connected ? 'Connected' : 'Not connected' }}
+          </span>
+        </header>
+
+        <p v-if="!sessionUser" class="card__note">
+          Sign in above, then connect your Google Drive. Uploads always go to the Drive of the person who uploaded them — the other member's storage is never used as fallback.
+        </p>
+
+        <template v-else>
+          <div class="rows">
+            <div class="row">
+              <span class="row__key">Connection</span>
+              <span class="row__val row__val--inline">
+                <span class="dot" :class="{ 'dot--off': !google?.connected }" />
+                <template v-if="google?.connected">{{ google.googleEmail }}</template>
+                <template v-else-if="google?.reauthRequired">Reconnect required</template>
+                <template v-else>Not connected</template>
+              </span>
+            </div>
+            <div v-if="google?.connected && quota" class="row">
+              <span class="row__key">Drive space</span>
+              <span class="row__val">
+                <template v-if="quota.isUnlimited">Unlimited</template>
+                <template v-else>{{ formatBytes(quota.remainingBytes ?? 0) }} free of {{ formatBytes(quota.limit ?? 0) }}</template>
+              </span>
+            </div>
+          </div>
+
+          <p v-if="googleError" class="form-error" role="alert">{{ googleError }}</p>
+
+          <div class="drive-actions">
+            <button
+              v-if="!google?.connected"
+              type="button"
+              class="btn btn--primary"
+              :disabled="busy"
+              @click="connectGoogle"
+            >
+              <Link2 :size="15" />
+              {{ google?.reauthRequired ? 'Reconnect Google Drive' : 'Connect Google Drive' }}
+            </button>
+            <button
+              v-else
+              type="button"
+              class="btn btn--danger"
+              :disabled="busy"
+              @click="disconnectGoogle"
+            >
+              Disconnect
+            </button>
+          </div>
+          <p class="card__note">Screenshots you upload are stored in your own <em>ScreenshotLibrary</em> folder. Both members see one shared gallery; disconnecting never deletes files from Drive.</p>
+        </template>
       </section>
 
       <section class="panel card card--wide">
@@ -90,8 +175,10 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
+import { Link2, LogIn, LogOut } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import type { StorageInfo } from '~/services/api/types'
+import { errorMessage } from '~/services/api/http'
+import type { AppUser, DriveQuota, GoogleStatus, StorageInfo } from '~/services/api/types'
 import { formatBytes } from '~/utils/catalog'
 
 const { theme } = useTheme()
@@ -99,8 +186,73 @@ const storage = ref<StorageInfo | null>(null)
 const usedRatio = computed(() => (storage.value ? storage.value.usedBytes / storage.value.totalBytes : 0))
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
+const sessionUser = ref<AppUser | null>(null)
+const username = ref('')
+const password = ref('')
+const authError = ref('')
+const google = ref<GoogleStatus | null>(null)
+const quota = ref<DriveQuota | null>(null)
+const googleError = ref('')
+const busy = ref(false)
+
+const refreshGoogle = async () => {
+  google.value = await api.googleStatus().catch(() => null)
+  quota.value = google.value?.connected
+    ? await api.driveStorage().catch(() => null)
+    : null
+}
+
+const signIn = async () => {
+  authError.value = ''
+  busy.value = true
+  try {
+    sessionUser.value = await api.appLogin(username.value.trim(), password.value)
+    password.value = ''
+    await refreshGoogle()
+  } catch (error) {
+    authError.value = errorMessage(error, 'Sign-in failed.')
+  } finally {
+    busy.value = false
+  }
+}
+
+const signOut = async () => {
+  await api.appLogout().catch(() => {})
+  sessionUser.value = null
+  google.value = null
+  quota.value = null
+  googleError.value = ''
+}
+
+const connectGoogle = async () => {
+  googleError.value = ''
+  busy.value = true
+  try {
+    const url = await api.googleLoginUrl()
+    window.location.href = url
+  } catch (error) {
+    googleError.value = errorMessage(error, 'Could not start Google sign-in.')
+    busy.value = false
+  }
+}
+
+const disconnectGoogle = async () => {
+  googleError.value = ''
+  busy.value = true
+  try {
+    await api.googleDisconnect()
+    await refreshGoogle()
+  } catch (error) {
+    googleError.value = errorMessage(error, 'Could not disconnect Google Drive.')
+  } finally {
+    busy.value = false
+  }
+}
+
 onMounted(async () => {
-  storage.value = await api.getStorageInfo()
+  storage.value = await api.getStorageInfo().catch(() => null)
+  sessionUser.value = await api.appSession().catch(() => null)
+  if (sessionUser.value) await refreshGoogle()
 })
 </script>
 
@@ -240,6 +392,37 @@ onMounted(async () => {
   background: var(--text-2);
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease);
+}
+.signin {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.signin__members {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.signin__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.signin__field .field {
+  width: 100%;
+}
+.signin__submit {
+  align-self: flex-start;
+}
+.form-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
+}
+.drive-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
 }
 @media (max-width: 767px) {
   .settings__grid {

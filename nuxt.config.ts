@@ -78,7 +78,7 @@ export default defineNuxtConfig({
     public: {
       // Browser-visible: where client JS reaches the API.
       // Override with NUXT_PUBLIC_API_BASE when the API is not on localhost.
-      apiBase: 'http://127.0.0.1:8000/api',
+      apiBase: 'http://localhost:8000/api',
     },
   },
 

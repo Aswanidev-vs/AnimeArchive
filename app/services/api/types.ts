@@ -80,6 +80,31 @@ export interface UploadItem {
   metadata: Record<string, any>
 }
 
+export interface AppUser {
+  id: number
+  username: string
+}
+
+export interface GoogleStatus {
+  connected: boolean
+  googleAccountId: string | null
+  googleEmail: string
+  status: 'connected' | 'disconnected' | 'reauth_required' | 'not_connected'
+  reauthRequired: boolean
+  hasRefreshToken: boolean
+}
+
+export interface DriveQuota {
+  connectionId: number
+  googleAccountId: string
+  googleEmail: string
+  limit: number | null
+  usage: number
+  usageInDrive: number
+  remainingBytes: number | null
+  isUnlimited: boolean
+}
+
 export interface SearchResult {
   type: 'screenshot' | 'anime' | 'collection' | 'tag'
   id: string
