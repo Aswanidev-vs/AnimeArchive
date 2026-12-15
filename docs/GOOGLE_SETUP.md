@@ -14,7 +14,9 @@ never returned by any API.
 3. **APIs & Services → OAuth consent screen**:
    - App type: External. App name, support email, developer email.
    - Scopes: add only these four —
-     `openid`, `email`, `profile`,
+     `openid`,
+     `https://www.googleapis.com/auth/userinfo.email`,
+     `https://www.googleapis.com/auth/userinfo.profile`,
      `https://www.googleapis.com/auth/drive.file`
      (never the broad `drive` / `drive.readonly` scopes).
    - **Test users**: add both users' Google accounts while in Testing mode.
@@ -106,3 +108,31 @@ To verify against real Google accounts: complete section 4 twice, upload one
 screenshot as each user, confirm both appear in `GET /api/drive/files/` with
 their own `source_google_email`, and that each file exists only in its
 owner's Drive `ScreenshotLibrary` folder.
+
+
+# simple
+1. List Projects & Pick Your Project ID
+```Bash
+gcloud projects list
+```
+Verification: Confirm animearchive-517812 appears in the PROJECT_ID column.
+2. Set Active Project
+```Bash
+gcloud config set project animearchive-517812
+```
+Verification: Terminal prints Updated property [core/project].
+3. Enable Google Drive API
+```Bash
+gcloud services enable drive.googleapis.com
+```
+Verification: Command completes without error (or returns silently if already enabled).
+4. Verify Drive API Is Enabled
+```Bash
+gcloud services list --enabled --filter="drive.googleapis.com"
+```
+Verification: Outputs drive.googleapis.com.
+5. Generate GOOGLE_TOKEN_ENCRYPTION_KEY (Fernet Key)
+```Bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+Verification: Prints a 44-character base64 string ending with =. (If needed first: pip install cryptography.)

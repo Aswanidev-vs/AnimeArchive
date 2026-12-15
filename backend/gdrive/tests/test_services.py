@@ -1,10 +1,13 @@
 """Service-layer tests for gdrive (folder, quota, credentials, upload, sync)."""
 
+from unittest import mock
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.utils import timezone
 
 from gdrive import services
 from gdrive.exceptions import (
+    GoogleAPIError,
     GoogleRateLimited,
     GoogleReauthRequired,
     StorageQuotaExceeded,
@@ -231,6 +234,25 @@ class ServiceUploadAndSyncTests(GDriveTestCase):
         record = UploadRecord.objects.filter(connection=self.conn).order_by('-id').first()
         self.assertEqual(record.status, 'failed')
         self.assertEqual(record.error_code, 'GOOGLE_RATE_LIMITED')
+
+    def test_upload_unexpected_failure_is_audited_and_mapped(self):
+        self.conn.drive_folder_id = ''
+        self.conn.save(update_fields=['drive_folder_id'])
+        with mock.patch.object(
+            services,
+            'ensure_screenshot_library_folder',
+            side_effect=RuntimeError('temporary Drive transport failure'),
+        ):
+            with self.assertRaises(GoogleAPIError) as raised:
+                self._upload(self.conn, self.haruki)
+
+        self.assertEqual(raised.exception.code, 'GOOGLE_UPLOAD_FAILED')
+        self.assertEqual(raised.exception.http_status, 502)
+        record = UploadRecord.objects.filter(connection=self.conn).order_by('-id').first()
+        self.assertIsNotNone(record)
+        self.assertEqual(record.status, 'failed')
+        self.assertEqual(record.error_code, 'GOOGLE_UPLOAD_FAILED')
+        self.assertFalse(Screenshot.objects.filter(connection=self.conn).exists())
 
     def test_sync_upserts_and_marks_missing(self):
         self.fake.files_resource.register_file(

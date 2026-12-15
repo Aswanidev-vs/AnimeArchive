@@ -36,6 +36,10 @@ def _fake_urlopen(*args, **kwargs):
     return _DummyUrlopenResponse()
 
 
+class _InvalidGrantError(Exception):
+    error = 'invalid_grant'
+
+
 class OAuthEndpointTests(GDriveTestCase):
     def setUp(self):
         super().setUp()
@@ -58,6 +62,16 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertIn('accounts.google.com', authorization_url)
         self.assertIn('access_type=offline', authorization_url)
         self.assertTrue(OAuthState.objects.filter(user=self.haruki).exists())
+
+        self.assertEqual(
+            FakeFlow.instances[-1].scopes,
+            [
+                'openid',
+                'https://www.googleapis.com/auth/userinfo.email',
+                'https://www.googleapis.com/auth/userinfo.profile',
+                'https://www.googleapis.com/auth/drive.file',
+            ],
+        )
 
     def test_login_requires_auth(self):
         response = self.client.get(LOGIN_URL)
@@ -91,6 +105,10 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertEqual(connection.get_refresh_token(), 'rt-new')
         self.assertTrue(connection.drive_folder_id)
         self.assertTrue(GalleryMember.objects.filter(user=self.haruki).exists())
+        self.assertEqual(
+            FakeFlow.instances[-1]._init_kwargs.get('code_verifier'),
+            'test-verifier',
+        )
         # State is one-time use.
         self.assertFalse(OAuthState.objects.filter(state=state).exists())
 
@@ -99,6 +117,17 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
         self.assertFalse(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_invalid_google_code_is_actionable(self):
+        state, _ = self.login_state(self.haruki)
+        with mock.patch.object(
+            FakeFlow,
+            'fetch_token',
+            side_effect=_InvalidGrantError('authorization code was already used'),
+        ):
+            response = self._callback(self.haruki, state)
+
+        self.assert_error_response(response, 400, 'GOOGLE_AUTH_CODE_INVALID')
 
     def test_callback_binds_to_state_owner_not_caller(self):
         # The browser arrives from Google without our session cookie (the

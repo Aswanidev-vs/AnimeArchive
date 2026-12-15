@@ -185,13 +185,14 @@ GOOGLE_REDIRECT_URI = os.environ.get(
 GOOGLE_TOKEN_ENCRYPTION_KEY = os.environ.get('GOOGLE_TOKEN_ENCRYPTION_KEY', '')
 GOOGLE_OAUTH_SCOPES = env_list(
     'GOOGLE_OAUTH_SCOPES',
-    'openid,email,profile,https://www.googleapis.com/auth/drive.file',
+    'openid,https://www.googleapis.com/auth/userinfo.email,https://www.googleapis.com/auth/userinfo.profile,https://www.googleapis.com/auth/drive.file',
 )
 # 'production' once the OAuth consent screen is published; in Google's
 # Testing mode, Drive-scope refresh tokens expire after seven days.
 GOOGLE_OAUTH_ENVIRONMENT = os.environ.get('GOOGLE_OAUTH_ENVIRONMENT', 'production')
+MAX_UPLOAD_SIZE_MB = int(os.environ.get('MAX_UPLOAD_SIZE_MB', '50'))
 GOOGLE_DRIVE_MAX_UPLOAD_MB = int(
-    os.environ.get('MAX_UPLOAD_SIZE_MB', os.environ.get('GOOGLE_DRIVE_MAX_UPLOAD_MB', '50'))
+    os.environ.get('GOOGLE_DRIVE_MAX_UPLOAD_MB', str(MAX_UPLOAD_SIZE_MB))
 )
 
 # The SPA needs credentialed requests for the OAuth session flow; origins are
@@ -200,4 +201,4 @@ CORS_ALLOW_CREDENTIALS = env_bool('CORS_ALLOW_CREDENTIALS', False)
 
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 # Whole-request limit must clear the largest accepted upload plus form fields.
-DATA_UPLOAD_MAX_MEMORY_SIZE = (GOOGLE_DRIVE_MAX_UPLOAD_MB + 5) * 1024 * 1024
+DATA_UPLOAD_MAX_MEMORY_SIZE = (max(MAX_UPLOAD_SIZE_MB, GOOGLE_DRIVE_MAX_UPLOAD_MB) + 5) * 1024 * 1024

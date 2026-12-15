@@ -77,7 +77,7 @@ export interface UploadItem {
   progress: number
   status: 'queued' | 'uploading' | 'done' | 'error'
   error?: string
-  metadata: Record<string, any>
+  metadata: UploadMetadata
 }
 
 export interface AppUser {
@@ -111,4 +111,16 @@ export interface SearchResult {
   title: string
   subtitle?: string
   thumbUrl?: string
+}
+
+export interface UploadMetadata {
+  animeId?: string
+  episodeId?: string
+  episodeNumber?: number
+  title?: string
+  sceneTitle?: string
+  notes?: string
+  description?: string
+  characters?: string[] | string
+  tags?: string[] | string
 }
