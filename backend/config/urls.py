@@ -11,6 +11,7 @@ urlpatterns = [
     path('', RedirectView.as_view(pattern_name='admin:index', permanent=False)),
     path('admin/', admin.site.urls),
     path('api/', include('archive.urls')),
+    path('api/', include('gdrive.urls')),
 ]
 
 if settings.DEBUG:

@@ -1,0 +1,216 @@
+"""OAuth endpoint tests: login, callback, status, disconnect."""
+
+from unittest import mock
+
+from gdrive.models import (
+    GalleryMember,
+    GoogleDriveConnection,
+    OAuthState,
+)
+
+from .fakes import (
+    CALLBACK_URL,
+    DISCONNECT_URL,
+    LOGIN_URL,
+    STATUS_URL,
+    FakeFlow,
+    GDriveTestCase,
+    connect_user,
+    make_screenshot,
+    response_payload,
+)
+
+
+class _DummyUrlopenResponse:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self, *args, **kwargs):
+        return b'{}'
+
+
+def _fake_urlopen(*args, **kwargs):
+    return _DummyUrlopenResponse()
+
+
+class OAuthEndpointTests(GDriveTestCase):
+    def setUp(self):
+        super().setUp()
+        self.fake = self.make_service(folder_ids=['folder-haru', 'folder-miyu'])
+        self.patch_drive_service(self.fake)
+        self.patch_credentials()
+        self.verify_mock = self.patch_oauth(
+            {'sub': 'g-haru', 'email': 'haru@example.com'})
+
+    def _callback(self, user, state, code='auth-code'):
+        self.client.force_authenticate(user=user)
+        return self.client.get(CALLBACK_URL, {'code': code, 'state': state})
+
+    def test_login_returns_url_and_stores_state(self):
+        self.client.force_authenticate(user=self.haruki)
+        response = self.client.get(LOGIN_URL)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        payload = response_payload(response)
+        authorization_url = payload.get('authorization_url', '')
+        self.assertIn('accounts.google.com', authorization_url)
+        self.assertIn('access_type=offline', authorization_url)
+        self.assertTrue(OAuthState.objects.filter(user=self.haruki).exists())
+
+    def test_login_requires_auth(self):
+        response = self.client.get(LOGIN_URL)
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_callback_success_creates_connection_and_folder(self):
+        state, _ = self.login_state(self.haruki)
+        FakeFlow.next_refresh_token = 'rt-new'
+
+        response = self._callback(self.haruki, state)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        payload = response_payload(response)
+        self.assertTrue(payload.get('connected'))
+        self.assertEqual(payload.get('google_email'), 'haru@example.com')
+        self.assertEqual(payload.get('google_account_id'), 'g-haru')
+
+        connection = GoogleDriveConnection.objects.get(user=self.haruki)
+        raw_access = (
+            GoogleDriveConnection.objects.filter(pk=connection.pk)
+            .values_list('access_token', flat=True).get()
+        )
+        raw_refresh = (
+            GoogleDriveConnection.objects.filter(pk=connection.pk)
+            .values_list('refresh_token', flat=True).get()
+        )
+        self.assertNotEqual(raw_access, 'ya29.test')
+        self.assertNotEqual(raw_refresh, 'rt-new')
+        self.assertTrue(raw_access)
+        self.assertTrue(raw_refresh)
+        self.assertEqual(connection.get_access_token(), 'ya29.test')
+        self.assertEqual(connection.get_refresh_token(), 'rt-new')
+        self.assertTrue(connection.drive_folder_id)
+        self.assertTrue(GalleryMember.objects.filter(user=self.haruki).exists())
+        # State is one-time use.
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
+
+    def test_callback_invalid_state_rejected(self):
+        response = self._callback(self.haruki, 'bogus-state')
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_state_of_other_user_rejected(self):
+        OAuthState.objects.create(
+            state='state-miyu', user=self.miyu, code_verifier='test-verifier')
+        response = self._callback(self.haruki, 'state-miyu')
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_preserves_existing_refresh_token(self):
+        connection = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-old', access='ya29.old',
+        )
+        FakeFlow.next_refresh_token = None
+        state, _ = self.login_state(self.haruki)
+
+        response = self._callback(self.haruki, state)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+
+        connection.refresh_from_db()
+        self.assertEqual(connection.get_refresh_token(), 'rt-old')
+        self.assertEqual(connection.get_access_token(), 'ya29.test')
+
+    def test_callback_new_refresh_token_replaces(self):
+        connection = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-old', access='ya29.old',
+        )
+        FakeFlow.next_refresh_token = 'rt-new'
+        state, _ = self.login_state(self.haruki)
+
+        response = self._callback(self.haruki, state)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+
+        connection.refresh_from_db()
+        self.assertEqual(connection.get_refresh_token(), 'rt-new')
+        self.assertEqual(connection.get_access_token(), 'ya29.test')
+
+    def test_callback_cannot_steal_other_users_account(self):
+        connect_user(
+            self.miyu, sub='g-x', email='miyu@example.com',
+            folder_id='folder-miyu', refresh='rt-miyu', access='ya29.miyu',
+        )
+        self.verify_mock.return_value = {'sub': 'g-x', 'email': 'haru@example.com'}
+        state, _ = self.login_state(self.haruki)
+
+        response = self._callback(self.haruki, state)
+        self.assert_error_response(response, 403, 'PERMISSION_DENIED')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+        miyu_connection = GoogleDriveConnection.objects.get(user=self.miyu)
+        self.assertTrue(miyu_connection.is_connected)
+
+    def test_status_endpoints(self):
+        self.client.force_authenticate(user=self.haruki)
+        response = self.client.get(STATUS_URL)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        payload = response_payload(response)
+        self.assertFalse(payload.get('connected'))
+        self.assertEqual(payload.get('status'), 'not_connected')
+        self.assertFalse(payload.get('has_refresh_token'))
+
+        connection = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-haru', access='ya29.haru',
+        )
+        response = self.client.get(STATUS_URL)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        payload = response_payload(response)
+        self.assertTrue(payload.get('connected'))
+        self.assertEqual(payload.get('google_email'), 'haru@example.com')
+        self.assertEqual(payload.get('google_account_id'), 'g-haru')
+        self.assertNotEqual(payload.get('status'), 'not_connected')
+        self.assertTrue(payload.get('has_refresh_token'))
+        self.assertNotIn('access_token', payload)
+        self.assertNotIn('refresh_token', payload)
+        body = response.content.decode(errors='ignore')
+        self.assertNotIn('ya29.haru', body)
+        self.assertNotIn('rt-haru', body)
+        self.assertTrue(connection.is_connected)
+
+    def test_disconnect_only_affects_own_connection(self):
+        haru_conn = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-haru', access='ya29.haru',
+        )
+        miyu_conn = connect_user(
+            self.miyu, sub='g-miyu', email='miyu@example.com',
+            folder_id='folder-miyu', refresh='rt-miyu', access='ya29.miyu',
+        )
+        screenshot = make_screenshot(
+            haru_conn, uploaded_by=self.haruki, google_file_id='file-keep')
+
+        self.client.force_authenticate(user=self.haruki)
+        with mock.patch('gdrive.services.urllib.request.urlopen',
+                        side_effect=_fake_urlopen):
+            response = self.client.post(DISCONNECT_URL)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        payload = response_payload(response)
+        self.assertFalse(payload.get('connected'))
+        self.assertEqual(payload.get('google_email'), 'haru@example.com')
+
+        haru_conn.refresh_from_db()
+        self.assertFalse(haru_conn.is_connected)
+        self.assertFalse(haru_conn.get_access_token())
+        self.assertFalse(haru_conn.get_refresh_token())
+        self.assertEqual(haru_conn.drive_folder_id, 'folder-haru')
+        self.assertTrue(type(screenshot).objects.filter(pk=screenshot.pk).exists())
+
+        miyu_conn.refresh_from_db()
+        self.assertTrue(miyu_conn.is_connected)
+        self.assertEqual(miyu_conn.get_access_token(), 'ya29.miyu')
+        self.assertEqual(miyu_conn.get_refresh_token(), 'rt-miyu')
+        self.assertFalse(miyu_conn.reauth_required)

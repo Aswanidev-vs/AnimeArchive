@@ -12,6 +12,14 @@ services:
       DJANGO_ALLOWED_HOSTS: "*"
       DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/db.sqlite3}
       DJANGO_MEDIA_ROOT: /app/media
+      # Google Drive OAuth + storage (values come from the root .env)
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://127.0.0.1:8000/api/auth/google/callback/}
+      GOOGLE_TOKEN_ENCRYPTION_KEY: ${GOOGLE_TOKEN_ENCRYPTION_KEY:-}
+      GOOGLE_OAUTH_SCOPES: ${GOOGLE_OAUTH_SCOPES:-openid,email,profile,https://www.googleapis.com/auth/drive.file}
+      GOOGLE_OAUTH_ENVIRONMENT: ${GOOGLE_OAUTH_ENVIRONMENT:-production}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
       # Public API base reachable from e.g. http://localhost:8000/api
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:3000}
