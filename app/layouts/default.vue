@@ -6,6 +6,14 @@
         <AppSidebar class="app-window__sidebar" />
         <main class="app-window__content">
           <AppHeaderMobile />
+          <div v-if="apiDownMessage" class="api-banner" role="alert">
+            <TriangleAlert :size="16" class="api-banner__icon" />
+            <p class="api-banner__text">{{ apiDownMessage }}</p>
+            <button type="button" class="btn btn--sm api-banner__reload" @click="reload">
+              <RefreshCw :size="14" />
+              Reload
+            </button>
+          </div>
           <slot />
         </main>
       </div>
@@ -16,8 +24,21 @@
 </template>
 
 <script setup lang="ts">
+import { TriangleAlert, RefreshCw } from '@lucide/vue'
+
 const { collapsed, init } = useSidebar()
 onMounted(init)
+
+// Registered in setup (not onMounted): children mount and fetch before the
+// layout's onMounted would run, and the outage event fires only once.
+const apiDownMessage = ref('')
+const onApiDown = (event: Event) => {
+  apiDownMessage.value = (event as CustomEvent<string>).detail
+}
+window.addEventListener('aa:api-unreachable', onApiDown)
+onUnmounted(() => window.removeEventListener('aa:api-unreachable', onApiDown))
+
+const reload = () => window.location.reload()
 </script>
 
 <style scoped>
@@ -57,6 +78,32 @@ onMounted(init)
 .app-window__content {
   min-width: 0;
   padding: 24px 28px 56px;
+}
+
+.api-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--radius-panel);
+  background: var(--elevated);
+}
+.api-banner__icon {
+  color: var(--danger);
+  flex-shrink: 0;
+}
+.api-banner__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-2);
+}
+.api-banner__reload {
+  flex-shrink: 0;
 }
 
 @media (min-width: 768px) {
