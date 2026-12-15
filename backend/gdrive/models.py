@@ -78,7 +78,9 @@ class OAuthState(models.Model):
 
     Rows are single-use and short-lived: ``exchange_code`` deletes the row
     before exchanging the code, and ``purge_expired`` sweeps anything older
-    than ten minutes so abandoned flows cannot be replayed.
+    than thirty minutes so abandoned flows cannot be replayed. The window
+    is generous because consent (password, 2FA) can take a while; Google
+    codes themselves expire sooner, which bounds the real risk.
     """
 
     state = models.CharField(max_length=128, unique=True, db_index=True)
@@ -94,8 +96,8 @@ class OAuthState(models.Model):
 
     @classmethod
     def purge_expired(cls):
-        """Delete states older than ten minutes; return the number deleted."""
-        cutoff = timezone.now() - timedelta(minutes=10)
+        """Delete states older than thirty minutes; return the number deleted."""
+        cutoff = timezone.now() - timedelta(minutes=30)
         deleted, _details = cls.objects.filter(created_at__lt=cutoff).delete()
         return deleted
 

@@ -166,7 +166,7 @@ class GoogleCallbackView(APIView):
     Deliberately unauthenticated: Google redirects the browser to the
     registered redirect URI, which may be a different host than the one
     the session cookie was issued for. The single-use state token (minted
-    only for signed-in users, ten-minute expiry) identifies the user.
+    only for signed-in users, thirty-minute expiry) identifies the user.
     """
 
     permission_classes = [AllowAny]
