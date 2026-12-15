@@ -21,4 +21,4 @@ EXPOSE 8000
 
 # Migrations and (idempotent) demo seeding run before the server so a fresh
 # volume comes up populated. Set ANIMEARCHIVE_SEED_DEMO=false for a real archive.
-CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py seed_archive && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && python manage.py collectstatic --noinput && python manage.py seed_archive && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 120"]
