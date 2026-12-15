@@ -1,7 +1,8 @@
 <template>
   <NuxtLink :to="`/anime/${anime.id}`" class="series">
     <div class="series__cover">
-      <img :src="anime.coverUrl" :alt="anime.title" loading="lazy" />
+      <img v-if="anime.coverUrl" :src="anime.coverUrl" :alt="anime.title" loading="lazy" />
+      <div v-else class="series__cover-empty" aria-hidden="true"><Images :size="26" /></div>
       <span class="series__code slug">{{ animeNo(anime.id) }}</span>
       <span v-if="anime.favourite" class="series__fav" aria-label="Favourite">
         <Heart :size="12" fill="currentColor" />
@@ -19,7 +20,7 @@
 </template>
 
 <script setup lang="ts">
-import { Heart } from '@lucide/vue'
+import { Heart, Images } from '@lucide/vue'
 import type { Anime } from '~/services/api/types'
 import { animeNo } from '~/utils/catalog'
 
@@ -47,6 +48,13 @@ defineProps<{ anime: Anime }>()
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.series__cover-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
 }
 .series__code {
   position: absolute;

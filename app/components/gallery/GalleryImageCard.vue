@@ -8,11 +8,15 @@
         @click="emit('open', item.id)"
       >
         <img
+          v-if="item.thumbUrl"
           :src="item.thumbUrl"
           :alt="item.title || 'Anime screenshot'"
           loading="lazy"
           class="plate__img"
         />
+        <span v-else class="plate__empty" aria-hidden="true">
+          <Images :size="26" />
+        </span>
       </button>
 
       <span class="plate__code slug">{{ cutNo(item.id) }}</span>
@@ -63,7 +67,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Heart } from '@lucide/vue'
+import { Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
@@ -126,6 +130,14 @@ const frameStyle = computed(() => {
 .plate__img {
   width: 100%;
   display: block;
+}
+.plate__empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 120px;
+  color: var(--text-muted);
 }
 .plate--masonry .plate__hit,
 .plate--masonry .plate__img {
