@@ -115,7 +115,7 @@ export const api: ApiClient = {
 
   async updateScreenshot(id, patch) {
     const body: Record<string, unknown> = {}
-    const writable = ['title', 'sceneTitle', 'notes', 'description', 'favourite', 'animeId', 'episodeId'] as const
+    const writable = ['title', 'sceneTitle', 'notes', 'description', 'timecode', 'favourite', 'animeId', 'episodeId'] as const
     for (const key of writable) {
       if (patch[key] !== undefined) body[key] = patch[key]
     }

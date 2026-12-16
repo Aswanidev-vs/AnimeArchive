@@ -185,6 +185,15 @@ class GoogleCallbackView(APIView):
     def get(self, request):
         browser = 'text/html' in (request.headers.get('Accept') or '')
 
+        # Declining consent comes back as ?error=access_denied with no code —
+        # that is a choice, not a bad state token, so say so plainly.
+        if request.query_params.get('error') == 'access_denied':
+            return self._failed(browser, GoogleAPIError(
+                code='GOOGLE_ACCESS_DENIED',
+                http_status=400,
+                message='Google sign-in was cancelled.',
+            ))
+
         code = request.query_params.get('code')
         state = request.query_params.get('state')
         if not code or not state:

@@ -264,11 +264,23 @@ def exchange_code(code, state) -> GoogleDriveConnection:
         ) from exc
 
     creds = flow.credentials
-    info = id_token.verify_oauth2_token(
-        creds.id_token,
-        GoogleRequest(),
-        audience=_setting('GOOGLE_CLIENT_ID', '') or '',
-    )
+    try:
+        info = id_token.verify_oauth2_token(
+            creds.id_token,
+            GoogleRequest(),
+            audience=_setting('GOOGLE_CLIENT_ID', '') or '',
+        )
+    except ValueError as exc:
+        # A malformed, expired or wrong-audience ID token is a failed
+        # sign-in, not a server fault: map it to the same typed error as a
+        # rejected code exchange so callers (and the browser callback) can
+        # report it instead of crashing with a 500.
+        logger.exception('Google ID token verification failed.')
+        raise GoogleAPIError(
+            code='GOOGLE_ID_TOKEN_INVALID',
+            http_status=400,
+            message='Google authorization could not be verified. Start sign-in again.',
+        ) from exc
     sub = info['sub']
     email = info.get('email', '') or ''
 

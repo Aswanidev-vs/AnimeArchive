@@ -201,6 +201,44 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertFalse(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
 
+    def test_callback_access_denied_reports_cancellation(self):
+        # Declining consent sends ?error=access_denied with no code; that is
+        # the member cancelling, not an invalid state token.
+        response = self.client.get(
+            CALLBACK_URL,
+            {'error': 'access_denied', 'state': 'any-state'},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('google=error', response['Location'])
+        self.assertIn('cancelled', response['Location'])
+
+        response = self.client.get(
+            CALLBACK_URL, {'error': 'access_denied', 'state': 'any-state'})
+        self.assert_error_response(response, 400, 'GOOGLE_ACCESS_DENIED')
+
+    def test_callback_id_token_failure_is_actionable(self):
+        # verify_oauth2_token raises ValueError for a bad audience/expiry;
+        # it must not surface as an unhandled 500.
+        state, _ = self.login_state(self.haruki)
+        self.verify_mock.side_effect = ValueError('Token has wrong audience')
+
+        response = self.client.get(
+            CALLBACK_URL,
+            {'code': 'fake-code', 'state': state},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('google=error', response['Location'])
+        self.assertIn('message=', response['Location'])
+
+        state, _ = self.login_state(self.haruki)
+        response = self.client.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assert_error_response(response, 400, 'GOOGLE_ID_TOKEN_INVALID')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
     def test_callback_json_client_still_gets_payload(self):
         # Non-browser callers (scripts, tests) keep the machine-readable body.
         state, _ = self.login_state(self.haruki)
