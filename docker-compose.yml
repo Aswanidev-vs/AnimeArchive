@@ -24,6 +24,8 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
       CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      # Where the OAuth callback returns the browser after Google consent.
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       ANIMEARCHIVE_SEED_DEMO: ${ANIMEARCHIVE_SEED_DEMO:-false}
     ports:
       - "8000:8000"

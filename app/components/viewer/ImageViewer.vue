@@ -125,6 +125,10 @@
           <dt>Scene</dt>
           <dd>{{ current.sceneTitle }}</dd>
         </div>
+        <div v-if="current.timecode" class="meta-row">
+          <dt>Timestamp</dt>
+          <dd>{{ current.timecode }}</dd>
+        </div>
       </dl>
 
       <div class="panel__collection">

@@ -2,6 +2,9 @@
 
 from unittest import mock
 
+from django.conf import settings
+from django.test import override_settings
+
 from gdrive.models import (
     GalleryMember,
     GoogleDriveConnection,
@@ -152,6 +155,59 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertEqual(response.status_code, 200, response_payload(response))
         self.assertTrue(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_redirects_browser_back_to_app(self):
+        # Google sends the browser here; a JSON body would strand the member
+        # on the API origin, so a browser navigation must land on settings.
+        state, _ = self.login_state(self.haruki)
+        response = self.client.get(
+            CALLBACK_URL,
+            {'code': 'fake-code', 'state': state},
+            HTTP_ACCEPT='text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response['Location'],
+            f'{settings.FRONTEND_URL}/settings?google=connected',
+        )
+        self.assertTrue(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    @override_settings(FRONTEND_URL='https://archive.example')
+    def test_callback_redirect_uses_configured_frontend_url(self):
+        state, _ = self.login_state(self.haruki)
+        response = self.client.get(
+            CALLBACK_URL,
+            {'code': 'fake-code', 'state': state},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response['Location'],
+            'https://archive.example/settings?google=connected',
+        )
+
+    def test_callback_browser_failure_returns_to_app_with_reason(self):
+        response = self.client.get(
+            CALLBACK_URL,
+            {'code': 'fake-code', 'state': 'bogus-state'},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(response.status_code, 302)
+        location = response['Location']
+        self.assertTrue(location.startswith(f'{settings.FRONTEND_URL}/settings?'))
+        self.assertIn('google=error', location)
+        self.assertIn('message=', location)
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_json_client_still_gets_payload(self):
+        # Non-browser callers (scripts, tests) keep the machine-readable body.
+        state, _ = self.login_state(self.haruki)
+        response = self.client.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        self.assertTrue(response_payload(response).get('connected'))
 
     def test_callback_preserves_existing_refresh_token(self):
         connection = connect_user(
