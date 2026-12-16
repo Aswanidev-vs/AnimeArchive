@@ -217,6 +217,33 @@ class OAuthEndpointTests(GDriveTestCase):
             CALLBACK_URL, {'error': 'access_denied', 'state': 'any-state'})
         self.assert_error_response(response, 400, 'GOOGLE_ACCESS_DENIED')
 
+    def test_cancelled_consent_consumes_the_state(self):
+        state, _ = self.login_state(self.haruki)
+        self.assertTrue(OAuthState.objects.filter(state=state).exists())
+
+        response = self.client.get(
+            CALLBACK_URL,
+            {'error': 'access_denied', 'state': state},
+            HTTP_ACCEPT='text/html',
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('cancelled', response['Location'])
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
+
+        # A cancelled flow must not stay replayable by a later callback.
+        response = self.client.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_provider_error_consumes_the_state(self):
+        state, _ = self.login_state(self.haruki)
+        response = self.client.get(
+            CALLBACK_URL, {'error': 'server_error', 'state': state})
+        self.assert_error_response(response, 400, 'GOOGLE_OAUTH_ERROR')
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
+
     def test_callback_id_token_failure_is_actionable(self):
         # verify_oauth2_token raises ValueError for a bad audience/expiry;
         # it must not surface as an unhandled 500.

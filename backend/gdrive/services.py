@@ -221,6 +221,18 @@ def authorization_url_for_user(user) -> tuple[str, str]:
     return url, state
 
 
+def discard_oauth_state(state: str) -> None:
+    """Consume a pending state without exchanging a code.
+
+    Used when the callback closes the flow with an outcome other than a code
+    (consent declined, provider error): the attempt is over, so its state must
+    not stay replayable by a later callback until the expiry sweep catches it.
+    """
+    if not state:
+        return
+    OAuthState.objects.filter(state=state).delete()
+
+
 def exchange_code(code, state) -> GoogleDriveConnection:
     """Complete an OAuth flow: validate state, exchange, connect the account.
 
