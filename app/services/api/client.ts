@@ -151,10 +151,13 @@ export const api: ApiClient = {
 
     const metadata = item.metadata ?? {}
     if (metadata.animeId) form.append('animeId', String(metadata.animeId))
+    else if (metadata.seriesName) form.append('seriesName', String(metadata.seriesName))
     if (metadata.episodeId) form.append('episodeId', String(metadata.episodeId))
     else if (metadata.episodeNumber != null) {
       form.append('episodeNumber', String(metadata.episodeNumber))
     }
+    if (metadata.season != null) form.append('season', String(metadata.season))
+    if (metadata.timecode) form.append('timecode', String(metadata.timecode))
     for (const key of ['title', 'sceneTitle', 'notes', 'description'] as const) {
       if (metadata[key]) form.append(key, String(metadata[key]))
     }

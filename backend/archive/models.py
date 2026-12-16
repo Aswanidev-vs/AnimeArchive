@@ -127,6 +127,9 @@ class Image(models.Model):
     scene_title = models.CharField(max_length=255, blank=True)
     notes = models.TextField(blank=True)
     description = models.TextField(blank=True)
+    # Playback position of the cut inside its episode, e.g. "12:34" or
+    # "01:02:03". Free-form on purpose: members type it from the player.
+    timecode = models.CharField(max_length=16, blank=True)
     # The UI renders characters as free-text labels on a frame, never as
     # entities, so an ordered list is the honest shape rather than a join.
     characters = models.JSONField(default=list, blank=True)

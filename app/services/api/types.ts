@@ -42,6 +42,7 @@ export interface Screenshot {
   tags: string[]
   notes?: string
   description?: string
+  timecode?: string
   thumbUrl: string
   originalUrl: string
   favourite: boolean
@@ -115,12 +116,15 @@ export interface SearchResult {
 
 export interface UploadMetadata {
   animeId?: string
+  seriesName?: string
   episodeId?: string
+  season?: number
   episodeNumber?: number
   title?: string
   sceneTitle?: string
   notes?: string
   description?: string
+  timecode?: string
   characters?: string[] | string
   tags?: string[] | string
 }

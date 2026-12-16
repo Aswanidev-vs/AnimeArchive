@@ -123,7 +123,7 @@ class ImageAdmin(admin.ModelAdmin):
     ]
     fieldsets = [
         ('Filing', {'fields': ['anime', 'episode', 'title', 'scene_title']}),
-        ('Description', {'fields': ['characters', 'notes', 'description', 'favourite']}),
+        ('Description', {'fields': ['characters', 'notes', 'description', 'timecode', 'favourite']}),
         ('Bytes', {'fields': ['original', 'thumbnail', 'thumbnail_preview', 'width',
                               'height', 'mime_type', 'file_size', 'checksum_sha256',
                               'upload_status']}),

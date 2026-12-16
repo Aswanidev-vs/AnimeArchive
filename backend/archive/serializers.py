@@ -154,6 +154,7 @@ class ImageSerializer(serializers.ModelSerializer):
     tags = serializers.SerializerMethodField()
     notes = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
+    timecode = serializers.CharField(allow_blank=True)
     thumbUrl = serializers.SerializerMethodField()
     originalUrl = serializers.SerializerMethodField()
     uploadedBy = serializers.SerializerMethodField()
@@ -164,7 +165,7 @@ class ImageSerializer(serializers.ModelSerializer):
         model = Image
         fields = [
             'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
-            'notes', 'description', 'thumbUrl', 'originalUrl', 'favourite',
+            'notes', 'description', 'timecode', 'thumbUrl', 'originalUrl', 'favourite',
             'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
         ]
 
@@ -282,6 +283,7 @@ class ImageUpdateSerializer(serializers.Serializer):
     )
     notes = serializers.CharField(required=False, allow_blank=True)
     description = serializers.CharField(required=False, allow_blank=True)
+    timecode = serializers.CharField(required=False, allow_blank=True)
     characters = JSONOrListField(required=False)
     tags = JSONOrListField(required=False)
     favourite = serializers.BooleanField(required=False)
@@ -306,10 +308,16 @@ class ImageUploadSerializer(serializers.Serializer):
     """Write side of `POST /api/screenshots/` — multipart with a file."""
 
     original = serializers.FileField(required=False)
-    animeId = serializers.PrimaryKeyRelatedField(source='anime', queryset=Anime.objects.all())
+    animeId = serializers.PrimaryKeyRelatedField(
+        source='anime', queryset=Anime.objects.all(), required=False, allow_null=True
+    )
+    # The upload form lets a member type the series; an unknown name creates
+    # one so it turns up in the dropdown for the next upload.
+    seriesName = serializers.CharField(required=False, allow_blank=True, write_only=True)
     episodeId = serializers.PrimaryKeyRelatedField(
         source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
     )
+    season = serializers.IntegerField(required=False, min_value=1, default=1)
     episodeNumber = serializers.IntegerField(required=False, allow_null=True, write_only=True)
     title = serializers.CharField(required=False, allow_blank=True, default='')
     sceneTitle = serializers.CharField(
@@ -317,6 +325,7 @@ class ImageUploadSerializer(serializers.Serializer):
     )
     notes = serializers.CharField(required=False, allow_blank=True, default='')
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    timecode = serializers.CharField(required=False, allow_blank=True, default='')
     characters = JSONOrListField(required=False, default=list)
     tags = JSONOrListField(required=False, default=list)
 
@@ -329,9 +338,22 @@ class ImageUploadSerializer(serializers.Serializer):
         return value
 
     def validate(self, attrs):
-        anime = attrs['anime']
+        anime = attrs.get('anime')
+        series_name = (attrs.pop('seriesName', '') or '').strip()
+        season = attrs.pop('season', 1) or 1
         episode = attrs.get('episode')
         episode_number = attrs.pop('episodeNumber', None)
+
+        if anime is None:
+            if not series_name:
+                raise serializers.ValidationError(
+                    {'seriesName': 'Enter a series name.'}
+                )
+            anime = (
+                Anime.objects.filter(title__iexact=series_name).first()
+                or Anime.objects.create(title=series_name)
+            )
+            attrs['anime'] = anime
 
         if episode is not None and episode.anime_id != anime.pk:
             raise serializers.ValidationError(
@@ -339,13 +361,13 @@ class ImageUploadSerializer(serializers.Serializer):
             )
 
         if episode is None and episode_number is not None:
-            resolved = Episode.objects.filter(
-                anime=anime, season=1, number=episode_number
-            ).first()
-            if resolved is None:
-                raise serializers.ValidationError(
-                    {'episodeNumber': f'{anime.title} has no episode {episode_number}.'}
-                )
-            attrs['episode'] = resolved
+            # A typed season/episode pair creates the reel if it is new, so the
+            # form never has to be preceded by manual episode setup.
+            episode, _ = Episode.objects.get_or_create(
+                anime=anime,
+                season=season,
+                number=episode_number,
+            )
+            attrs['episode'] = episode
 
         return attrs
