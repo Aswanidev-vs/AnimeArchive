@@ -221,6 +221,18 @@ def authorization_url_for_user(user) -> tuple[str, str]:
     return url, state
 
 
+def discard_oauth_state(state: str) -> None:
+    """Consume a pending state without exchanging a code.
+
+    Used when the callback closes the flow with an outcome other than a code
+    (consent declined, provider error): the attempt is over, so its state must
+    not stay replayable by a later callback until the expiry sweep catches it.
+    """
+    if not state:
+        return
+    OAuthState.objects.filter(state=state).delete()
+
+
 def exchange_code(code, state) -> GoogleDriveConnection:
     """Complete an OAuth flow: validate state, exchange, connect the account.
 
@@ -264,11 +276,23 @@ def exchange_code(code, state) -> GoogleDriveConnection:
         ) from exc
 
     creds = flow.credentials
-    info = id_token.verify_oauth2_token(
-        creds.id_token,
-        GoogleRequest(),
-        audience=_setting('GOOGLE_CLIENT_ID', '') or '',
-    )
+    try:
+        info = id_token.verify_oauth2_token(
+            creds.id_token,
+            GoogleRequest(),
+            audience=_setting('GOOGLE_CLIENT_ID', '') or '',
+        )
+    except ValueError as exc:
+        # A malformed, expired or wrong-audience ID token is a failed
+        # sign-in, not a server fault: map it to the same typed error as a
+        # rejected code exchange so callers (and the browser callback) can
+        # report it instead of crashing with a 500.
+        logger.exception('Google ID token verification failed.')
+        raise GoogleAPIError(
+            code='GOOGLE_ID_TOKEN_INVALID',
+            http_status=400,
+            message='Google authorization could not be verified. Start sign-in again.',
+        ) from exc
     sub = info['sub']
     email = info.get('email', '') or ''
 

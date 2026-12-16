@@ -591,6 +591,20 @@ onMounted(async () => {
   color: var(--text-2);
   font-size: 13px;
 }
+@media (max-width: 1180px) {
+  /* Tablet: the 340px metadata column plus the actions no longer fit beside
+     the thumbnail, so the fields take a full-width row of their own. */
+  .queue__item {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .queue__meta {
+    grid-column: 1 / -1;
+  }
+  .queue__remove {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+}
 @media (max-width: 767px) {
   .queue__item {
     grid-template-columns: 56px minmax(0, 1fr);
