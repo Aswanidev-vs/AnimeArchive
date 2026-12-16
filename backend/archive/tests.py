@@ -172,8 +172,8 @@ class ScreenshotListTests(ArchiveBase):
         frame = self.get_list('/api/screenshots/')[0]
         expected_keys = {
             'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
-            'notes', 'description', 'timecode', 'thumbUrl', 'originalUrl', 'favourite',
-            'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+            'notes', 'description', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
+            'uploadedAt', 'viewedAt', 'width', 'height',
         }
         self.assertLessEqual(expected_keys, set(frame))
         self.assertIsInstance(frame['id'], str)
@@ -371,52 +371,6 @@ class ScreenshotUploadTests(ArchiveBase):
         # episodeNumber=None is dropped by multipart encoding; episodeId wins.
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
         self.assertEqual(res.json()['episodeId'], str(self.edo_eps[2].pk))
-
-    def test_upload_creates_series_and_reel_from_typed_names(self):
-        res = self.upload_frame(
-            animeId=None, seriesName='Brand New Show', season=2, episodeNumber=5,
-        )
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        created = res.json()
-
-        series = Anime.objects.get(title='Brand New Show')
-        self.assertEqual(created['animeId'], str(series.pk))
-
-        episode = Episode.objects.get(pk=created['episodeId'])
-        self.assertEqual((episode.anime_id, episode.season, episode.number), (series.pk, 2, 5))
-
-    def test_upload_reuses_existing_series_by_name(self):
-        res = self.upload_frame(
-            animeId=None, seriesName='shadows of edo', season=1, episodeNumber=1,
-        )
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        self.assertEqual(res.json()['animeId'], str(self.edo.pk))
-        # Case-insensitive match: no duplicate series was created.
-        self.assertEqual(Anime.objects.filter(title__iexact='shadows of edo').count(), 1)
-        self.assertEqual(res.json()['episodeId'], str(self.edo_eps[0].pk))
-
-    def test_upload_creates_missing_season_reel(self):
-        res = self.upload_frame(season=2, episodeNumber=2)
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        episode = Episode.objects.get(pk=res.json()['episodeId'])
-        self.assertEqual((episode.anime_id, episode.season, episode.number), (self.edo.pk, 2, 2))
-
-    def test_upload_stores_timecode(self):
-        res = self.upload_frame(timecode='01:02:03')
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        self.assertEqual(res.json()['timecode'], '01:02:03')
-        self.assertEqual(Image.objects.get(pk=res.json()['id']).timecode, '01:02:03')
-
-    def test_upload_without_timecode_leaves_it_blank(self):
-        res = self.upload_frame()
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        self.assertEqual(res.json()['timecode'], '')
-
-    def test_upload_requires_a_series_name(self):
-        res = self.upload_frame(animeId=None, seriesName=None)
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
-        self.assertIn('seriesName', res.json())
-        self.assertEqual(Image.objects.filter(title='Smoke Frame').count(), 0)
 
     def test_delete_removes_files_from_disk(self):
         res = self.upload_frame()

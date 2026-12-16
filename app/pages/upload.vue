@@ -21,15 +21,11 @@
       <input ref="fileInput" type="file" multiple accept="image/*" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
       <p class="dropzone__title">Drop images here or browse</p>
-      <p class="dropzone__hint">Images up to {{ MAX_UPLOAD_SIZE_MB }} MB each</p>
+      <p class="dropzone__hint">Images up to 50 MB each</p>
     </div>
 
     <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
     <div v-if="animeLoadError" class="upload__error" role="alert">{{ animeLoadError }}</div>
-
-    <datalist id="series-options">
-      <option v-for="a in animeList" :key="a.id" :value="a.title" />
-    </datalist>
 
     <section v-if="queue.length" class="queue">
       <div class="section-head">
@@ -55,74 +51,26 @@
 
         <div class="queue__meta">
           <label class="queue__field">
-            <span class="queue__label">Series Name <span class="req">*</span></span>
+            <span class="queue__label">Series</span>
+            <select v-model="item.metadata.animeId" class="field">
+              <option v-for="a in animeList" :key="a.id" :value="a.id">{{ a.title }}</option>
+            </select>
+          </label>
+          <label class="queue__field">
+            <span class="queue__label">Episode</span>
             <input
-              v-model.trim="item.metadata.seriesName"
+              v-model.number="item.metadata.episodeNumber"
+              type="number"
+              min="1"
+              :max="episodeMax(item.metadata.animeId)"
               class="field"
-              list="series-options"
-              placeholder="Pick a series or type a new name"
-              autocomplete="off"
+              placeholder="1"
             />
           </label>
-
-          <div class="queue__row">
-            <label class="queue__field">
-              <span class="queue__label">Season <span class="req">*</span></span>
-              <input
-                v-model.number="item.metadata.season"
-                type="number"
-                min="1"
-                class="field"
-                placeholder="1"
-              />
-            </label>
-            <label class="queue__field">
-              <span class="queue__label">Episode <span class="req">*</span></span>
-              <input
-                v-model.number="item.metadata.episodeNumber"
-                type="number"
-                min="1"
-                class="field"
-                placeholder="1"
-              />
-            </label>
-          </div>
-
           <label class="queue__field">
-            <span class="queue__label">Tags <span class="req">*</span></span>
-            <div class="tags-input" @click="focusTagInput(item.id)">
-              <span v-for="t in tagList(item)" :key="t" class="tag-capsule">
-                {{ t }}
-                <button
-                  type="button"
-                  class="tag-capsule__x"
-                  :aria-label="`Remove tag ${t}`"
-                  @click.stop="removeTag(item, t)"
-                >×</button>
-              </span>
-              <input
-                :id="`tag-input-${item.id}`"
-                v-model="tagDrafts[item.id]"
-                class="tags-input__field"
-                placeholder="rain, night"
-                @keydown="onTagKeydown(item, $event)"
-                @blur="commitTags(item)"
-              />
-            </div>
+            <span class="queue__label">Tags</span>
+            <input v-model="item.metadata.tags" class="field" placeholder="rain, night" />
           </label>
-
-          <label class="queue__field">
-            <span class="queue__label">Timestamp</span>
-            <input
-              v-model.trim="item.metadata.timecode"
-              class="field"
-              placeholder="12:34 (optional)"
-            />
-          </label>
-
-          <p v-if="item.status === 'queued' && missingFields(item).length" class="queue__error">
-            Required: {{ missingFields(item).join(', ') }}
-          </p>
         </div>
 
         <button
@@ -136,15 +84,8 @@
     </section>
 
     <div v-if="queue.length" class="upload__actions">
-      <span v-if="invalidCount" class="upload__hint">
-        Complete the fields marked * for every queued cut.
-      </span>
       <button class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
-      <button
-        class="btn btn--primary"
-        :disabled="uploading || !pendingCount || invalidCount > 0"
-        @click="startUpload"
-      >
+      <button class="btn btn--primary" :disabled="uploading || !pendingCount" @click="startUpload">
         <Upload :size="16" />
         {{ uploading ? 'Uploading' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
       </button>
@@ -174,64 +115,15 @@ const uploading = ref(false)
 const successCount = ref(0)
 const selectionError = ref('')
 const animeLoadError = ref('')
-// Uncommitted text per queue item while its tags are being typed.
-const tagDrafts = ref<Record<string, string>>({})
 const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
 
-const tagList = (item: UploadItem): string[] =>
-  Array.isArray(item.metadata.tags) ? item.metadata.tags : []
-
-const commitTags = (item: UploadItem) => {
-  const draft = (tagDrafts.value[item.id] ?? '').trim()
-  if (!draft) return
-  const tags = [...tagList(item)]
-  for (const raw of draft.split(',')) {
-    const name = raw.trim()
-    if (name && !tags.includes(name)) tags.push(name)
-  }
-  item.metadata.tags = tags
-  tagDrafts.value[item.id] = ''
-}
-
-const onTagKeydown = (item: UploadItem, event: KeyboardEvent) => {
-  if (event.key === ',' || event.key === 'Enter') {
-    event.preventDefault()
-    commitTags(item)
-    return
-  }
-  if (event.key === 'Backspace' && !(tagDrafts.value[item.id] ?? '')) {
-    const tags = tagList(item)
-    if (tags.length) item.metadata.tags = tags.slice(0, -1)
-  }
-}
-
-const removeTag = (item: UploadItem, name: string) => {
-  item.metadata.tags = tagList(item).filter((t) => t !== name)
-}
-
-const focusTagInput = (id: string) => {
-  const el = document.getElementById(`tag-input-${id}`) as HTMLInputElement | null
-  el?.focus()
-}
-
-const missingFields = (item: UploadItem): string[] => {
-  const meta = item.metadata
-  const missing: string[] = []
-  if (!(meta.seriesName ?? '').trim()) missing.push('Series Name')
-  if (!Number.isInteger(Number(meta.season)) || Number(meta.season) < 1) missing.push('Season')
-  if (!Number.isInteger(Number(meta.episodeNumber)) || Number(meta.episodeNumber) < 1) {
-    missing.push('Episode')
-  }
-  if (!tagList(item).length && !(tagDrafts.value[item.id] ?? '').trim()) missing.push('Tags')
-  return missing
-}
-
-const invalidCount = computed(
-  () => queue.value.filter((item) => item.status === 'queued' && missingFields(item).length).length,
-)
+// The form cannot know a series' episode count on its own, so cap the field at
+// the selected series' real count rather than letting an unreachable reel be typed.
+const episodeMax = (animeId?: string) =>
+  animeList.value.find((a) => a.id === animeId)?.episodeCount ?? 1
 
 const pick = () => fileInput.value?.click()
 
@@ -252,6 +144,15 @@ const onDrop = (e: DragEvent) => {
 
 const addFiles = (files: File[]) => {
   selectionError.value = ''
+  if (!animeList.value.length) {
+    selectionError.value = animeLoadError.value || 'Load a series before adding images.'
+    return
+  }
+  const defaultAnimeId = animeList.value[0]?.id
+  if (!defaultAnimeId) {
+    selectionError.value = 'Select a series before adding images.'
+    return
+  }
 
   const rejected: string[] = []
   const accepted: File[] = []
@@ -269,25 +170,16 @@ const addFiles = (files: File[]) => {
     selectionError.value = `Skipped ${rejected.join('; ')}.`
   }
 
-  const defaultSeries = animeList.value[0]?.title ?? ''
   for (const f of accepted) {
-    const id = `q${Date.now()}-${Math.random()}`
     const previewUrl = URL.createObjectURL(f)
     queue.value.push({
-      id,
+      id: `q${Date.now()}-${Math.random()}`,
       file: f,
       previewUrl,
       progress: 0,
       status: 'queued',
-      metadata: {
-        seriesName: defaultSeries,
-        season: 1,
-        episodeNumber: 1,
-        tags: [],
-        timecode: '',
-      },
+      metadata: { animeId: defaultAnimeId, episodeNumber: 1, tags: '' },
     })
-    tagDrafts.value[id] = ''
   }
 }
 
@@ -295,13 +187,11 @@ const remove = (id: string) => {
   const item = queue.value.find((q) => q.id === id)
   if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
-  delete tagDrafts.value[id]
 }
 
 const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
-  tagDrafts.value = {}
 }
 
 const startUpload = async () => {
@@ -309,8 +199,6 @@ const startUpload = async () => {
   successCount.value = 0
   for (const item of queue.value) {
     if (item.status !== 'queued') continue
-    commitTags(item)
-    if (missingFields(item).length) continue
     item.status = 'uploading'
     try {
       await api.upload(item)
@@ -323,12 +211,6 @@ const startUpload = async () => {
     }
   }
   uploading.value = false
-  // A newly typed series must show up in the dropdown for the next upload.
-  try {
-    animeList.value = await api.listAnime()
-  } catch {
-    /* best-effort refresh; the queue keeps working */
-  }
   // clear done after a short delay
   setTimeout(() => {
     for (const item of queue.value.filter((q) => q.status === 'done')) URL.revokeObjectURL(item.previewUrl)
@@ -339,9 +221,11 @@ const startUpload = async () => {
 onMounted(async () => {
   try {
     animeList.value = await api.listAnime()
+    if (!animeList.value.length) {
+      animeLoadError.value = 'Create a series before uploading screenshots.'
+    }
   } catch (error) {
-    animeLoadError.value =
-      error instanceof Error ? error.message : 'Could not load series — type a new name instead.'
+    animeLoadError.value = error instanceof Error ? error.message : 'Could not load series.'
   }
 })
 </script>
@@ -399,7 +283,7 @@ onMounted(async () => {
 }
 .queue__item {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 340px auto;
+  grid-template-columns: 64px minmax(0, 1fr) 280px auto;
   gap: 14px;
   align-items: center;
   padding: 12px;
@@ -478,11 +362,6 @@ onMounted(async () => {
   flex-direction: column;
   gap: 6px;
 }
-.queue__row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
 .queue__field {
   display: flex;
   flex-direction: column;
@@ -494,90 +373,14 @@ onMounted(async () => {
   line-height: 14px;
   color: var(--text-muted);
 }
-.req {
-  color: var(--danger);
-}
 .queue__field .field {
   height: 36px;
   font-size: 12px;
 }
-.tags-input {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px;
-  min-height: 36px;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-field);
-  background: var(--elevated);
-  cursor: text;
-  transition:
-    border-color var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease);
-}
-.tags-input:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-.tags-input__field {
-  flex: 1 1 90px;
-  min-width: 90px;
-  height: 26px;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  font-family: inherit;
-  padding: 0;
-}
-.tags-input__field::placeholder {
-  color: var(--text-muted);
-}
-.tag-capsule {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 4px 2px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-pill);
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.tag-capsule__x {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--r-pill);
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1;
-  cursor: pointer;
-}
-.tag-capsule__x:hover,
-.tag-capsule__x:focus-visible {
-  color: var(--text);
-  background: var(--line-strong);
-}
 .upload__actions {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-}
-.upload__hint {
-  margin-right: auto;
-  font-size: 11px;
-  color: var(--text-muted);
 }
 .success {
   display: flex;
