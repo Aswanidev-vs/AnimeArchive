@@ -52,6 +52,7 @@ it; local `manage.py` also loads it as a fallback):
 | `GOOGLE_OAUTH_ENVIRONMENT` | `testing` or `production` (documentation marker) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
 | `CORS_ALLOW_CREDENTIALS` | `true` when the Nuxt frontend must carry the session cookie for OAuth |
+| `FRONTEND_URL` | Where the OAuth callback redirects the browser after consent (default `http://localhost:3000`) |
 | `DATABASE_URL` | Neon connection string (existing) |
 
 Restart the API after changing env (`docker compose up -d api` or rebuild).
@@ -74,7 +75,7 @@ Restart the API after changing env (`docker compose up -d api` or rebuild).
 | Endpoint | Description |
 | --- | --- |
 | `GET /api/auth/google/login/` | Authorization URL for the signed-in user (offline access + consent, PKCE, state) |
-| `GET /api/auth/google/callback/?code&state` | Exchange code, store encrypted tokens, ensure `ScreenshotLibrary` folder |
+| `GET /api/auth/google/callback/?code&state` | Exchange code, store encrypted tokens, ensure `ScreenshotLibrary` folder. Browser navigations are redirected back to `<FRONTEND_URL>/settings?google=connected` (or `?google=error&message=…` on failure); non-HTML clients get the JSON summary |
 | `GET /api/auth/google/status/` | Own connection status (`connected`, `reauth_required`, `has_refresh_token`, …) |
 | `POST /api/auth/google/disconnect/` | Revoke + clear own tokens only; files and metadata preserved |
 | `GET /api/drive/storage/` | Own Drive quota (`limit`, `usage`, `usageInDrive`, `remaining_bytes`, `is_unlimited`) + snapshot saved |

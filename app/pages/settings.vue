@@ -100,6 +100,7 @@
             </div>
           </div>
 
+          <p v-if="googleNotice" class="form-note" role="status">{{ googleNotice }}</p>
           <p v-if="googleError" class="form-error" role="alert">{{ googleError }}</p>
 
           <div class="drive-actions">
@@ -193,7 +194,10 @@ const authError = ref('')
 const google = ref<GoogleStatus | null>(null)
 const quota = ref<DriveQuota | null>(null)
 const googleError = ref('')
+const googleNotice = ref('')
 const busy = ref(false)
+
+const route = useRoute()
 
 const refreshGoogle = async () => {
   google.value = await api.googleStatus().catch(() => null)
@@ -250,6 +254,18 @@ const disconnectGoogle = async () => {
 }
 
 onMounted(async () => {
+  // The OAuth callback redirects back here with the outcome in the query.
+  const outcome = route.query.google
+  if (outcome === 'connected') {
+    googleNotice.value = 'Google Drive connected.'
+  } else if (outcome === 'error') {
+    googleNotice.value = ''
+    googleError.value =
+      typeof route.query.message === 'string' && route.query.message
+        ? route.query.message
+        : 'Could not connect Google Drive.'
+  }
+
   storage.value = await api.getStorageInfo().catch(() => null)
   sessionUser.value = await api.appSession().catch(() => null)
   if (sessionUser.value) await refreshGoogle()
@@ -418,6 +434,11 @@ onMounted(async () => {
   font-size: 12px;
   line-height: 17px;
   color: var(--danger);
+}
+.form-note {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--positive);
 }
 .drive-actions {
   display: flex;

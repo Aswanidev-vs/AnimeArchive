@@ -173,6 +173,11 @@ CORS_ALLOWED_ORIGINS = env_list(
 
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS', 'http://localhost:3000,http://127.0.0.1:3000')
 
+# Where the browser is sent after the Google consent flow finishes (the callback
+# is a top-level navigation Google redirects to, so it must return the user to
+# the app rather than leave them on a JSON response).
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+
 # --- Google Drive integration (gdrive app) ---------------------------------
 # Scopes are deliberately the narrow drive.file set plus identity basics:
 # the app only ever touches files it created itself.

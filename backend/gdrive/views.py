@@ -14,9 +14,11 @@ member's — so a screenshot can never be written into someone else's Drive
 account by mistake.
 """
 
+from urllib.parse import urlencode
+
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.http import StreamingHttpResponse
+from django.http import HttpResponseRedirect, StreamingHttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from rest_framework import status
@@ -30,6 +32,7 @@ from gdrive import services
 from gdrive.exceptions import (
     FileTooLarge,
     GalleryFileNotFound,
+    GoogleAPIError,
     GoogleNotConnected,
     InvalidFile,
     InvalidOAuthState,
@@ -170,20 +173,33 @@ class GoogleCallbackView(APIView):
     registered redirect URI, which may be a different host than the one
     the session cookie was issued for. The single-use state token (minted
     only for signed-in users, thirty-minute expiry) identifies the user.
+
+    The flow started as a full-page navigation (`window.location.href = url`),
+    so a browser arriving here must be sent onward to the app — landing on a
+    JSON body would leave the member stranded on the API origin. Clients that
+    do not ask for HTML (tests, scripts) still get the connection summary.
     """
 
     permission_classes = [AllowAny]
 
     def get(self, request):
+        browser = 'text/html' in (request.headers.get('Accept') or '')
+
         code = request.query_params.get('code')
         state = request.query_params.get('state')
         if not code or not state:
-            raise InvalidOAuthState()
+            return self._failed(browser, InvalidOAuthState())
 
         try:
             connection = services.exchange_code(code, state)
         except HttpError as exc:
-            raise map_http_error(exc)
+            mapped = map_http_error(exc)
+            return self._failed(browser, mapped)
+        except GoogleAPIError as exc:
+            return self._failed(browser, exc)
+
+        if browser:
+            return self._to_frontend('connected')
 
         # Token material deliberately stays out of the response.
         return Response({
@@ -191,6 +207,20 @@ class GoogleCallbackView(APIView):
             'google_email': connection.google_email,
             'google_account_id': connection.google_account_id,
         })
+
+    def _to_frontend(self, outcome, message=''):
+        params = {'google': outcome}
+        if message:
+            params['message'] = message
+        url = f'{settings.FRONTEND_URL}/settings?{urlencode(params)}'
+        return HttpResponseRedirect(url)
+
+    def _failed(self, browser, error):
+        # JSON clients still get the typed {code, message} error; browsers go
+        # back to settings with the reason so the flow never dead-ends.
+        if not browser:
+            raise error
+        return self._to_frontend('error', error.message)
 
 
 class GoogleStatusView(APIView):
