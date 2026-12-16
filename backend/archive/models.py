@@ -47,7 +47,19 @@ class Profile(models.Model):
 
 
 class Anime(models.Model):
+    SERIES = 'series'
+    MOVIE = 'movie'
+    OVA = 'ova'
+    ONA = 'ona'
+    MEDIA_TYPE_CHOICES = [
+        (SERIES, 'Series'),
+        (MOVIE, 'Movie'),
+        (OVA, 'OVA'),
+        (ONA, 'ONA'),
+    ]
+
     title = models.CharField(max_length=255)
+    media_type = models.CharField(max_length=20, choices=MEDIA_TYPE_CHOICES, default=SERIES)
     alt_title = models.CharField(max_length=255, blank=True)
     description = models.TextField(blank=True)
     cover_url = models.URLField(blank=True)
