@@ -31,45 +31,76 @@
       <option v-for="a in animeList" :key="a.id" :value="a.title" />
     </datalist>
 
-    <section v-if="queue.length" class="queue">
-      <div class="section-head">
-        <h2 class="section-title">Queue</h2>
-        <span class="code">{{ queue.length }} files</span>
-      </div>
+    <div v-if="queue.length && !modalOpen" class="up-summary">
+      <span>{{ queue.length }} {{ queue.length === 1 ? 'cut' : 'cuts' }} queued</span>
+      <button type="button" class="btn btn--sm" @click="modalOpen = true">Review queue</button>
+    </div>
 
-      <div v-for="item in queue" :key="item.id" class="queue__item">
-        <img :src="item.previewUrl" alt="" class="queue__thumb" />
-        <div class="queue__info">
-          <div class="queue__name">{{ item.file.name }}</div>
-          <div class="queue__size">{{ (item.file.size / 1024 / 1024).toFixed(2) }} MB</div>
-          <div class="queue__bar">
-            <span
-              class="queue__fill"
-              :class="item.status"
-              :style="{ transform: `scaleX(${item.progress / 100})` }"
-            />
+    <div v-if="successCount" class="success" role="status">
+      <Check :size="14" />
+      {{ successCount }} {{ successCount === 1 ? 'cut' : 'cuts' }} added to the archive
+    </div>
+
+    <AppModal
+      :open="modalOpen"
+      title="Upload cuts"
+      :kicker="`${queue.length} in queue`"
+      wide
+      @close="closeModal"
+    >
+      <div v-if="activeItem" class="up-grid">
+        <div class="up-preview-col">
+          <div class="up-preview">
+            <img :src="activeItem.previewUrl" :alt="activeItem.file.name" />
           </div>
-          <div class="queue__status">{{ statusLabel(item.status) }}</div>
-          <div v-if="item.error" class="queue__error" role="alert">{{ item.error }}</div>
+          <div class="queue__info">
+            <div class="queue__name">{{ activeItem.file.name }}</div>
+            <div class="queue__size">{{ (activeItem.file.size / 1024 / 1024).toFixed(2) }} MB</div>
+            <div class="queue__bar">
+              <span
+                class="queue__fill"
+                :class="activeItem.status"
+                :style="{ transform: `scaleX(${activeItem.progress / 100})` }"
+              />
+            </div>
+            <div class="queue__status">{{ statusLabel(activeItem.status) }}</div>
+            <div v-if="activeItem.error" class="queue__error" role="alert">{{ activeItem.error }}</div>
+          </div>
+          <button
+            v-if="activeItem.status !== 'uploading'"
+            type="button"
+            class="btn btn--sm btn--ghost btn--danger up-remove"
+            @click="remove(activeItem.id)"
+          >
+            Remove
+          </button>
         </div>
 
         <div class="queue__meta">
           <label class="queue__field">
             <span class="queue__label">Series Name <span class="req">*</span></span>
             <input
-              v-model.trim="item.metadata.seriesName"
+              v-model.trim="activeItem.metadata.seriesName"
               class="field"
               list="series-options"
               placeholder="Pick a series or type a new name"
               autocomplete="off"
+              @input="syncTypeFromSeries(activeItem)"
             />
+          </label>
+
+          <label class="queue__field">
+            <span class="queue__label">Type</span>
+            <select v-model="activeItem.metadata.mediaType" class="field">
+              <option v-for="o in MEDIA_TYPE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
+            </select>
           </label>
 
           <div class="queue__row">
             <label class="queue__field">
               <span class="queue__label">Season <span class="req">*</span></span>
               <input
-                v-model.number="item.metadata.season"
+                v-model.number="activeItem.metadata.season"
                 type="number"
                 min="1"
                 class="field"
@@ -79,7 +110,7 @@
             <label class="queue__field">
               <span class="queue__label">Episode <span class="req">*</span></span>
               <input
-                v-model.number="item.metadata.episodeNumber"
+                v-model.number="activeItem.metadata.episodeNumber"
                 type="number"
                 min="1"
                 class="field"
@@ -90,23 +121,23 @@
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
-            <div class="tags-input" @click="focusTagInput(item.id)">
-              <span v-for="t in tagList(item)" :key="t" class="tag-capsule">
+            <div class="tags-input" @click="focusTagInput(activeItem.id)">
+              <span v-for="t in tagList(activeItem)" :key="t" class="tag-capsule">
                 {{ t }}
                 <button
                   type="button"
                   class="tag-capsule__x"
                   :aria-label="`Remove tag ${t}`"
-                  @click.stop="removeTag(item, t)"
+                  @click.stop="removeTag(activeItem, t)"
                 >×</button>
               </span>
               <input
-                :id="`tag-input-${item.id}`"
-                v-model="tagDrafts[item.id]"
+                :id="`tag-input-${activeItem.id}`"
+                v-model="tagDrafts[activeItem.id]"
                 class="tags-input__field"
                 placeholder="rain, night"
-                @keydown="onTagKeydown(item, $event)"
-                @blur="commitTags(item)"
+                @keydown="onTagKeydown(activeItem, $event)"
+                @blur="commitTags(activeItem)"
               />
             </div>
           </label>
@@ -114,46 +145,62 @@
           <label class="queue__field">
             <span class="queue__label">Timestamp</span>
             <input
-              v-model.trim="item.metadata.timecode"
+              v-model.trim="activeItem.metadata.timecode"
               class="field"
               placeholder="12:34 (optional)"
             />
           </label>
 
-          <p v-if="item.status === 'queued' && missingFields(item).length" class="queue__error">
-            Required: {{ missingFields(item).join(', ') }}
+          <label class="queue__field">
+            <span class="queue__label">Notes <span class="queue__optional">(optional)</span></span>
+            <textarea
+              v-model="activeItem.metadata.notes"
+              class="field"
+              rows="3"
+              placeholder="Anything else about this frame"
+            />
+          </label>
+
+          <p v-if="activeItem.status === 'queued' && missingFields(activeItem).length" class="queue__error">
+            Required: {{ missingFields(activeItem).join(', ') }}
           </p>
         </div>
+      </div>
 
+      <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
         <button
-          v-if="item.status !== 'uploading'"
-          class="btn btn--sm btn--ghost btn--danger queue__remove"
-          @click="remove(item.id)"
+          v-for="item in queue"
+          :key="item.id"
+          type="button"
+          class="up-thumb"
+          :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
+          :aria-pressed="item.id === activeId"
+          :aria-label="`Edit ${item.file.name}`"
+          @click="activeId = item.id"
         >
-          Remove
+          <img :src="item.previewUrl" alt="" />
+          <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
         </button>
       </div>
-    </section>
 
-    <div v-if="queue.length" class="upload__actions">
-      <span v-if="invalidCount" class="upload__hint">
-        Complete the fields marked * for every queued cut.
-      </span>
-      <button class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
-      <button
-        class="btn btn--primary"
-        :disabled="uploading || !pendingCount || invalidCount > 0"
-        @click="startUpload"
-      >
-        <Upload :size="16" />
-        {{ uploading ? 'Uploading' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
-      </button>
-    </div>
-
-    <div v-if="successCount" class="success" role="status">
-      <Check :size="14" />
-      {{ successCount }} {{ successCount === 1 ? 'cut' : 'cuts' }} added to the archive
-    </div>
+      <template #actions>
+        <span v-if="invalidCount" class="upload__hint">
+          Complete the fields marked * for every queued cut.
+        </span>
+        <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
+        <button
+          v-if="pendingCount"
+          type="button"
+          class="btn btn--primary"
+          :disabled="uploading || invalidCount > 0"
+          @click="startUpload"
+        >
+          <Upload :size="16" />
+          {{ uploading ? 'Uploading' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
+        </button>
+        <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
@@ -161,7 +208,14 @@
 import { computed, onMounted, ref } from 'vue'
 import { Upload, Check } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import type { UploadItem, Anime } from '~/services/api/types'
+import type { MediaType, UploadItem, Anime } from '~/services/api/types'
+
+const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
+  { value: 'series', label: 'Series' },
+  { value: 'movie', label: 'Movie' },
+  { value: 'ova', label: 'OVA' },
+  { value: 'ona', label: 'ONA' },
+]
 
 const runtimeConfig = useRuntimeConfig()
 const MAX_UPLOAD_SIZE_MB = Number(runtimeConfig.public.maxUploadSizeMb) || 50
@@ -176,7 +230,10 @@ const selectionError = ref('')
 const animeLoadError = ref('')
 // Uncommitted text per queue item while its tags are being typed.
 const tagDrafts = ref<Record<string, string>>({})
+const modalOpen = ref(false)
+const activeId = ref('')
 const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
+const activeItem = computed(() => queue.value.find((item) => item.id === activeId.value) ?? queue.value[0] ?? null)
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
@@ -217,6 +274,15 @@ const focusTagInput = (id: string) => {
   el?.focus()
 }
 
+// Picking an existing series from the suggestions adopts its stored type;
+// typing a brand-new name keeps whatever the dropdown currently says.
+const syncTypeFromSeries = (item: UploadItem) => {
+  const name = (item.metadata.seriesName ?? '').trim().toLowerCase()
+  if (!name) return
+  const match = animeList.value.find((a) => a.title.toLowerCase() === name)
+  if (match?.mediaType) item.metadata.mediaType = match.mediaType
+}
+
 const missingFields = (item: UploadItem): string[] => {
   const meta = item.metadata
   const missing: string[] = []
@@ -232,6 +298,11 @@ const missingFields = (item: UploadItem): string[] => {
 const invalidCount = computed(
   () => queue.value.filter((item) => item.status === 'queued' && missingFields(item).length).length,
 )
+
+const closeModal = () => {
+  if (uploading.value) return
+  modalOpen.value = false
+}
 
 const pick = () => fileInput.value?.click()
 
@@ -269,7 +340,7 @@ const addFiles = (files: File[]) => {
     selectionError.value = `Skipped ${rejected.join('; ')}.`
   }
 
-  const defaultSeries = animeList.value[0]?.title ?? ''
+  const defaultSeries = animeList.value[0]
   for (const f of accepted) {
     const id = `q${Date.now()}-${Math.random()}`
     const previewUrl = URL.createObjectURL(f)
@@ -280,14 +351,21 @@ const addFiles = (files: File[]) => {
       progress: 0,
       status: 'queued',
       metadata: {
-        seriesName: defaultSeries,
+        seriesName: defaultSeries?.title ?? '',
+        mediaType: defaultSeries?.mediaType ?? 'series',
         season: 1,
         episodeNumber: 1,
         tags: [],
         timecode: '',
+        notes: '',
       },
     })
     tagDrafts.value[id] = ''
+  }
+
+  if (accepted.length) {
+    activeId.value = queue.value.find((item) => item.status === 'queued')?.id ?? activeId.value
+    modalOpen.value = true
   }
 }
 
@@ -296,12 +374,16 @@ const remove = (id: string) => {
   if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
+  if (activeId.value === id) activeId.value = queue.value[0]?.id ?? ''
+  if (!queue.value.length) modalOpen.value = false
 }
 
 const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
   tagDrafts.value = {}
+  activeId.value = ''
+  modalOpen.value = false
 }
 
 const startUpload = async () => {
@@ -329,10 +411,17 @@ const startUpload = async () => {
   } catch {
     /* best-effort refresh; the queue keeps working */
   }
+  const hasError = queue.value.some((item) => item.status === 'error')
+  if (!hasError && successCount.value) {
+    setTimeout(() => {
+      modalOpen.value = false
+    }, 900)
+  }
   // clear done after a short delay
   setTimeout(() => {
     for (const item of queue.value.filter((q) => q.status === 'done')) URL.revokeObjectURL(item.previewUrl)
     queue.value = queue.value.filter((q) => q.status !== 'done')
+    if (!queue.value.length) activeId.value = ''
   }, 1500)
 }
 
@@ -392,27 +481,90 @@ onMounted(async () => {
   font-weight: 500;
   color: var(--text-muted);
 }
-.queue {
+.up-summary {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.queue__item {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 340px auto;
-  gap: 14px;
   align-items: center;
-  padding: 12px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
+  font-size: 13px;
+  color: var(--text-2);
 }
-.queue__thumb {
-  width: 64px;
-  height: 64px;
-  object-fit: cover;
-  border-radius: var(--r-2);
+
+/* Modal body: preview left, entry form right */
+.up-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1fr);
+  gap: 20px;
+}
+.up-preview-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.up-preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
   border: 1px solid var(--line);
+  border-radius: var(--radius-plate);
+  background: var(--elevated);
+}
+.up-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.up-remove {
+  align-self: flex-start;
+}
+.up-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.up-thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  overflow: hidden;
+  cursor: pointer;
+}
+.up-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.up-thumb.is-active {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.up-thumb.is-error {
+  border-color: var(--danger);
+}
+.up-thumb__check {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  background: var(--positive);
+  color: #06110a;
 }
 .queue__info {
   min-width: 0;
@@ -476,7 +628,8 @@ onMounted(async () => {
 .queue__meta {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+  min-width: 0;
 }
 .queue__row {
   display: grid;
@@ -494,12 +647,21 @@ onMounted(async () => {
   line-height: 14px;
   color: var(--text-muted);
 }
+.queue__optional {
+  color: var(--text-muted);
+  font-weight: 400;
+}
 .req {
   color: var(--danger);
 }
 .queue__field .field {
   height: 36px;
   font-size: 12px;
+}
+.queue__field textarea.field {
+  height: auto;
+  padding: 8px 10px;
+  resize: vertical;
 }
 .tags-input {
   display: flex;
@@ -568,12 +730,6 @@ onMounted(async () => {
   color: var(--text);
   background: var(--line-strong);
 }
-.upload__actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
 .upload__hint {
   margin-right: auto;
   font-size: 11px;
@@ -591,34 +747,12 @@ onMounted(async () => {
   color: var(--text-2);
   font-size: 13px;
 }
-@media (max-width: 1180px) {
-  /* Tablet: the 340px metadata column plus the actions no longer fit beside
-     the thumbnail, so the fields take a full-width row of their own. */
-  .queue__item {
-    grid-template-columns: 64px minmax(0, 1fr);
-  }
-  .queue__meta {
-    grid-column: 1 / -1;
-  }
-  .queue__remove {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-}
 @media (max-width: 767px) {
-  .queue__item {
-    grid-template-columns: 56px minmax(0, 1fr);
+  .up-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .queue__thumb {
-    width: 56px;
-    height: 56px;
-  }
-  .queue__meta {
-    grid-column: 1 / -1;
-  }
-  .queue__remove {
-    grid-column: 1 / -1;
-    justify-self: start;
+  .up-preview {
+    aspect-ratio: 16 / 10;
   }
 }
 </style>

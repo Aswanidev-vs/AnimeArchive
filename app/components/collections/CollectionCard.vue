@@ -1,12 +1,14 @@
 <template>
   <article class="shelf">
-    <div class="shelf__cover">
+    <NuxtLink :to="`/collections/${collection.id}`" class="shelf__cover" :aria-label="`Open ${collection.name}`">
       <img v-if="collection.coverUrl" :src="collection.coverUrl" :alt="collection.name" loading="lazy" />
       <div v-else class="shelf__cover-empty"><FolderKanban :size="20" /></div>
       <span class="shelf__code slug">{{ collectionNo(collection.id) }}</span>
-    </div>
+    </NuxtLink>
     <div class="shelf__body">
-      <h3 class="shelf__name">{{ collection.name }}</h3>
+      <h3 class="shelf__name">
+        <NuxtLink :to="`/collections/${collection.id}`">{{ collection.name }}</NuxtLink>
+      </h3>
       <p v-if="collection.description" class="shelf__desc">{{ collection.description }}</p>
       <p class="shelf__count">{{ collection.screenshotIds.length }} cuts</p>
       <div v-if="$slots.actions" class="shelf__actions">

@@ -87,6 +87,7 @@ class TagSerializer(serializers.ModelSerializer):
 class AnimeSerializer(serializers.ModelSerializer):
     id = serializers.SerializerMethodField()
     altTitle = serializers.CharField(source='alt_title', allow_blank=True)
+    mediaType = serializers.CharField(source='media_type')
     description = serializers.CharField(allow_blank=True)
     coverUrl = serializers.SerializerMethodField()
     screenshotCount = serializers.SerializerMethodField()
@@ -97,7 +98,7 @@ class AnimeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Anime
         fields = [
-            'id', 'title', 'altTitle', 'description', 'coverUrl',
+            'id', 'title', 'altTitle', 'mediaType', 'description', 'coverUrl',
             'screenshotCount', 'episodeCount', 'favourite', 'updatedAt', 'createdAt',
         ]
 
@@ -314,6 +315,9 @@ class ImageUploadSerializer(serializers.Serializer):
     # The upload form lets a member type the series; an unknown name creates
     # one so it turns up in the dropdown for the next upload.
     seriesName = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    mediaType = serializers.ChoiceField(
+        choices=Anime.MEDIA_TYPE_CHOICES, required=False, write_only=True,
+    )
     episodeId = serializers.PrimaryKeyRelatedField(
         source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
     )
@@ -339,6 +343,7 @@ class ImageUploadSerializer(serializers.Serializer):
 
     def validate(self, attrs):
         anime = attrs.get('anime')
+        media_type = attrs.pop('mediaType', None)
         series_name = (attrs.pop('seriesName', '') or '').strip()
         season = attrs.pop('season', 1) or 1
         episode = attrs.get('episode')
@@ -349,9 +354,9 @@ class ImageUploadSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {'seriesName': 'Enter a series name.'}
                 )
-            anime = (
-                Anime.objects.filter(title__iexact=series_name).first()
-                or Anime.objects.create(title=series_name)
+            anime = Anime.objects.filter(title__iexact=series_name).first() or Anime.objects.create(
+                title=series_name,
+                media_type=media_type or Anime.SERIES,
             )
             attrs['anime'] = anime
 

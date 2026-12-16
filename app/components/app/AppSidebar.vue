@@ -49,7 +49,7 @@
         <NuxtLink
           v-for="c in collections"
           :key="c.id"
-          to="/collections"
+          :to="`/collections/${c.id}`"
           class="shelf-link"
         >
           <FolderKanban :size="18" />
