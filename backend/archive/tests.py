@@ -30,6 +30,20 @@ def make_png(name='frame.png', size=(1600, 1200)):
     return buffer
 
 
+def make_animated_gif(name='loop.gif', frames=3, size=(40, 30)):
+    """A small multi-frame GIF so animation handling can be exercised."""
+    colours = [(200, 0, 0), (0, 200, 0), (0, 0, 200), (200, 200, 0)]
+    pictures = [PILImage.new('RGB', size, colours[i % len(colours)]) for i in range(frames)]
+    buffer = io.BytesIO()
+    pictures[0].save(
+        buffer, format='GIF', save_all=True, append_images=pictures[1:],
+        duration=100, loop=0,
+    )
+    buffer.seek(0)
+    buffer.name = name
+    return buffer
+
+
 class ArchiveBase(APITestCase):
     """Shared fixtures. Subclasses add the actual test methods."""
 
@@ -448,6 +462,16 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertEqual(record.mime_type, 'image/webp')
         self.assertTrue(record.original.name.endswith('.webp'), record.original.name)
 
+    def test_upload_keeps_every_frame_of_an_animated_image(self):
+        animated = SimpleUploadedFile(
+            'loop.gif', make_animated_gif().getvalue(), content_type='image/gif')
+        res = self.upload_frame(original=animated)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+
+        record = Image.objects.get(pk=res.json()['id'])
+        with PILImage.open(record.original.path) as stored:
+            self.assertEqual(getattr(stored, 'n_frames', 1), 3)
+
     def test_uploaded_series_shows_up_in_anime_list(self):
         res = self.upload_frame(
             animeId=None, seriesName='Brand New Show', season=2, episodeNumber=5,
@@ -676,6 +700,29 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertFalse(
             DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
         self.assertFalse(Image.objects.filter(pk=image_id).exists())
+
+    def test_delete_drive_failure_leaves_the_archive_row_intact(self):
+        from unittest import mock
+
+        from gdrive.models import Screenshot as DriveScreenshot
+        from gdrive.tests.fakes import make_http_error
+
+        payload = self._drive_backed_upload()
+        image_id = payload['id']
+
+        deleted = []
+        fake_service = self._fake_drive_service(
+            deleted, error=make_http_error(500, 'backendError', 'Drive is down'))
+        with mock.patch('gdrive.services.get_drive_service', lambda conn: fake_service):
+            res = self.client.delete(f'/api/screenshots/{image_id}/')
+
+        # A failed Drive deletion must not half-delete the archive entry.
+        self.assertEqual(res.status_code, status.HTTP_502_BAD_GATEWAY, res.content)
+        self.assertTrue(Image.objects.filter(pk=image_id).exists())
+        self.assertTrue(
+            DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
+        self.assertEqual(
+            ImageLocation.objects.filter(image_id=image_id).count(), 1)
 
 
 class MediaTypeUploadTests(ArchiveBase):

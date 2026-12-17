@@ -10,6 +10,7 @@ from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
+from django.db import transaction
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
@@ -60,21 +61,37 @@ def _checksum(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _normalise_frame(source) -> tuple[PILImage.Image, int]:
+    """Copy the current frame to a plain RGB(A) image, plus its delay in ms."""
+    has_alpha = source.mode in ('RGBA', 'LA') or (
+        source.mode == 'P' and 'transparency' in source.info
+    )
+    frame = source.convert('RGBA' if has_alpha else 'RGB')
+    return frame, int(source.info.get('duration') or 0)
+
+
 def _convert_to_storage_format(upload) -> tuple[bytes, str, str, int, int]:
     """Re-encode the upload as AVIF (or WebP) and return its stored form.
 
     Returns ``(payload, mime_type, extension, width, height)``. One canonical
     stored copy keeps every location byte-identical, so the format is decided
-    once here rather than per storage provider.
+    once here rather than per storage provider. Every frame of an animated
+    GIF/APNG/WebP upload is re-encoded so the animation is not silently
+    reduced to its first frame.
     """
     upload.seek(0)
     try:
         with PILImage.open(upload) as source:
             width, height = source.size
-            has_alpha = source.mode in ('RGBA', 'LA') or (
-                source.mode == 'P' and 'transparency' in source.info
-            )
-            frame = source.convert('RGBA' if has_alpha else 'RGB')
+            frame_count = getattr(source, 'n_frames', 1) or 1
+            frames: list[PILImage.Image] = []
+            durations: list[int] = []
+            for index in range(frame_count):
+                source.seek(index)
+                frame, duration = _normalise_frame(source)
+                frames.append(frame)
+                durations.append(duration)
+            loop = source.info.get('loop', 0)
     except (UnidentifiedImageError, OSError) as exc:
         raise serializers.ValidationError(
             {'original': 'That file is not an image the archive can read.'}
@@ -82,12 +99,22 @@ def _convert_to_storage_format(upload) -> tuple[bytes, str, str, int, int]:
     finally:
         upload.seek(0)
 
+    animated = len(frames) > 1
     for image_format, mime_type, extension, options in STORAGE_FORMATS:
         buffer = io.BytesIO()
+        save_options = dict(options)
+        if animated:
+            save_options.update(
+                save_all=True,
+                append_images=frames[1:],
+                duration=durations,
+                loop=loop,
+            )
         try:
-            frame.save(buffer, format=image_format, **options)
-        except (KeyError, OSError, ValueError):
-            # This Pillow build cannot encode the format: try the next one.
+            frames[0].save(buffer, format=image_format, **save_options)
+        except (KeyError, OSError, TypeError, ValueError):
+            # This Pillow build cannot encode the format (or its animation):
+            # try the next one.
             continue
         return buffer.getvalue(), mime_type, extension, width, height
 
@@ -233,26 +260,31 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
 def remove_image(image: Image) -> None:
     """Delete a frame from the archive and from wherever its bytes live.
 
-    Drive-backed copies are deleted from the owning member's Drive (and their
-    gdrive.Screenshot row dropped) before the archive row goes, so neither the
-    shared gallery nor Drive keeps a ghost of a deleted cut. A Drive failure
-    propagates — the row stays put so the member can retry once reconnected.
+    Every Drive copy is removed first, before any database row is touched: a
+    Drive failure part-way through then leaves the archive exactly as it was,
+    and a retry re-runs safely because an already-deleted file is a tolerated
+    404. The local files and all rows (gdrive Screenshot, locations, tags,
+    collection entries, the archive frame) go together in one transaction.
     """
-    drive_locations = [
-        location
-        for location in image.locations.select_related('storage_account')
-        if location.storage_account.provider == StorageAccount.GDRIVE
-    ]
-    for location in drive_locations:
+    drive_shots = []
+    for location in image.locations.select_related('storage_account'):
+        if location.storage_account.provider != StorageAccount.GDRIVE:
+            continue
         drive_shot = (
             DriveScreenshot.objects.filter(google_file_id=location.object_key)
             .select_related('connection')
             .first()
         )
         if drive_shot is not None:
-            drive_services.delete_screenshot(drive_shot)
+            drive_shots.append(drive_shot)
 
-    for field in (image.original, image.thumbnail):
-        if field:
-            field.delete(save=False)
-    image.delete()
+    for drive_shot in drive_shots:
+        drive_services.delete_drive_file(drive_shot)
+
+    with transaction.atomic():
+        for drive_shot in drive_shots:
+            drive_shot.delete()
+        for field in (image.original, image.thumbnail):
+            if field:
+                field.delete(save=False)
+        image.delete()

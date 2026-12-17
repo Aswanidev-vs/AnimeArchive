@@ -509,28 +509,33 @@ def ensure_series_folder(
     if not name:
         return library_id
 
-    try:
-        query = (
-            f"name = '{_escape_drive_query(name)}' and "
-            f"'{library_id}' in parents and "
-            f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
-        )
-        response = service.files().list(
-            q=query, fields='files(id,name)', pageSize=1
-        ).execute()
-        files = response.get('files', []) if isinstance(response, dict) else []
-        if files:
-            return files[0]['id']
-        return service.files().create(
-            body={
-                'name': name,
-                'mimeType': _FOLDER_MIME_TYPE,
-                'parents': [library_id],
-            },
-            fields='id',
-        ).execute()['id']
-    except HttpError as exc:
-        raise map_http_error(exc) from exc
+    # Two uploads for a brand-new series can race: both searches miss, then
+    # both create a folder and the series ends up split across two. Lock the
+    # connection row so the find-or-create runs one upload at a time.
+    with transaction.atomic():
+        GoogleDriveConnection.objects.select_for_update().get(pk=connection.pk)
+        try:
+            query = (
+                f"name = '{_escape_drive_query(name)}' and "
+                f"'{library_id}' in parents and "
+                f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
+            )
+            response = service.files().list(
+                q=query, fields='files(id,name)', pageSize=1
+            ).execute()
+            files = response.get('files', []) if isinstance(response, dict) else []
+            if files:
+                return files[0]['id']
+            return service.files().create(
+                body={
+                    'name': name,
+                    'mimeType': _FOLDER_MIME_TYPE,
+                    'parents': [library_id],
+                },
+                fields='id',
+            ).execute()['id']
+        except HttpError as exc:
+            raise map_http_error(exc) from exc
 
 
 def get_storage_quota(connection, service=None) -> dict:
@@ -673,7 +678,9 @@ def upload_screenshot(
     try:
         # Create the audit row before resolving the folder. Folder discovery
         # can call Drive and fail independently of the actual file upload.
-        library_id = connection.drive_folder_id or ensure_screenshot_library_folder(connection)
+        # The library lookup verifies a saved id and re-discovers the folder
+        # if it was deleted in Drive, so the shortcut is never taken on trust.
+        library_id = ensure_screenshot_library_folder(connection)
         folder_id = ensure_series_folder(
             connection, series_name, library_folder_id=library_id
         )
@@ -755,12 +762,12 @@ def upload_screenshot(
     return shot
 
 
-def delete_screenshot(screenshot) -> None:
-    """Delete a screenshot's Drive file, then its local Screenshot row.
+def delete_drive_file(screenshot) -> None:
+    """Delete a screenshot's file from Drive.
 
     A file Drive already reports as gone (404) is treated as deleted — the
-    goal state holds either way, and dropping the row keeps the gallery from
-    showing a file that no longer exists.
+    goal state holds either way. The local row is left alone so callers can
+    drop it in the same transaction as their own bookkeeping.
     """
     service = get_drive_service(screenshot.connection)
     try:
@@ -768,6 +775,11 @@ def delete_screenshot(screenshot) -> None:
     except HttpError as exc:
         if _http_error_status(exc) != 404:
             raise map_http_error(exc) from exc
+
+
+def delete_screenshot(screenshot) -> None:
+    """Delete a screenshot's Drive file, then its local Screenshot row."""
+    delete_drive_file(screenshot)
     screenshot.delete()
 
 

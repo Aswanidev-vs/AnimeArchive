@@ -332,12 +332,29 @@ class SeriesFolderAndDeleteTests(GDriveTestCase):
         creates = file_create_calls(self.fake)
         self.assertEqual(creates[0]['body'].get('parents'), ['folder-haru'])
 
+    def test_upload_recovers_when_saved_library_folder_is_gone(self):
+        # A stale drive_folder_id (folder deleted in Drive) used to be taken
+        # on trust; the upload must re-discover the library instead.
+        self.conn.drive_folder_id = 'folder-deleted'
+        self.conn.save(update_fields=['drive_folder_id'])
+
+        screenshot = self._upload(series_name='Shadows of Edo')
+
+        self.assertTrue(screenshot.google_file_id)
+        self.conn.refresh_from_db()
+        self.assertNotEqual(self.conn.drive_folder_id, 'folder-deleted')
+        self.assertIn(self.conn.drive_folder_id, self.fake.files_resource.files)
+
     def test_delete_screenshot_removes_drive_file_and_row(self):
         screenshot = self._upload(series_name='Shadows of Edo')
         self.assertIn(screenshot.google_file_id, self.fake.files_resource.files)
 
         services.delete_screenshot(screenshot)
 
+        self.assertEqual(
+            self.fake.files_resource.delete_calls,
+            [{'fileId': screenshot.google_file_id}],
+        )
         self.assertNotIn(screenshot.google_file_id, self.fake.files_resource.files)
         self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
 
