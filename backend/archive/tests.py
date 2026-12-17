@@ -495,6 +495,27 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertFalse(os.path.exists(original_path))
         self.assertFalse(os.path.exists(thumbnail_path))
 
+    def test_missing_local_files_do_not_emit_broken_urls(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        record.thumbnail.storage.delete(record.thumbnail.name)
+        record.original.storage.delete(record.original.name)
+
+        body = self.client.get(f'/api/screenshots/{record.pk}/').json()
+        self.assertEqual(body['thumbUrl'], '')
+        self.assertEqual(body['originalUrl'], '')
+
+    def test_missing_thumbnail_falls_back_to_existing_original(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        record.thumbnail.storage.delete(record.thumbnail.name)
+
+        body = self.client.get(f'/api/screenshots/{record.pk}/').json()
+        self.assertIn('/media/originals/', body['thumbUrl'])
+        self.assertIn('/media/originals/', body['originalUrl'])
+
     def test_upload_without_file_rejected(self):
         res = self.client.post(
             '/api/screenshots/', {'animeId': str(self.edo.pk)}, format='multipart',
@@ -667,6 +688,17 @@ class DriveBackedUploadTests(ArchiveBase):
                 return _Request()
 
         return SimpleNamespace(files=lambda: _Files())
+
+    def test_missing_local_thumbnail_falls_back_to_drive_preview(self):
+        payload = self._drive_backed_upload()
+        image = Image.objects.get(pk=payload['id'])
+        image.thumbnail.storage.delete(image.thumbnail.name)
+
+        body = self.client.get(f'/api/screenshots/{image.pk}/').json()
+        self.assertNotIn('/media/', body['thumbUrl'])
+        self.assertIn('/api/drive/files/drive-del-1/preview/?exp=', body['thumbUrl'])
+        self.assertIn('/api/drive/files/drive-del-1/preview/?exp=', body['originalUrl'])
+        self.assertEqual(body['storage'], 'drive')
 
     def test_delete_removes_drive_file_and_drive_row(self):
         from unittest import mock

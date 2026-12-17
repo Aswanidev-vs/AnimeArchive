@@ -23,6 +23,25 @@ def public_user_id(user: User | None) -> str:
     return profile.public_id if profile else str(user.pk)
 
 
+def existing_file_url(field, request=None) -> str:
+    """Absolute URL for a local storage field only when its file actually exists.
+
+    Metadata lives in shared Neon while MEDIA_ROOT is per-instance, so a
+    thumbnail/original written by another member's machine (or a deleted
+    volume) can be missing here; callers fall back instead of emitting a URL
+    that renders as a broken image.
+    """
+    if not field or not field.name:
+        return ''
+    try:
+        if not field.storage.exists(field.name):
+            return ''
+    except (OSError, ValueError):
+        return ''
+    url = field.url
+    return request.build_absolute_uri(url) if request else url
+
+
 class JSONOrListField(serializers.Field):
     """Accepts `["a","b"]`, a JSON-encoded array, or repeated form fields."""
 
@@ -106,10 +125,14 @@ class AnimeSerializer(serializers.ModelSerializer):
         return str(obj.pk)
 
     def get_coverUrl(self, obj):
-        if obj.cover_image is not None and obj.cover_image.thumbnail:
+        if obj.cover_image is not None:
             request = self.context.get('request')
-            url = obj.cover_image.thumbnail.url
-            return request.build_absolute_uri(url) if request else url
+            url = existing_file_url(obj.cover_image.thumbnail, request)
+            if url:
+                return url
+            fallback = ImageSerializer(obj.cover_image, context=self.context).data.get('thumbUrl', '')
+            if fallback:
+                return fallback
         return obj.cover_url or ''
 
     def get_screenshotCount(self, obj):
@@ -196,11 +219,7 @@ class ImageSerializer(serializers.ModelSerializer):
         return [tag.name for tag in obj.tags.all()]
 
     def _file_url(self, field):
-        if not field:
-            return ''
-        request = self.context.get('request')
-        url = field.url
-        return request.build_absolute_uri(url) if request else url
+        return existing_file_url(field, self.context.get('request'))
 
     def _drive_preview_url(self, obj, location_type):
         """Signed preview URL for Drive-backed frames (see gdrive preview view)."""
@@ -218,10 +237,11 @@ class ImageSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(path) if request else path
 
     def get_thumbUrl(self, obj):
-        # Drive-backed frames have no thumbnail file: preview the original
-        # (browser downscales) rather than a raw thumb with no gallery row.
+        # Prefer the local derived thumbnail when it exists on this instance;
+        # otherwise fall back to the original (local or signed Drive preview).
         return (
             self._file_url(obj.thumbnail)
+            or self._file_url(obj.original)
             or self._drive_preview_url(obj, ImageLocation.ORIGINAL)
             or self._drive_preview_url(obj, ImageLocation.THUMBNAIL)
             or obj.thumb_url
@@ -259,10 +279,14 @@ class CollectionSerializer(serializers.ModelSerializer):
         return str(obj.pk)
 
     def get_coverUrl(self, obj):
-        if obj.cover_image is not None and obj.cover_image.thumbnail:
+        if obj.cover_image is not None:
             request = self.context.get('request')
-            url = obj.cover_image.thumbnail.url
-            return request.build_absolute_uri(url) if request else url
+            url = existing_file_url(obj.cover_image.thumbnail, request)
+            if url:
+                return url
+            fallback = ImageSerializer(obj.cover_image, context=self.context).data.get('thumbUrl', '')
+            if fallback:
+                return fallback
         return obj.cover_url or ''
 
     def get_screenshotIds(self, obj):
