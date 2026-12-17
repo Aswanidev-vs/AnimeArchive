@@ -209,16 +209,31 @@
       <div class="edit-form">
         <label class="edit-field">
           <span class="edit-label">Title</span>
-          <input v-model="editForm.title" class="field" maxlength="255" placeholder="Untitled" />
+          <input v-model="editForm.title" class="field" maxlength="255" placeholder="Name this cut" />
         </label>
-        <div class="edit-row">
+        <SeriesAutocomplete
+          :key="`edit-series-${editTargetId}`"
+          :item-id="`edit-${editTargetId}`"
+          :model-value="editForm.seriesName"
+          @update:model-value="onEditSeriesInput"
+          @select="onEditSeriesSelect"
+        />
+        <div class="edit-row edit-row--three">
           <label class="edit-field">
-            <span class="edit-label">Scene title</span>
-            <input v-model="editForm.sceneTitle" class="field" maxlength="255" placeholder="Optional" />
+            <span class="edit-label">Type</span>
+            <select v-model="editForm.mediaType" class="field">
+              <option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </label>
           <label class="edit-field">
-            <span class="edit-label">Timestamp</span>
-            <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34" />
+            <span class="edit-label">Season</span>
+            <input v-model.number="editForm.season" class="field" type="number" min="1" />
+          </label>
+          <label class="edit-field">
+            <span class="edit-label">Episode</span>
+            <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" />
           </label>
         </div>
         <label class="edit-field">
@@ -226,13 +241,23 @@
           <input v-model="editForm.tags" class="field" placeholder="rain, night" />
           <span class="edit-hint">Separate tags with commas.</span>
         </label>
+        <div class="edit-row">
+          <label class="edit-field">
+            <span class="edit-label">Timestamp</span>
+            <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34 (optional)" />
+          </label>
+          <label class="edit-field">
+            <span class="edit-label">Scene title</span>
+            <input v-model="editForm.sceneTitle" class="field" maxlength="255" placeholder="Optional" />
+          </label>
+        </div>
         <label class="edit-field">
           <span class="edit-label">Characters</span>
           <input v-model="editForm.characters" class="field" placeholder="Ren, Yuki" />
           <span class="edit-hint">Separate characters with commas.</span>
         </label>
         <label class="edit-field">
-          <span class="edit-label">Notes</span>
+          <span class="edit-label">Notes <span class="edit-optional">(optional)</span></span>
           <textarea v-model="editForm.notes" class="field" rows="3" placeholder="Anything else about this frame" />
         </label>
         <p v-if="editError" class="edit-error" role="alert">{{ editError }}</p>
@@ -265,7 +290,9 @@ import {
   Pencil,
 } from '@lucide/vue'
 import AppModal from '~/components/ui/AppModal.vue'
-import type { Screenshot, Collection } from '~/services/api/types'
+import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
+import type { MediaType, Screenshot, Collection } from '~/services/api/types'
+import type { AnimeSeriesSuggestion } from '~/services/anilist'
 import { api } from '~/services/api/client'
 import {
   invalidateCollectionData,
@@ -286,7 +313,14 @@ if (index.value < 0) index.value = 0
 const zoom = ref(1)
 const root = ref<HTMLElement | null>(null)
 const queryClient = useQueryClient()
-const { seriesName, seriesAlt } = useAnimeIndex()
+const { seriesName, seriesAlt, find, anime: animeIndex } = useAnimeIndex()
+
+const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
+  { value: 'series', label: 'Series' },
+  { value: 'movie', label: 'Movie' },
+  { value: 'ova', label: 'OVA' },
+  { value: 'ona', label: 'ONA' },
+]
 
 // Ids deleted in this session: filtered out immediately so the booth never
 // shows a cut the owner just removed, even before the parent list catches up.
@@ -353,12 +387,56 @@ const editError = ref('')
 const editTargetId = ref('')
 const editForm = reactive({
   title: '',
+  seriesName: '',
+  mediaType: 'series' as MediaType,
+  season: 1,
+  episodeNumber: 1,
+  coverUrl: undefined as string | undefined,
   sceneTitle: '',
   timecode: '',
   tags: '',
   characters: '',
   notes: '',
 })
+
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
+  const titles = new Set(
+    [
+      suggestion.title,
+      suggestion.english,
+      suggestion.romaji,
+      suggestion.native,
+      ...suggestion.synonyms,
+    ]
+      .map(normalizeSeriesTitle)
+      .filter(Boolean),
+  )
+  return animeIndex.value.find((item) => {
+    if (titles.has(normalizeSeriesTitle(item.title))) return true
+    return Boolean(item.altTitle && titles.has(normalizeSeriesTitle(item.altTitle)))
+  })
+}
+
+const onEditSeriesInput = (value: string) => {
+  editForm.seriesName = value
+  editForm.coverUrl = undefined
+  const match = animeIndex.value.find(
+    (item) =>
+      normalizeSeriesTitle(item.title) === normalizeSeriesTitle(value) ||
+      Boolean(item.altTitle && normalizeSeriesTitle(item.altTitle) === normalizeSeriesTitle(value)),
+  )
+  if (match?.mediaType) editForm.mediaType = match.mediaType
+}
+
+const onEditSeriesSelect = (suggestion: AnimeSeriesSuggestion) => {
+  const existing = archiveSeriesForSuggestion(suggestion)
+  editForm.seriesName = existing?.title ?? suggestion.title
+  editForm.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
+  if (existing?.mediaType) editForm.mediaType = existing.mediaType
+  else if (suggestion.mediaType) editForm.mediaType = suggestion.mediaType
+}
 
 const splitMetadataList = (value: string): string[] => {
   const seen = new Set<string>()
@@ -379,7 +457,13 @@ const openEdit = () => {
   editError.value = ''
   confirmingDelete.value = false
   editTargetId.value = current.value.id
+  const series = find(current.value.animeId)
   editForm.title = current.value.title ?? ''
+  editForm.seriesName = series?.title ?? ''
+  editForm.mediaType = series?.mediaType ?? 'series'
+  editForm.season = current.value.season ?? 1
+  editForm.episodeNumber = current.value.episodeNumber ?? 1
+  editForm.coverUrl = undefined
   editForm.sceneTitle = current.value.sceneTitle ?? ''
   editForm.timecode = current.value.timecode ?? ''
   editForm.tags = (current.value.tags ?? []).join(', ')
@@ -403,12 +487,32 @@ const closeEdit = () => {
 
 const saveEdit = async () => {
   if (saving.value) return
+  const seriesTitle = editForm.seriesName.trim()
+  const season = Number(editForm.season)
+  const episodeNumber = Number(editForm.episodeNumber)
+  if (!seriesTitle) {
+    editError.value = 'Enter a series name.'
+    return
+  }
+  if (!Number.isInteger(season) || season < 1) {
+    editError.value = 'Season must be a positive number.'
+    return
+  }
+  if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
+    editError.value = 'Episode must be a positive number.'
+    return
+  }
   saving.value = true
   editError.value = ''
   const id = editTargetId.value || current.value.id
   try {
     const updated = await api.updateScreenshot(id, {
       title: editForm.title.trim(),
+      seriesName: seriesTitle,
+      mediaType: editForm.mediaType,
+      season,
+      episodeNumber,
+      coverUrl: editForm.coverUrl,
       sceneTitle: editForm.sceneTitle.trim(),
       timecode: editForm.timecode.trim(),
       tags: splitMetadataList(editForm.tags),
@@ -423,7 +527,7 @@ const saveEdit = async () => {
     if (target) Object.assign(target, updated)
     editing.value = false
     relockBodyAfterModal()
-    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    await invalidateScreenshotData(queryClient)
   } catch (error) {
     editError.value = errorMessage(error, 'Could not save these changes.')
   } finally {
@@ -782,6 +886,9 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) 120px;
   gap: 10px;
 }
+.edit-row--three {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
+}
 .edit-field {
   display: flex;
   flex-direction: column;
@@ -799,13 +906,19 @@ onUnmounted(() => {
   line-height: 15px;
   color: var(--text-muted);
 }
+.edit-optional {
+  font-weight: 400;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
 .edit-error {
   font-size: 12px;
   line-height: 17px;
   color: var(--danger);
 }
 @media (max-width: 520px) {
-  .edit-row {
+  .edit-row,
+  .edit-row--three {
     grid-template-columns: minmax(0, 1fr);
   }
 }

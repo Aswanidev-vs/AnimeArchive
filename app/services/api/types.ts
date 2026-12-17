@@ -39,6 +39,8 @@ export interface Screenshot {
   id: string
   animeId: string
   episodeId?: string
+  season?: number | null
+  episodeNumber?: number | null
   title?: string
   sceneTitle?: string
   characters: string[]
@@ -55,6 +57,24 @@ export interface Screenshot {
   viewedAt?: string
   width?: number
   height?: number
+}
+
+export interface ScreenshotUpdate {
+  title?: string
+  sceneTitle?: string
+  notes?: string
+  description?: string
+  timecode?: string
+  favourite?: boolean
+  animeId?: string
+  episodeId?: string | null
+  seriesName?: string
+  mediaType?: MediaType
+  season?: number
+  episodeNumber?: number
+  coverUrl?: string
+  characters?: string[] | string
+  tags?: string[] | string
 }
 
 export interface ScreenshotFilters {

@@ -8,18 +8,25 @@ page's tools and are the only additions beyond that contract.
 import json
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from archive.importer import ArchiveImportError, import_archive
-from archive.ingest import default_uploader, ingest_image, remove_image
+from archive.ingest import (
+    default_uploader,
+    ingest_image,
+    prune_empty_parents,
+    remove_image,
+)
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
 from archive.serializers import (
     AnimeSerializer,
@@ -141,12 +148,93 @@ class ImageViewSet(viewsets.ModelViewSet):
 
         data = dict(serializer.validated_data)
         tag_names = data.pop('tags', None)
-        for field, value in data.items():
-            setattr(image, field, value)
-        image.save()
+        series_name_raw = data.pop('seriesName', None)
+        media_type = data.pop('mediaType', None)
+        cover_url = (data.pop('cover_url', None) or '').strip()
+        season_in = data.pop('season', None)
+        episode_number_in = data.pop('episodeNumber', None)
 
-        if tag_names is not None:
-            image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+        old_anime_id = image.anime_id
+        old_episode_id = image.episode_id
+        base_episode = image.episode
+        explicit_anime = data.pop('anime', None)
+        has_episode_key = 'episode' in data
+        explicit_episode = data.pop('episode', None) if has_episode_key else None
+
+        with transaction.atomic():
+            target_anime = explicit_anime or image.anime
+            if series_name_raw is not None:
+                series_name = series_name_raw.strip()
+                if not series_name:
+                    raise ValidationError({'seriesName': 'Enter a series name.'})
+                target_anime = (
+                    Anime.objects.filter(title__iexact=series_name).first()
+                    or Anime.objects.filter(alt_title__iexact=series_name).first()
+                )
+                if target_anime is None:
+                    target_anime = Anime.objects.create(
+                        title=series_name,
+                        media_type=media_type or Anime.SERIES,
+                        cover_url=cover_url or '',
+                    )
+                elif media_type and target_anime.media_type != media_type:
+                    target_anime.media_type = media_type
+                    target_anime.save(update_fields=['media_type'])
+                if cover_url and not target_anime.cover_url:
+                    target_anime.cover_url = cover_url
+                    target_anime.save(update_fields=['cover_url'])
+            else:
+                if media_type and target_anime.media_type != media_type:
+                    target_anime.media_type = media_type
+                    target_anime.save(update_fields=['media_type'])
+                if cover_url and not target_anime.cover_url:
+                    target_anime.cover_url = cover_url
+                    target_anime.save(update_fields=['cover_url'])
+
+            if explicit_episode is not None and explicit_episode.anime_id != target_anime.pk:
+                raise ValidationError(
+                    {'episodeId': 'That episode belongs to a different series.'}
+                )
+
+            if not has_episode_key:
+                if season_in is not None or episode_number_in is not None or target_anime.pk != old_anime_id:
+                    season = (
+                        season_in
+                        if season_in is not None
+                        else (base_episode.season if base_episode else 1)
+                    )
+                    number = (
+                        episode_number_in
+                        if episode_number_in is not None
+                        else (base_episode.number if base_episode else None)
+                    )
+                    if number is None:
+                        if season_in is None and episode_number_in is None:
+                            data['episode'] = None
+                        else:
+                            raise ValidationError(
+                                {'episodeNumber': 'Enter an episode number.'}
+                            )
+                    else:
+                        episode, _created = Episode.objects.get_or_create(
+                            anime=target_anime,
+                            season=season,
+                            number=number,
+                        )
+                        data['episode'] = episode
+            else:
+                data['episode'] = explicit_episode
+
+            data['anime'] = target_anime
+            for field, value in data.items():
+                setattr(image, field, value)
+            image.save()
+
+            if tag_names is not None:
+                image.tags.set(
+                    [Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()]
+                )
+            prune_empty_parents(old_anime_id, old_episode_id)
 
         return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
 

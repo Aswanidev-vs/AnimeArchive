@@ -273,6 +273,14 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     return image
 
 
+def prune_empty_parents(anime_id, episode_id) -> None:
+    """Delete an episode or series once its last cut has moved/deleted away."""
+    if episode_id is not None and not Image.objects.filter(episode_id=episode_id).exists():
+        Episode.objects.filter(pk=episode_id).delete()
+    if anime_id is not None and not Image.objects.filter(anime_id=anime_id).exists():
+        Anime.objects.filter(pk=anime_id).delete()
+
+
 def remove_image(image: Image) -> None:
     """Delete a frame from the archive and from wherever its bytes live.
 
@@ -310,7 +318,4 @@ def remove_image(image: Image) -> None:
 
         # Uploading creates missing series/episodes implicitly, so once their
         # last cut is gone those rows would otherwise linger as empty shells.
-        if episode_id is not None and not Image.objects.filter(episode_id=episode_id).exists():
-            Episode.objects.filter(pk=episode_id).delete()
-        if anime_id is not None and not Image.objects.filter(anime_id=anime_id).exists():
-            Anime.objects.filter(pk=anime_id).delete()
+        prune_empty_parents(anime_id, episode_id)
