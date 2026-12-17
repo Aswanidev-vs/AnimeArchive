@@ -11,8 +11,9 @@
         type="text"
         role="combobox"
         aria-autocomplete="list"
+        aria-required="true"
         :aria-expanded="panelVisible"
-        :aria-controls="listboxId"
+        :aria-controls="panelVisible && results.length ? listboxId : undefined"
         :aria-activedescendant="activeOptionId"
         :aria-busy="loading"
         placeholder="Search AniList or type any name"
@@ -28,27 +29,14 @@
       <Search v-else :size="14" class="series-field__icon" aria-hidden="true" />
     </div>
 
-    <ul
-      v-if="panelVisible"
-      :id="listboxId"
-      class="series-menu"
-      role="listbox"
-      aria-label="AniList series suggestions"
-    >
-      <li v-if="query.length < MIN_QUERY_LENGTH" class="series-menu__state">
-        Keep typing to search AniList — or use any custom name.
-      </li>
-      <li v-else-if="loading" class="series-menu__state">
-        <LoaderCircle :size="12" class="series-field__spinner" aria-hidden="true" />
-        Searching AniList…
-      </li>
-      <li v-else-if="error" class="series-menu__state series-menu__state--error">
-        {{ error }}
-      </li>
-      <li v-else-if="!results.length" class="series-menu__state">
-        No AniList matches for “{{ query }}”. You can still use this name.
-      </li>
-      <template v-else>
+    <div v-if="panelVisible" class="series-menu">
+      <ul
+        v-if="results.length"
+        :id="listboxId"
+        class="series-menu__list"
+        role="listbox"
+        aria-label="AniList series suggestions"
+      >
         <li
           v-for="(item, index) in results"
           :id="optionId(index)"
@@ -70,8 +58,21 @@
             <span v-if="metaText(item)" class="series-opt__meta">{{ metaText(item) }}</span>
           </span>
         </li>
-      </template>
-    </ul>
+      </ul>
+      <p v-else-if="query.length < MIN_QUERY_LENGTH" class="series-menu__state">
+        Keep typing to search AniList — or use any custom name.
+      </p>
+      <p v-else-if="loading" class="series-menu__state">
+        <LoaderCircle :size="12" class="series-field__spinner" aria-hidden="true" />
+        Searching AniList…
+      </p>
+      <p v-else-if="error" class="series-menu__state series-menu__state--error">
+        {{ error }}
+      </p>
+      <p v-else class="series-menu__state">
+        No AniList matches for “{{ query }}”. You can still use this name.
+      </p>
+    </div>
 
     <p class="sr-only" role="status" aria-live="polite">{{ statusMessage }}</p>
   </div>
@@ -377,20 +378,27 @@ onBeforeUnmount(() => {
   left: 0;
   right: 0;
   z-index: 10;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
   max-height: min(280px, 50vh);
   overflow-y: auto;
+  padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-field);
   background: var(--surface);
   box-shadow: var(--shadow-lg);
 }
+.series-menu__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
 .series-menu__state {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin: 0;
   padding: 8px 9px;
   font-size: 11px;
   line-height: 15px;
@@ -441,7 +449,7 @@ onBeforeUnmount(() => {
   background: var(--elevated);
   color: var(--text-2);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 14px;
   letter-spacing: 0.02em;
   text-transform: uppercase;
