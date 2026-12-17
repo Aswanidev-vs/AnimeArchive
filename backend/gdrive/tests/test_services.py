@@ -279,3 +279,73 @@ class ServiceUploadAndSyncTests(GDriveTestCase):
         self.assertGreaterEqual(record.files_updated, 2)
         self.assertTrue(
             DriveSyncRecord.objects.filter(pk=record.pk, status='completed').exists())
+
+
+class SeriesFolderAndDeleteTests(GDriveTestCase):
+    """Per-series subfolders under ScreenshotLibrary, and Drive deletion."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = self.make_service(folder_ids=['folder-haru'])
+        self.patch_drive_service(self.fake)
+        self.patch_credentials()
+        self.conn = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-haru', access='ya29.haru',
+        )
+        self.png_bytes = make_png_bytes()
+
+    def _upload(self, series_name=''):
+        upload = SimpleUploadedFile('frame.png', self.png_bytes, content_type='image/png')
+        return services.upload_screenshot(
+            self.conn, self.haruki, upload, 'frame.png', 'image/png',
+            series_name=series_name,
+        )
+
+    def test_upload_creates_series_subfolder_under_screenshot_library(self):
+        self._upload(series_name='Shadows of Edo')
+
+        folder_ids = [
+            entry['id'] for entry in self.fake.files_resource.files.values()
+            if entry.get('name') == 'Shadows of Edo'
+        ]
+        self.assertEqual(len(folder_ids), 1)
+        series_folder = self.fake.files_resource.files[folder_ids[0]]
+        self.assertEqual(series_folder.get('parents'), ['folder-haru'])
+
+        creates = file_create_calls(self.fake)
+        file_creates = [c for c in creates if c['body'].get('parents') != ['folder-haru']]
+        self.assertEqual(file_creates[0]['body'].get('parents'), [folder_ids[0]])
+
+    def test_series_subfolder_is_reused_for_the_next_upload(self):
+        self._upload(series_name='Shadows of Edo')
+        self._upload(series_name='Shadows of Edo')
+
+        folders = [
+            entry for entry in self.fake.files_resource.files.values()
+            if entry.get('name') == 'Shadows of Edo'
+        ]
+        self.assertEqual(len(folders), 1)
+
+    def test_upload_without_series_name_lands_in_the_library_root(self):
+        self._upload(series_name='')
+        creates = file_create_calls(self.fake)
+        self.assertEqual(creates[0]['body'].get('parents'), ['folder-haru'])
+
+    def test_delete_screenshot_removes_drive_file_and_row(self):
+        screenshot = self._upload(series_name='Shadows of Edo')
+        self.assertIn(screenshot.google_file_id, self.fake.files_resource.files)
+
+        services.delete_screenshot(screenshot)
+
+        self.assertNotIn(screenshot.google_file_id, self.fake.files_resource.files)
+        self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
+
+    def test_delete_screenshot_tolerates_missing_drive_file(self):
+        screenshot = self._upload(series_name='Shadows of Edo')
+        self.fake.files_resource.files.pop(screenshot.google_file_id)
+
+        services.delete_screenshot(screenshot)
+
+        self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
+

@@ -606,6 +606,12 @@ class FakeFilesResource:
             entry.update({k: v for k, v in body.items() if k != 'id'})
         return FakeHttpRequest(self._public(entry))
 
+    def delete(self, fileId=None, **kwargs):
+        self.get_calls.append({'delete': fileId})
+        if self.files.pop(fileId, None) is None:
+            return FakeHttpRequest(error=make_http_error(404, 'notFound', 'File not found'))
+        return FakeHttpRequest({})
+
 
 class FakeAboutResource:
     def __init__(self, quota=None):

@@ -6,7 +6,13 @@
       :description="`${items.length} kept cuts`"
     />
     <GalleryGrid :items="items" :loading="loading" mode="masonry" :selected="new Set()" @open="openViewer" />
-    <ImageViewer v-if="viewerOpen" :items="items" :start-id="viewerStart" @close="viewerOpen = false" />
+    <ImageViewer
+      v-if="viewerOpen"
+      :items="items"
+      :start-id="viewerStart"
+      @close="viewerOpen = false"
+      @deleted="onDeleted"
+    />
   </div>
 </template>
 
@@ -22,6 +28,10 @@ const viewerStart = ref('')
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
+}
+const onDeleted = (id: string) => {
+  items.value = items.value.filter((s) => s.id !== id)
+  if (!items.value.length) viewerOpen.value = false
 }
 onMounted(async () => {
   items.value = await api.listScreenshots({ favourite: true })

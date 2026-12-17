@@ -12,7 +12,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from archive.ingest import default_uploader, ingest_image
+from archive.ingest import default_uploader, ingest_image, remove_image
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
 from archive.serializers import (
     AnimeSerializer,
@@ -142,10 +142,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         return self.partial_update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
-        for field in (instance.original, instance.thumbnail):
-            if field:
-                field.delete(save=False)
-        instance.delete()
+        remove_image(instance)
 
     @action(detail=True, methods=['post'])
     def toggle_favourite(self, request, pk=None):

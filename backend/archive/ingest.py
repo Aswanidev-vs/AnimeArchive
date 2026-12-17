@@ -6,6 +6,7 @@ The bytes land on the configured storage; the database records the location as a
 
 import hashlib
 import io
+from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
@@ -16,11 +17,22 @@ from rest_framework import serializers
 from archive.models import Image, Profile, Tag
 from gdrive import services as drive_services
 from gdrive.exceptions import GoogleReauthRequired
+from gdrive.models import Screenshot as DriveScreenshot
 from storage.models import ImageLocation, StorageAccount
 
 THUMBNAIL_MAX_EDGE = 1200
 THUMBNAIL_QUALITY = 82
 ALLOWED_MIME_PREFIX = 'image/'
+
+AVIF_QUALITY = 55
+WEBP_QUALITY = 82
+
+# Stored format preference: AVIF, with WebP as the fallback for builds whose
+# Pillow cannot encode AVIF. Each entry is (Pillow format, mime, ext, options).
+STORAGE_FORMATS = (
+    ('AVIF', 'image/avif', '.avif', {'quality': AVIF_QUALITY}),
+    ('WEBP', 'image/webp', '.webp', {'quality': WEBP_QUALITY, 'method': 4}),
+)
 
 
 def default_uploader() -> User | None:
@@ -44,25 +56,44 @@ def local_account() -> StorageAccount:
     return account
 
 
-def _checksum(upload) -> str:
-    digest = hashlib.sha256()
-    for chunk in upload.chunks():
-        digest.update(chunk)
+def _checksum(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _convert_to_storage_format(upload) -> tuple[bytes, str, str, int, int]:
+    """Re-encode the upload as AVIF (or WebP) and return its stored form.
+
+    Returns ``(payload, mime_type, extension, width, height)``. One canonical
+    stored copy keeps every location byte-identical, so the format is decided
+    once here rather than per storage provider.
+    """
     upload.seek(0)
-    return digest.hexdigest()
-
-
-def _read_dimensions(upload) -> tuple[int, int]:
     try:
-        with PILImage.open(upload) as probe:
-            width, height = probe.size
+        with PILImage.open(upload) as source:
+            width, height = source.size
+            has_alpha = source.mode in ('RGBA', 'LA') or (
+                source.mode == 'P' and 'transparency' in source.info
+            )
+            frame = source.convert('RGBA' if has_alpha else 'RGB')
     except (UnidentifiedImageError, OSError) as exc:
         raise serializers.ValidationError(
             {'original': 'That file is not an image the archive can read.'}
         ) from exc
     finally:
         upload.seek(0)
-    return width, height
+
+    for image_format, mime_type, extension, options in STORAGE_FORMATS:
+        buffer = io.BytesIO()
+        try:
+            frame.save(buffer, format=image_format, **options)
+        except (KeyError, OSError, ValueError):
+            # This Pillow build cannot encode the format: try the next one.
+            continue
+        return buffer.getvalue(), mime_type, extension, width, height
+
+    raise serializers.ValidationError(
+        {'original': 'The image could not be converted for storage.'}
+    )
 
 
 def _build_thumbnail(upload) -> ContentFile:
@@ -121,9 +152,10 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             {'original': f'Expected an image, received {content_type or "unknown"}.'}
         )
 
-    checksum = _checksum(upload)
-    width, height = _read_dimensions(upload)
+    payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
+    checksum = _checksum(payload)
     thumbnail = _build_thumbnail(upload)
+    stored_name = f'{Path(upload.name or "frame").stem or "frame"}{extension}'
 
     connection = _drive_connection_for(uploader)
 
@@ -133,14 +165,14 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         uploaded_by=uploader,
         width=width,
         height=height,
-        mime_type=content_type,
-        file_size=upload.size,
+        mime_type=mime_type,
+        file_size=len(payload),
         checksum_sha256=checksum,
         upload_status=Image.UPLOAD_READY,
     )
 
     if connection is None:
-        image.original.save(upload.name or 'original', upload, save=False)
+        image.original.save(stored_name, ContentFile(payload), save=False)
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
         image.save()
 
@@ -162,20 +194,21 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
                 },
             )
     else:
-        # Bytes go to the uploader's own Drive; the archive row keeps only
-        # metadata plus locations pointing at the Drive file ids. Upload
-        # before saving the row so a Drive failure leaves no phantom frame.
-        upload.seek(0)
+        # Bytes go to the uploader's own Drive, inside ScreenshotLibrary/<series>;
+        # the archive row keeps only metadata plus locations pointing at the
+        # Drive file ids. Upload before saving the row so a Drive failure
+        # leaves no phantom frame.
         drive_shot = drive_services.upload_screenshot(
             connection,
             uploader,
-            upload,
-            upload.name or 'original',
-            content_type,
+            ContentFile(payload, name=stored_name),
+            stored_name,
+            mime_type,
             description=str(
                 validated_data.get('description') or validated_data.get('notes') or ''
             ),
             tags=','.join(tag_names),
+            series_name=image.anime.title,
         )
         # No separate thumbnail file in Drive: the serializer points thumb
         # URLs at the original's signed preview and the browser downscales.
@@ -195,3 +228,31 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
 
     return image
+
+
+def remove_image(image: Image) -> None:
+    """Delete a frame from the archive and from wherever its bytes live.
+
+    Drive-backed copies are deleted from the owning member's Drive (and their
+    gdrive.Screenshot row dropped) before the archive row goes, so neither the
+    shared gallery nor Drive keeps a ghost of a deleted cut. A Drive failure
+    propagates — the row stays put so the member can retry once reconnected.
+    """
+    drive_locations = [
+        location
+        for location in image.locations.select_related('storage_account')
+        if location.storage_account.provider == StorageAccount.GDRIVE
+    ]
+    for location in drive_locations:
+        drive_shot = (
+            DriveScreenshot.objects.filter(google_file_id=location.object_key)
+            .select_related('connection')
+            .first()
+        )
+        if drive_shot is not None:
+            drive_services.delete_screenshot(drive_shot)
+
+    for field in (image.original, image.thumbnail):
+        if field:
+            field.delete(save=False)
+    image.delete()

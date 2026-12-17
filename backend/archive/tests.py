@@ -418,6 +418,43 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertIn('seriesName', res.json())
         self.assertEqual(Image.objects.filter(title='Smoke Frame').count(), 0)
 
+    def test_upload_converts_the_original_to_avif(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        self.assertEqual(record.mime_type, 'image/avif')
+        self.assertTrue(record.original.name.endswith('.avif'), record.original.name)
+        # The stored bytes are what the checksum describes, so it is the
+        # converted payload — not the uploaded PNG — that is verified.
+        stored = record.original.read()
+        self.assertEqual(len(record.checksum_sha256), 64)
+        self.assertEqual(record.file_size, len(stored))
+        self.assertEqual(record.width, 1600)
+        self.assertEqual(record.height, 1200)
+
+    def test_upload_falls_back_to_webp_when_avif_unavailable(self):
+        from unittest import mock
+
+        from archive import ingest
+
+        only_webp = (ingest.STORAGE_FORMATS[1],)
+        with mock.patch.object(ingest, 'STORAGE_FORMATS', only_webp):
+            res = self.upload_frame()
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        self.assertEqual(record.mime_type, 'image/webp')
+        self.assertTrue(record.original.name.endswith('.webp'), record.original.name)
+
+    def test_uploaded_series_shows_up_in_anime_list(self):
+        res = self.upload_frame(
+            animeId=None, seriesName='Brand New Show', season=2, episodeNumber=5,
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+
+        titles = [row['title'] for row in self.get_list('/api/anime/')]
+        self.assertIn('Brand New Show', titles)
+
     def test_delete_removes_files_from_disk(self):
         res = self.upload_frame()
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
@@ -503,12 +540,13 @@ class DriveBackedUploadTests(ArchiveBase):
 
         uploaded = []
 
-        def fake_upload(connection, user, file_obj, filename, mime_type, description='', tags=''):
-            uploaded.append((connection, filename, mime_type))
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            uploaded.append((connection, filename, mime_type, series_name))
             DriveScreenshot.objects.create(
                 connection=connection, uploaded_by=user,
-                google_file_id='drive-file-1', filename='frame.png',
-                mime_type='image/png', status='available',
+                google_file_id='drive-file-1', filename=filename,
+                mime_type=mime_type, status='available',
             )
             return SimpleNamespace(google_file_id='drive-file-1')
 
@@ -521,6 +559,10 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
         self.assertEqual(len(uploaded), 1)
         self.assertEqual(uploaded[0][0].pk, self.connection.pk)
+        # The converted copy is what lands in Drive, filed under its series.
+        self.assertIn(uploaded[0][2], {'image/avif', 'image/webp'})
+        self.assertTrue(uploaded[0][1].endswith(('.avif', '.webp')))
+        self.assertEqual(uploaded[0][3], self.edo.title)
 
         payload = res.json()
         self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['originalUrl'])
@@ -548,3 +590,87 @@ class DriveBackedUploadTests(ArchiveBase):
         image = Image.objects.get(pk=res.json()['id'])
         providers = set(image.locations.values_list('storage_account__provider', flat=True))
         self.assertEqual(providers, {StorageAccount.LOCAL})
+
+    def _drive_backed_upload(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            DriveScreenshot.objects.create(
+                connection=connection, uploaded_by=user,
+                google_file_id='drive-del-1', filename=filename,
+                mime_type=mime_type, status='available',
+            )
+            return SimpleNamespace(google_file_id='drive-del-1')
+
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload):
+            res = self.client.post(
+                '/api/screenshots/',
+                {'original': make_png('frame.png'), 'animeId': str(self.edo.pk)},
+                format='multipart',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        return res.json()
+
+    @staticmethod
+    def _fake_drive_service(deleted, error=None):
+        from types import SimpleNamespace
+
+        class _Request:
+            def execute(self):
+                if error is not None:
+                    raise error
+                return {}
+
+        class _Files:
+            def delete(self, fileId=None, **kwargs):
+                deleted.append(fileId)
+                return _Request()
+
+        return SimpleNamespace(files=lambda: _Files())
+
+    def test_delete_removes_drive_file_and_drive_row(self):
+        from unittest import mock
+
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        payload = self._drive_backed_upload()
+        image_id = payload['id']
+        self.assertTrue(
+            DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
+
+        deleted = []
+        fake_service = self._fake_drive_service(deleted)
+        with mock.patch('gdrive.services.get_drive_service', lambda conn: fake_service):
+            res = self.client.delete(f'/api/screenshots/{image_id}/')
+
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertEqual(deleted, ['drive-del-1'])
+        self.assertFalse(
+            DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
+        self.assertFalse(Image.objects.filter(pk=image_id).exists())
+        self.assertFalse(ImageLocation.objects.filter(image_id=image_id).exists())
+
+    def test_delete_tolerates_a_file_already_gone_from_drive(self):
+        from unittest import mock
+
+        from gdrive.models import Screenshot as DriveScreenshot
+        from gdrive.tests.fakes import make_http_error
+
+        payload = self._drive_backed_upload()
+        image_id = payload['id']
+
+        deleted = []
+        fake_service = self._fake_drive_service(
+            deleted, error=make_http_error(404, 'notFound', 'File not found'))
+        with mock.patch('gdrive.services.get_drive_service', lambda conn: fake_service):
+            res = self.client.delete(f'/api/screenshots/{image_id}/')
+
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(
+            DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
+        self.assertFalse(Image.objects.filter(pk=image_id).exists())
+

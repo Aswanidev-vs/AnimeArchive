@@ -55,6 +55,15 @@
 
         <div class="queue__meta">
           <label class="queue__field">
+            <span class="queue__label">Title <span class="req">*</span></span>
+            <input
+              v-model.trim="item.metadata.title"
+              class="field"
+              placeholder="Name this cut"
+            />
+          </label>
+
+          <label class="queue__field">
             <span class="queue__label">Series Name <span class="req">*</span></span>
             <input
               v-model.trim="item.metadata.seriesName"
@@ -220,6 +229,7 @@ const focusTagInput = (id: string) => {
 const missingFields = (item: UploadItem): string[] => {
   const meta = item.metadata
   const missing: string[] = []
+  if (!(meta.title ?? '').trim()) missing.push('Title')
   if (!(meta.seriesName ?? '').trim()) missing.push('Series Name')
   if (!Number.isInteger(Number(meta.season)) || Number(meta.season) < 1) missing.push('Season')
   if (!Number.isInteger(Number(meta.episodeNumber)) || Number(meta.episodeNumber) < 1) {
@@ -280,6 +290,7 @@ const addFiles = (files: File[]) => {
       progress: 0,
       status: 'queued',
       metadata: {
+        title: '',
         seriesName: defaultSeries,
         season: 1,
         episodeNumber: 1,

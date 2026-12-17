@@ -116,7 +116,13 @@
       </div>
     </section>
 
-    <ImageViewer v-if="viewerOpen" :items="allScreenshots" :start-id="viewerStart" @close="viewerOpen = false" />
+    <ImageViewer
+      v-if="viewerOpen"
+      :items="allScreenshots"
+      :start-id="viewerStart"
+      @close="viewerOpen = false"
+      @deleted="onDeleted"
+    />
   </section>
 </template>
 
@@ -164,6 +170,10 @@ const subtitle = (s: Screenshot) => s.notes || s.description || s.sceneTitle || 
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
+}
+const onDeleted = (id: string) => {
+  allScreenshots.value = allScreenshots.value.filter((s) => s.id !== id)
+  if (!allScreenshots.value.length) viewerOpen.value = false
 }
 const handleFav = async (id: string) => {
   const updated = await api.toggleFavourite(id)
