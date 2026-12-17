@@ -353,6 +353,45 @@ class ScreenshotWriteTests(ArchiveBase):
         self.img_shrine.refresh_from_db()
         self.assertEqual(self.img_shrine.title, 'Renamed Frame')
 
+    def test_patch_updates_full_metadata_and_clears_lists(self):
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {
+                'title': 'Renamed Frame',
+                'sceneTitle': 'Under the lantern',
+                'notes': 'A quiet moment.',
+                'timecode': '12:34',
+                'characters': ['Ren', 'Yuki'],
+                'tags': ['shrine', 'night'],
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['title'], 'Renamed Frame')
+        self.assertEqual(body['sceneTitle'], 'Under the lantern')
+        self.assertEqual(body['notes'], 'A quiet moment.')
+        self.assertEqual(body['timecode'], '12:34')
+        self.assertEqual(body['characters'], ['Ren', 'Yuki'])
+        self.assertEqual(sorted(body['tags']), ['night', 'shrine'])
+
+        cleared = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {
+                'title': '', 'sceneTitle': '', 'notes': '', 'timecode': '',
+                'characters': [], 'tags': [],
+            },
+            format='json',
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK, cleared.content)
+        body = cleared.json()
+        self.assertEqual(body['title'], '')
+        self.assertEqual(body['sceneTitle'], '')
+        self.assertEqual(body['notes'], '')
+        self.assertEqual(body['timecode'], '')
+        self.assertEqual(body['characters'], [])
+        self.assertEqual(body['tags'], [])
+
     def test_toggle_favourite_flips_both_ways(self):
         res = self.client.post(f'/api/screenshots/{self.img_shrine.pk}/toggle_favourite/')
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)

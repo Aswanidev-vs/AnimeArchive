@@ -85,7 +85,20 @@
         <span class="panel__ep">{{ episodeNo(current.episodeId) }}</span>
       </header>
 
-      <h2 class="panel__title">{{ current.title || 'Untitled' }}</h2>
+      <div class="panel__title-row">
+        <h2 class="panel__title">{{ current.title || 'Untitled' }}</h2>
+        <button
+          class="panel__edit"
+          type="button"
+          aria-label="Edit metadata"
+          title="Edit metadata"
+          :disabled="deleting || confirmingDelete"
+          @click="openEdit"
+        >
+          <Pencil :size="14" />
+          Edit
+        </button>
+      </div>
       <p class="panel__series">
         {{ seriesName(current.animeId) }}
         <template v-if="seriesAlt(current.animeId)"> · {{ seriesAlt(current.animeId) }}</template>
@@ -191,11 +204,51 @@
         <p v-if="deleteError" class="danger__error" role="alert">{{ deleteError }}</p>
       </div>
     </aside>
+
+    <AppModal :open="editing" kicker="Edit cut" title="Edit metadata" @close="closeEdit">
+      <div class="edit-form">
+        <label class="edit-field">
+          <span class="edit-label">Title</span>
+          <input v-model="editForm.title" class="field" maxlength="255" placeholder="Untitled" />
+        </label>
+        <div class="edit-row">
+          <label class="edit-field">
+            <span class="edit-label">Scene title</span>
+            <input v-model="editForm.sceneTitle" class="field" maxlength="255" placeholder="Optional" />
+          </label>
+          <label class="edit-field">
+            <span class="edit-label">Timestamp</span>
+            <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34" />
+          </label>
+        </div>
+        <label class="edit-field">
+          <span class="edit-label">Tags</span>
+          <input v-model="editForm.tags" class="field" placeholder="rain, night" />
+          <span class="edit-hint">Separate tags with commas.</span>
+        </label>
+        <label class="edit-field">
+          <span class="edit-label">Characters</span>
+          <input v-model="editForm.characters" class="field" placeholder="Ren, Yuki" />
+          <span class="edit-hint">Separate characters with commas.</span>
+        </label>
+        <label class="edit-field">
+          <span class="edit-label">Notes</span>
+          <textarea v-model="editForm.notes" class="field" rows="3" placeholder="Anything else about this frame" />
+        </label>
+        <p v-if="editError" class="edit-error" role="alert">{{ editError }}</p>
+      </div>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="saving" @click="closeEdit">Cancel</button>
+        <button type="button" class="btn btn--primary" :disabled="saving" @click="saveEdit">
+          {{ saving ? 'Saving…' : 'Save changes' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
   X,
@@ -209,7 +262,9 @@ import {
   Check,
   Images,
   Trash2,
+  Pencil,
 } from '@lucide/vue'
+import AppModal from '~/components/ui/AppModal.vue'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { api } from '~/services/api/client'
 import {
@@ -292,6 +347,90 @@ const deleteCurrent = async () => {
   }
 }
 
+const editing = ref(false)
+const saving = ref(false)
+const editError = ref('')
+const editTargetId = ref('')
+const editForm = reactive({
+  title: '',
+  sceneTitle: '',
+  timecode: '',
+  tags: '',
+  characters: '',
+  notes: '',
+})
+
+const splitMetadataList = (value: string): string[] => {
+  const seen = new Set<string>()
+  const items: string[] = []
+  for (const raw of value.split(',')) {
+    const item = raw.trim()
+    if (!item) continue
+    const key = item.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    items.push(item)
+  }
+  return items
+}
+
+const openEdit = () => {
+  if (deleting.value) return
+  editError.value = ''
+  confirmingDelete.value = false
+  editTargetId.value = current.value.id
+  editForm.title = current.value.title ?? ''
+  editForm.sceneTitle = current.value.sceneTitle ?? ''
+  editForm.timecode = current.value.timecode ?? ''
+  editForm.tags = (current.value.tags ?? []).join(', ')
+  editForm.characters = (current.value.characters ?? []).join(', ')
+  editForm.notes = current.value.notes ?? ''
+  editing.value = true
+}
+
+const relockBodyAfterModal = () => {
+  void nextTick(() => {
+    if (root.value) document.body.classList.add('is-locked')
+  })
+}
+
+const closeEdit = () => {
+  if (saving.value) return
+  editing.value = false
+  editError.value = ''
+  relockBodyAfterModal()
+}
+
+const saveEdit = async () => {
+  if (saving.value) return
+  saving.value = true
+  editError.value = ''
+  const id = editTargetId.value || current.value.id
+  try {
+    const updated = await api.updateScreenshot(id, {
+      title: editForm.title.trim(),
+      sceneTitle: editForm.sceneTitle.trim(),
+      timecode: editForm.timecode.trim(),
+      tags: splitMetadataList(editForm.tags),
+      characters: splitMetadataList(editForm.characters),
+      notes: editForm.notes.trim(),
+    })
+    if (!updated) {
+      editError.value = 'This cut no longer exists.'
+      return
+    }
+    const target = visibleItems.value.find((item) => item.id === id)
+    if (target) Object.assign(target, updated)
+    editing.value = false
+    relockBodyAfterModal()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+  } catch (error) {
+    editError.value = errorMessage(error, 'Could not save these changes.')
+  } finally {
+    saving.value = false
+  }
+}
+
 const { data: collectionsData } = useCollectionsQuery()
 const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const chosenCollection = ref('')
@@ -346,6 +485,7 @@ const addToCollection = async () => {
 }
 
 const onKey = (e: KeyboardEvent) => {
+  if (editing.value) return
   if (e.key === 'Escape') {
     if (deleting.value) return
     if (confirmingDelete.value) confirmingDelete.value = false
@@ -592,12 +732,82 @@ onUnmounted(() => {
 .panel__ep {
   color: var(--text-muted);
 }
+.panel__title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
 .panel__title {
+  min-width: 0;
   font-family: var(--font-display);
   font-size: 24px;
   line-height: 28px;
   font-weight: 600;
   letter-spacing: 0;
+}
+.panel__edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--elevated);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.panel__edit:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+.panel__edit:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.edit-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 10px;
+}
+.edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.edit-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--text-muted);
+}
+.edit-hint {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
+}
+.edit-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
+}
+@media (max-width: 520px) {
+  .edit-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .panel__series {
   font-size: 12px;
