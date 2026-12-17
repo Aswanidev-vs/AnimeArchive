@@ -178,7 +178,8 @@ before they can be previewed or deleted again.
   collections.
 - **Gallery** — masonry/grid/compact views, series/tag/favourite filters,
   selection, viewer with keyboard navigation, zoom, favourite,
-  add-to-collection, delete cut, and neighbour prefetch.
+  add-to-collection, delete cut, neighbour prefetch, and an inline metadata
+  editor (title, scene title, tags, characters, timestamp, notes).
 - **Anime library** — series detail page with episode reels and per-series
   counts; series types (Series / Movie / OVA / ONA). Series cover art comes
   from AniList: selecting a suggestion stores its cover URL on the series, and
@@ -265,7 +266,9 @@ docker compose exec api python manage.py prune_empty_anime
 - `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
   `POST /api/screenshots/<id>/toggle_favourite/`;
   `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/wipe/`
-  (list filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`, `limit`)
+  (PATCH updates metadata: title, sceneTitle, characters, tags, notes,
+  timecode, favourite, animeId/episodeId; list filters: `animeId`, `episodeId`,
+  `favourite`, `tag`, `collectionId`, `q`, `limit`)
 - `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;

@@ -14,3 +14,4 @@
 - Drive uploads seed the preview cache with the converted payload (best-effort) so the first preview hits local disk; keep seeding non-fatal and bounded by the existing cache TTL/size settings.
 - AniList `coverImage.extraLarge` URLs are stored on `Anime.cover_url` via upload `coverUrl` and `backfill_anime_covers`; `AnimeCard` resolves missing covers through AniList search as a fallback.
 - Archive export JSON imports metadata-only and idempotently (maps export IDs to natural keys, ignores image source URLs, leaves cut media blank); deleting the last cut must prune empty Episode/Anime rows (`remove_image`), with `prune_empty_anime` for legacy orphans.
+- Viewer metadata edits use the existing `PATCH /api/screenshots/<id>/` endpoint (title, sceneTitle, tags, characters, timecode, notes), update the displayed cut optimistically, and invalidate screenshots queries so lists/cards refresh.
