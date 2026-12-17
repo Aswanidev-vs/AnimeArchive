@@ -27,10 +27,6 @@
     <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
     <div v-if="animeLoadError" class="upload__error" role="alert">{{ animeLoadError }}</div>
 
-    <datalist id="series-options">
-      <option v-for="a in animeList" :key="a.id" :value="a.title" />
-    </datalist>
-
     <div v-if="queue.length && !modalOpen" class="up-summary">
       <span>{{ queue.length }} {{ queue.length === 1 ? 'cut' : 'cuts' }} queued</span>
       <button type="button" class="btn btn--sm" @click="modalOpen = true">Review queue</button>
@@ -86,17 +82,13 @@
             />
           </label>
 
-          <label class="queue__field">
-            <span class="queue__label">Series Name <span class="req">*</span></span>
-            <input
-              v-model.trim="activeItem.metadata.seriesName"
-              class="field"
-              list="series-options"
-              placeholder="Pick a series or type a new name"
-              autocomplete="off"
-              @input="syncTypeFromSeries(activeItem)"
-            />
-          </label>
+          <SeriesAutocomplete
+            :key="activeItem.id"
+            :item-id="activeItem.id"
+            :model-value="activeItem.metadata.seriesName ?? ''"
+            @update:model-value="onSeriesInput(activeItem, $event)"
+            @select="onSeriesSelect(activeItem, $event)"
+          />
 
           <label class="queue__field">
             <span class="queue__label">Type</span>
@@ -217,9 +209,11 @@
 import { computed, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check } from '@lucide/vue'
+import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
 import { api } from '~/services/api/client'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { MediaType, UploadItem } from '~/services/api/types'
+import type { AnimeSeriesSuggestion } from '~/services/anilist'
 
 const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
   { value: 'series', label: 'Series' },
@@ -289,13 +283,49 @@ const focusTagInput = (id: string) => {
   el?.focus()
 }
 
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
+  const titles = new Set(
+    [
+      suggestion.title,
+      suggestion.english,
+      suggestion.romaji,
+      suggestion.native,
+      ...suggestion.synonyms,
+    ]
+      .map(normalizeSeriesTitle)
+      .filter(Boolean),
+  )
+  return animeList.value.find((anime) => {
+    if (titles.has(normalizeSeriesTitle(anime.title))) return true
+    return Boolean(anime.altTitle && titles.has(normalizeSeriesTitle(anime.altTitle)))
+  })
+}
+
 // Picking an existing series from the suggestions adopts its stored type;
 // typing a brand-new name keeps whatever the dropdown currently says.
 const syncTypeFromSeries = (item: UploadItem) => {
-  const name = (item.metadata.seriesName ?? '').trim().toLowerCase()
+  const name = normalizeSeriesTitle(item.metadata.seriesName)
   if (!name) return
-  const match = animeList.value.find((a) => a.title.toLowerCase() === name)
+  const match = animeList.value.find(
+    (a) =>
+      normalizeSeriesTitle(a.title) === name ||
+      Boolean(a.altTitle && normalizeSeriesTitle(a.altTitle) === name),
+  )
   if (match?.mediaType) item.metadata.mediaType = match.mediaType
+}
+
+const onSeriesInput = (item: UploadItem, value: string) => {
+  item.metadata.seriesName = value
+  syncTypeFromSeries(item)
+}
+
+const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => {
+  const existing = archiveSeriesForSuggestion(suggestion)
+  item.metadata.seriesName = existing?.title ?? suggestion.title
+  if (existing?.mediaType) item.metadata.mediaType = existing.mediaType
+  else if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
 }
 
 const missingFields = (item: UploadItem): string[] => {
@@ -662,11 +692,6 @@ const startUpload = async () => {
 .queue__field .field {
   height: 36px;
   font-size: 12px;
-}
-/* Native datalist pickers add a select-like arrow; keep suggestions on typing
-   but let the field read as the text input it is. */
-.queue__field input[list]::-webkit-calendar-picker-indicator {
-  display: none !important;
 }
 .queue__field textarea.field {
   height: auto;

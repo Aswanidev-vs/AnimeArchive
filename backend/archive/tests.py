@@ -496,6 +496,27 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertFalse(os.path.exists(original_path))
         self.assertFalse(os.path.exists(thumbnail_path))
 
+    def test_missing_local_files_do_not_emit_broken_urls(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        record.thumbnail.storage.delete(record.thumbnail.name)
+        record.original.storage.delete(record.original.name)
+
+        body = self.client.get(f'/api/screenshots/{record.pk}/').json()
+        self.assertEqual(body['thumbUrl'], '')
+        self.assertEqual(body['originalUrl'], '')
+
+    def test_missing_thumbnail_falls_back_to_existing_original(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        record = Image.objects.get(pk=res.json()['id'])
+        record.thumbnail.storage.delete(record.thumbnail.name)
+
+        body = self.client.get(f'/api/screenshots/{record.pk}/').json()
+        self.assertIn('/media/originals/', body['thumbUrl'])
+        self.assertIn('/media/originals/', body['originalUrl'])
+
     def test_upload_without_file_rejected(self):
         res = self.client.post(
             '/api/screenshots/', {'animeId': str(self.edo.pk)}, format='multipart',
@@ -563,13 +584,17 @@ class DriveBackedUploadTests(ArchiveBase):
         from types import SimpleNamespace
         from unittest import mock
 
+        from gdrive import services as drive_services
         from gdrive.models import Screenshot as DriveScreenshot
 
         uploaded = []
 
         def fake_upload(connection, user, file_obj, filename, mime_type,
                         description='', tags='', series_name=''):
-            uploaded.append((connection, filename, mime_type, series_name))
+            file_obj.seek(0)
+            payload_bytes = file_obj.read()
+            file_obj.seek(0)
+            uploaded.append((connection, filename, mime_type, series_name, payload_bytes))
             DriveScreenshot.objects.create(
                 connection=connection, uploaded_by=user,
                 google_file_id='drive-file-1', filename=filename,
@@ -590,6 +615,13 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertIn(uploaded[0][2], {'image/avif', 'image/webp'})
         self.assertTrue(uploaded[0][1].endswith(('.avif', '.webp')))
         self.assertEqual(uploaded[0][3], self.edo.title)
+        expected_bytes = uploaded[0][4]
+
+        # Upload seeds the preview cache with the converted payload so the
+        # first preview request never has to hit Google Drive.
+        cached = drive_services.get_cached_drive_path('drive-file-1')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), expected_bytes)
 
         payload = res.json()
         self.assertIn('/api/drive/files/drive-file-1/preview/?exp=', payload['originalUrl'])
@@ -604,17 +636,74 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertEqual(providers, {StorageAccount.GDRIVE, StorageAccount.LOCAL})
         self.assertTrue(image.thumbnail and image.thumbnail.storage.exists(image.thumbnail.name))
 
-        # Signed preview streams anonymously (gallery <img> sends no cookies).
-        with mock.patch('gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])) as download:
+        # Signed preview streams anonymously (gallery <img> sends no cookies),
+        # and both requests are served from the seeded disk cache.
+        with mock.patch(
+            'gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])
+        ) as download:
             preview = self.client.get(payload['originalUrl'])
             self.assertEqual(preview.status_code, status.HTTP_200_OK)
-            self.assertEqual(b''.join(preview.streaming_content), b'imgbytes')
+            self.assertEqual(b''.join(preview.streaming_content), expected_bytes)
             self.assertIn('public', preview.headers.get('Cache-Control', ''))
-            # The second request is served from the derived disk cache.
             again = self.client.get(payload['originalUrl'])
             self.assertEqual(again.status_code, status.HTTP_200_OK)
-            self.assertEqual(b''.join(again.streaming_content), b'imgbytes')
-        self.assertEqual(download.call_count, 1)
+            self.assertEqual(b''.join(again.streaming_content), expected_bytes)
+        self.assertEqual(download.call_count, 0)
+
+    def test_upload_succeeds_when_preview_cache_seed_fails(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from gdrive import services as drive_services
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            DriveScreenshot.objects.create(
+                connection=connection, uploaded_by=user,
+                google_file_id='drive-file-cache-fail', filename=filename,
+                mime_type=mime_type, status='available',
+            )
+            return SimpleNamespace(google_file_id='drive-file-cache-fail')
+
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload), \
+                mock.patch(
+                    'gdrive.services.store_cached_drive_bytes',
+                    side_effect=RuntimeError('cache down'),
+                ):
+            res = self.client.post(
+                '/api/screenshots/',
+                {'original': make_png('frame.png'), 'animeId': str(self.edo.pk)},
+                format='multipart',
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        image = Image.objects.get(pk=payload['id'])
+        providers = set(image.locations.values_list('storage_account__provider', flat=True))
+        self.assertEqual(providers, {StorageAccount.GDRIVE, StorageAccount.LOCAL})
+        self.assertEqual(image.locations.count(), 2)
+        self.assertIsNone(
+            drive_services.get_cached_drive_path('drive-file-cache-fail')
+        )
+
+    def test_upload_skips_preview_cache_when_cache_is_disabled(self):
+        from gdrive import services as drive_services
+
+        cases = (
+            ('drive-file-limit-size', {'DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES': 1}),
+            ('drive-file-limit-ttl', {'DRIVE_PREVIEW_CACHE_TTL_SECONDS': 0}),
+            ('drive-file-limit-total', {'DRIVE_PREVIEW_CACHE_MAX_BYTES': 0}),
+        )
+        for file_id, overrides in cases:
+            with self.subTest(overrides=overrides):
+                with override_settings(**overrides):
+                    payload = self._drive_backed_upload(file_id=file_id)
+                self.assertTrue(Image.objects.filter(pk=payload['id']).exists())
+                self.assertIsNone(drive_services.get_cached_drive_path(file_id))
+                self.assertFalse(
+                    drive_services._preview_cache_path(file_id).exists()
+                )
 
     def test_upload_without_connection_stays_local(self):
         self.connection.delete()
@@ -628,7 +717,7 @@ class DriveBackedUploadTests(ArchiveBase):
         providers = set(image.locations.values_list('storage_account__provider', flat=True))
         self.assertEqual(providers, {StorageAccount.LOCAL})
 
-    def _drive_backed_upload(self):
+    def _drive_backed_upload(self, file_id='drive-del-1'):
         from types import SimpleNamespace
         from unittest import mock
 
@@ -638,10 +727,10 @@ class DriveBackedUploadTests(ArchiveBase):
                         description='', tags='', series_name=''):
             DriveScreenshot.objects.create(
                 connection=connection, uploaded_by=user,
-                google_file_id='drive-del-1', filename=filename,
+                google_file_id=file_id, filename=filename,
                 mime_type=mime_type, status='available',
             )
-            return SimpleNamespace(google_file_id='drive-del-1')
+            return SimpleNamespace(google_file_id=file_id)
 
         with mock.patch('gdrive.services.upload_screenshot', fake_upload):
             res = self.client.post(
@@ -668,6 +757,17 @@ class DriveBackedUploadTests(ArchiveBase):
                 return _Request()
 
         return SimpleNamespace(files=lambda: _Files())
+
+    def test_missing_local_thumbnail_falls_back_to_drive_preview(self):
+        payload = self._drive_backed_upload()
+        image = Image.objects.get(pk=payload['id'])
+        image.thumbnail.storage.delete(image.thumbnail.name)
+
+        body = self.client.get(f'/api/screenshots/{image.pk}/').json()
+        self.assertNotIn('/media/', body['thumbUrl'])
+        self.assertIn('/api/drive/files/drive-del-1/preview/?exp=', body['thumbUrl'])
+        self.assertIn('/api/drive/files/drive-del-1/preview/?exp=', body['originalUrl'])
+        self.assertEqual(body['storage'], 'drive')
 
     def test_delete_removes_drive_file_and_drive_row(self):
         from unittest import mock
@@ -781,6 +881,172 @@ class DriveBackedUploadTests(ArchiveBase):
                 storage_account__provider=StorageAccount.LOCAL,
                 location_type=ImageLocation.THUMBNAIL,
             ).exists()
+        )
+
+    def test_backfill_drive_thumbnails_seeds_preview_cache(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive import services as drive_services
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = self._legacy_drive_image(file_id='drive-backfill-cache')
+        payload_bytes = make_png_bytes()
+
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([payload_bytes]),
+        ):
+            call_command('backfill_drive_thumbnails', stdout=io.StringIO())
+
+        image.refresh_from_db()
+        self.assertTrue(image.thumbnail)
+        cached = drive_services.get_cached_drive_path('drive-backfill-cache')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), payload_bytes)
+
+    def _legacy_drive_image(self, file_id='drive-backfill-1'):
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        image = Image.objects.create(
+            anime=self.edo, title='Legacy Drive cut', uploaded_by=self.owner,
+            width=64, height=48, mime_type='image/png', file_size=64,
+        )
+        drive_account, _ = StorageAccount.objects.get_or_create(
+            owner=self.owner, provider=StorageAccount.GDRIVE,
+            account_label='owner@example.com',
+            defaults={'connection_status': StorageAccount.CONNECTED},
+        )
+        ImageLocation.objects.create(
+            image=image, storage_account=drive_account,
+            object_key=file_id, location_type=ImageLocation.ORIGINAL,
+            size_bytes=64,
+        )
+        DriveScreenshot.objects.create(
+            connection=self.connection, uploaded_by=self.owner,
+            google_file_id=file_id, filename='frame.png',
+            mime_type='image/png', file_size=64, status='available',
+        )
+        return image
+
+    def test_backfill_drive_thumbnails_retries_after_location_failure(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = self._legacy_drive_image()
+        download = mock.Mock(side_effect=lambda *args, **kwargs: iter([make_png_bytes()]))
+
+        with mock.patch('gdrive.services.download_screenshot', download):
+            with mock.patch(
+                'archive.management.commands.backfill_drive_thumbnails.'
+                'ImageLocation.objects.get_or_create',
+                side_effect=RuntimeError('database unavailable'),
+            ):
+                first_out = io.StringIO()
+                first_err = io.StringIO()
+                call_command(
+                    'backfill_drive_thumbnails',
+                    stdout=first_out,
+                    stderr=first_err,
+                )
+            image.refresh_from_db()
+            # The failed transaction leaves neither the DB field nor an orphan
+            # local thumbnail location behind.
+            self.assertFalse(image.thumbnail)
+            self.assertFalse(
+                ImageLocation.objects.filter(
+                    image=image,
+                    storage_account__provider=StorageAccount.LOCAL,
+                    location_type=ImageLocation.THUMBNAIL,
+                ).exists()
+            )
+            self.assertIn('database unavailable', first_err.getvalue())
+            self.assertIn(
+                'Backfilled 0 thumbnail(s); skipped 0; failed 1.', first_out.getvalue()
+            )
+
+            second_out = io.StringIO()
+            call_command(
+                'backfill_drive_thumbnails',
+                stdout=second_out,
+                stderr=io.StringIO(),
+            )
+
+        image.refresh_from_db()
+        self.assertTrue(image.thumbnail)
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+        location = ImageLocation.objects.get(
+            image=image,
+            storage_account__provider=StorageAccount.LOCAL,
+            location_type=ImageLocation.THUMBNAIL,
+        )
+        self.assertEqual(location.object_key, image.thumbnail.name)
+        self.assertEqual(location.size_bytes, image.thumbnail.size)
+        self.assertIn('Backfilled 1 thumbnail(s); skipped 0; failed 0.', second_out.getvalue())
+
+    def test_backfill_drive_thumbnails_is_idempotent_for_healthy_image(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = self._legacy_drive_image(file_id='drive-backfill-2')
+        download = mock.Mock(side_effect=lambda *args, **kwargs: iter([make_png_bytes()]))
+
+        with mock.patch('gdrive.services.download_screenshot', download):
+            first_out = io.StringIO()
+            call_command('backfill_drive_thumbnails', stdout=first_out, stderr=io.StringIO())
+            self.assertIn('Backfilled 1', first_out.getvalue())
+            self.assertEqual(download.call_count, 1)
+
+            second_out = io.StringIO()
+            call_command('backfill_drive_thumbnails', stdout=second_out, stderr=io.StringIO())
+
+        self.assertEqual(download.call_count, 1)
+        self.assertIn('Backfilled 0 thumbnail(s); skipped 0; failed 0.', second_out.getvalue())
+        image.refresh_from_db()
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+
+    def test_backfill_drive_thumbnails_regenerates_missing_thumbnail_file(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = self._legacy_drive_image(file_id='drive-backfill-3')
+        download = mock.Mock(side_effect=lambda *args, **kwargs: iter([make_png_bytes()]))
+
+        with mock.patch('gdrive.services.download_screenshot', download):
+            call_command('backfill_drive_thumbnails', stdout=io.StringIO(), stderr=io.StringIO())
+            image.refresh_from_db()
+            old_name = image.thumbnail.name
+            image.thumbnail.storage.delete(old_name)
+
+            out = io.StringIO()
+            call_command('backfill_drive_thumbnails', stdout=out, stderr=io.StringIO())
+
+        self.assertEqual(download.call_count, 2)
+        self.assertIn('Backfilled 1', out.getvalue())
+        image.refresh_from_db()
+        self.assertNotEqual(image.thumbnail.name, old_name)
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+        self.assertTrue(
+            ImageLocation.objects.filter(
+                image=image,
+                storage_account__provider=StorageAccount.LOCAL,
+                location_type=ImageLocation.THUMBNAIL,
+                object_key=image.thumbnail.name,
+            ).exists()
+        )
+        self.assertEqual(
+            ImageLocation.objects.filter(
+                image=image,
+                storage_account__provider=StorageAccount.LOCAL,
+                location_type=ImageLocation.THUMBNAIL,
+            ).count(),
+            1,
         )
 
     def test_bulk_delete_reports_a_failed_drive_cut_and_keeps_it(self):

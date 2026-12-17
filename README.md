@@ -215,6 +215,10 @@ before they can be previewed or deleted again.
 ## Drive preview cache & backfill
 
 - New Drive uploads save a derived thumbnail locally automatically.
+- New Drive uploads also seed `drive-cache` with the converted original bytes
+  already in memory, so the uploader's first preview request is served from
+  local disk without calling Google Drive. Seeding is best-effort and respects
+  the cache TTL/size limits below.
 - Existing Drive-backed images created before this feature can be backfilled
   once (idempotent; skips records without a Drive row and reports failures):
 
@@ -227,6 +231,12 @@ cd backend && uv run python manage.py backfill_drive_thumbnails
 - Preview byte cache lives at `MEDIA_ROOT/drive-cache` (in Compose this is the
   persisted `api-media` volume). Delete a cut to purge its cached copy; cache
   entries also expire per TTL and are evicted oldest-first over the size cap.
+- Metadata is shared through Neon while `MEDIA_ROOT` is local to each app
+  instance. If a derived thumbnail file is missing on the instance serving the
+  request, the serializer omits the missing local URL and falls back to the
+  signed Drive preview (or external URL); missing local-only files return empty
+  URLs instead of broken image links. Run `backfill_drive_thumbnails` on a new
+  instance to generate its own local thumbnails for Drive-backed frames.
 
 ## API overview
 

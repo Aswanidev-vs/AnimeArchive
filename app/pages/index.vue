@@ -89,6 +89,7 @@
 
       <GalleryGrid
         :items="visibleCuts"
+        :loading="screenshotsPending"
         mode="masonry"
         :selected="emptySelection"
         @open="openViewer"
@@ -136,7 +137,7 @@ import { cutNo, episodeNo } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 
 const queryClient = useQueryClient()
-const { data: screenshotsData } = useScreenshotsQuery()
+const { data: screenshotsData, isPending: screenshotsPending } = useScreenshotsQuery()
 const { data: animeData } = useAnimeQuery()
 const { data: collectionsData } = useCollectionsQuery()
 const allScreenshots = computed<Screenshot[]>(() => screenshotsData.value ?? [])

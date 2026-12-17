@@ -409,7 +409,9 @@ class StorageInfoView(APIView):
             .annotate(total=Sum('size_bytes'))
             .values_list('storage_account_id', 'total')
         )
-        connections = list(GoogleDriveConnection.objects.order_by('id'))
+        connections = list(
+            GoogleDriveConnection.objects.filter(is_connected=True).order_by('id')
+        )
         if connections:
             accounts = list(
                 StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
@@ -446,7 +448,10 @@ class StorageInfoView(APIView):
                 }
             )
 
-        accounts = list(StorageAccount.objects.order_by('provider', 'account_label'))
+        accounts = list(
+            StorageAccount.objects.exclude(provider=StorageAccount.GDRIVE)
+            .order_by('provider', 'account_label')
+        )
         if not accounts:
             return Response(
                 {
