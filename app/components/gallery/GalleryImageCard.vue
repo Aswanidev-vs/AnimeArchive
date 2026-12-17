@@ -12,6 +12,7 @@
           :src="item.thumbUrl"
           :alt="item.title || 'Anime screenshot'"
           loading="lazy"
+          decoding="async"
           class="plate__img"
         />
         <span v-else class="plate__empty" aria-hidden="true">

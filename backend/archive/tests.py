@@ -591,20 +591,29 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertEqual(uploaded[0][3], self.edo.title)
 
         payload = res.json()
-        self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['originalUrl'])
-        # Drive-backed thumbs preview the original (browser downscales).
-        self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['thumbUrl'])
+        self.assertIn('/api/drive/files/drive-file-1/preview/?exp=', payload['originalUrl'])
+        self.assertIn('&sig=', payload['originalUrl'])
+        # Gallery cards use the local derived thumbnail, not the full Drive original.
+        self.assertIn('/media/thumbnails/', payload['thumbUrl'])
+        self.assertNotIn('/preview/', payload['thumbUrl'])
         self.assertEqual(payload['storage'], 'drive')
 
         image = Image.objects.get(pk=payload['id'])
         providers = set(image.locations.values_list('storage_account__provider', flat=True))
-        self.assertEqual(providers, {StorageAccount.GDRIVE})
+        self.assertEqual(providers, {StorageAccount.GDRIVE, StorageAccount.LOCAL})
+        self.assertTrue(image.thumbnail and image.thumbnail.storage.exists(image.thumbnail.name))
 
         # Signed preview streams anonymously (gallery <img> sends no cookies).
-        with mock.patch('gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])):
-            preview = self.client.get(payload['thumbUrl'])
-        self.assertEqual(preview.status_code, status.HTTP_200_OK)
-        self.assertEqual(b''.join(preview.streaming_content), b'imgbytes')
+        with mock.patch('gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])) as download:
+            preview = self.client.get(payload['originalUrl'])
+            self.assertEqual(preview.status_code, status.HTTP_200_OK)
+            self.assertEqual(b''.join(preview.streaming_content), b'imgbytes')
+            self.assertIn('public', preview.headers.get('Cache-Control', ''))
+            # The second request is served from the derived disk cache.
+            again = self.client.get(payload['originalUrl'])
+            self.assertEqual(again.status_code, status.HTTP_200_OK)
+            self.assertEqual(b''.join(again.streaming_content), b'imgbytes')
+        self.assertEqual(download.call_count, 1)
 
     def test_upload_without_connection_stays_local(self):
         self.connection.delete()
@@ -722,7 +731,56 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertTrue(
             DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
         self.assertEqual(
-            ImageLocation.objects.filter(image_id=image_id).count(), 1)
+            ImageLocation.objects.filter(image_id=image_id).count(), 2)
+        self.assertTrue(
+            ImageLocation.objects.filter(
+                image_id=image_id, storage_account__provider=StorageAccount.GDRIVE
+            ).exists()
+        )
+
+    def test_backfill_drive_thumbnails_populates_missing_thumbnail(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive.models import Screenshot as DriveScreenshot
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = Image.objects.create(
+            anime=self.edo, title='Legacy Drive cut', uploaded_by=self.owner,
+            width=64, height=48, mime_type='image/png', file_size=64,
+        )
+        drive_account = StorageAccount.objects.create(
+            owner=self.owner, provider=StorageAccount.GDRIVE,
+            account_label='owner@example.com',
+            connection_status=StorageAccount.CONNECTED,
+        )
+        ImageLocation.objects.create(
+            image=image, storage_account=drive_account,
+            object_key='drive-backfill-1', location_type=ImageLocation.ORIGINAL,
+            size_bytes=64,
+        )
+        DriveScreenshot.objects.create(
+            connection=self.connection, uploaded_by=self.owner,
+            google_file_id='drive-backfill-1', filename='frame.png',
+            mime_type='image/png', file_size=64, status='available',
+        )
+
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([make_png_bytes()]),
+        ):
+            call_command('backfill_drive_thumbnails', stdout=io.StringIO())
+
+        image.refresh_from_db()
+        self.assertTrue(image.thumbnail)
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+        self.assertTrue(
+            ImageLocation.objects.filter(
+                image=image,
+                storage_account__provider=StorageAccount.LOCAL,
+                location_type=ImageLocation.THUMBNAIL,
+            ).exists()
+        )
 
 
 class MediaTypeUploadTests(ArchiveBase):

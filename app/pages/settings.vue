@@ -157,7 +157,7 @@
                 <span>{{ formatBytes(v.usedBytes) }} / {{ formatBytes(v.totalBytes) }}</span>
               </div>
               <div class="volume__bar">
-                <span class="volume__fill" :style="{ transform: `scaleX(${v.usedBytes / v.totalBytes})` }" />
+                <span class="volume__fill" :style="{ transform: `scaleX(${v.totalBytes > 0 ? Math.min(1, v.usedBytes / v.totalBytes) : 0})` }" />
               </div>
             </div>
           </div>
@@ -175,44 +175,68 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import { Link2, LogIn, LogOut } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
-import type { AppUser, DriveQuota, GoogleStatus, StorageInfo } from '~/services/api/types'
+import {
+  invalidateGoogleData,
+  queryKeys,
+  useGoogleQuotaQuery,
+  useGoogleStatusQuery,
+  useSessionQuery,
+  useStorageQuery,
+} from '~/services/api/queries'
 import { formatBytes } from '~/utils/catalog'
 
 const { theme } = useTheme()
-const storage = ref<StorageInfo | null>(null)
-const usedRatio = computed(() => (storage.value ? storage.value.usedBytes / storage.value.totalBytes : 0))
+const queryClient = useQueryClient()
+const { data: storageData } = useStorageQuery()
+const storage = computed(() => storageData.value ?? null)
+const usedRatio = computed(() => {
+  if (!storage.value || storage.value.totalBytes <= 0) return 0
+  return Math.min(1, storage.value.usedBytes / storage.value.totalBytes)
+})
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
-const sessionUser = ref<AppUser | null>(null)
+const { data: sessionData } = useSessionQuery()
+const sessionUser = computed(() => sessionData.value ?? null)
 const username = ref('')
 const password = ref('')
 const authError = ref('')
-const google = ref<GoogleStatus | null>(null)
-const quota = ref<DriveQuota | null>(null)
+
+const googleEnabled = computed(() => Boolean(sessionUser.value))
+const { data: googleData } = useGoogleStatusQuery(googleEnabled)
+const google = computed(() => googleData.value ?? null)
+const quotaEnabled = computed(() => Boolean(sessionUser.value && google.value?.connected))
+const { data: quotaData } = useGoogleQuotaQuery(quotaEnabled)
+const quota = computed(() => quotaData.value ?? null)
+
 const googleError = ref('')
 const googleNotice = ref('')
 const busy = ref(false)
 
 const route = useRoute()
-
-const refreshGoogle = async () => {
-  google.value = await api.googleStatus().catch(() => null)
-  quota.value = google.value?.connected
-    ? await api.driveStorage().catch(() => null)
-    : null
+const outcome = route.query.google
+if (outcome === 'connected') {
+  googleNotice.value = 'Google Drive connected.'
+} else if (outcome === 'error') {
+  googleError.value =
+    typeof route.query.message === 'string' && route.query.message
+      ? route.query.message
+      : 'Could not connect Google Drive.'
 }
 
 const signIn = async () => {
   authError.value = ''
   busy.value = true
   try {
-    sessionUser.value = await api.appLogin(username.value.trim(), password.value)
+    const user = await api.appLogin(username.value.trim(), password.value)
     password.value = ''
-    await refreshGoogle()
+    queryClient.setQueryData(queryKeys.session, user)
+    queryClient.removeQueries({ queryKey: queryKeys.google })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.google })
   } catch (error) {
     authError.value = errorMessage(error, 'Sign-in failed.')
   } finally {
@@ -222,9 +246,8 @@ const signIn = async () => {
 
 const signOut = async () => {
   await api.appLogout().catch(() => {})
-  sessionUser.value = null
-  google.value = null
-  quota.value = null
+  queryClient.setQueryData(queryKeys.session, null)
+  queryClient.removeQueries({ queryKey: queryKeys.google })
   googleError.value = ''
 }
 
@@ -245,31 +268,13 @@ const disconnectGoogle = async () => {
   busy.value = true
   try {
     await api.googleDisconnect()
-    await refreshGoogle()
+    await invalidateGoogleData(queryClient)
   } catch (error) {
     googleError.value = errorMessage(error, 'Could not disconnect Google Drive.')
   } finally {
     busy.value = false
   }
 }
-
-onMounted(async () => {
-  // The OAuth callback redirects back here with the outcome in the query.
-  const outcome = route.query.google
-  if (outcome === 'connected') {
-    googleNotice.value = 'Google Drive connected.'
-  } else if (outcome === 'error') {
-    googleNotice.value = ''
-    googleError.value =
-      typeof route.query.message === 'string' && route.query.message
-        ? route.query.message
-        : 'Could not connect Google Drive.'
-  }
-
-  storage.value = await api.getStorageInfo().catch(() => null)
-  sessionUser.value = await api.appSession().catch(() => null)
-  if (sessionUser.value) await refreshGoogle()
-})
 </script>
 
 <style scoped>

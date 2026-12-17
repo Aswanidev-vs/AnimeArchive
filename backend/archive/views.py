@@ -24,6 +24,7 @@ from archive.serializers import (
     ImageUploadSerializer,
     TagSerializer,
 )
+from gdrive.models import GoogleDriveConnection
 from storage.models import ImageLocation, StorageAccount
 
 
@@ -303,9 +304,75 @@ class SearchView(APIView):
 
 
 class StorageInfoView(APIView):
-    """`getStorageInfo()` — derived from storage accounts and their locations."""
+    """`getStorageInfo()` — member Drive quotas and archive usage per account.
+
+    When members have Google Drive connections, the storage card reflects the
+    two member Drives (their combined Google quota, with archive bytes stored
+    in each). The local archive disk is an internal fallback/cache and is only
+    reported when no Drive connection exists yet.
+    """
+
+    @staticmethod
+    def _drive_account(connection, accounts):
+        by_ref = f'gdrive-connection:{connection.pk}'
+        for account in accounts:
+            if account.provider == StorageAccount.GDRIVE and account.credentials_reference == by_ref:
+                return account
+        for account in accounts:
+            if account.provider == StorageAccount.GDRIVE and account.owner_id == connection.user_id:
+                return account
+        for account in accounts:
+            if (
+                account.provider == StorageAccount.GDRIVE
+                and connection.google_email
+                and account.account_label == connection.google_email
+            ):
+                return account
+        return None
 
     def get(self, request):
+        used_by_account = dict(
+            ImageLocation.objects.values('storage_account_id')
+            .annotate(total=Sum('size_bytes'))
+            .values_list('storage_account_id', 'total')
+        )
+        connections = list(GoogleDriveConnection.objects.order_by('id'))
+        if connections:
+            accounts = list(
+                StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
+            )
+            volumes = []
+            total_bytes = 0
+            used_bytes = 0
+            for connection in connections:
+                account = self._drive_account(connection, accounts)
+                used = int(used_by_account.get(account.pk) or 0) if account else 0
+                snapshot = connection.storage_snapshots.order_by('-captured_at').first()
+                quota = 0
+                if snapshot is not None and snapshot.limit_bytes is not None:
+                    quota = int(snapshot.limit_bytes)
+                elif account is not None and account.quota_bytes is not None:
+                    quota = int(account.quota_bytes)
+                total_bytes += quota
+                used_bytes += used
+                volumes.append(
+                    {
+                        'name': connection.google_email
+                        or (account.account_label if account else 'Google Drive'),
+                        'usedBytes': used,
+                        'totalBytes': quota,
+                    }
+                )
+            return Response(
+                {
+                    'provider': 'Google Drive',
+                    'connected': any(c.is_connected for c in connections),
+                    'totalBytes': total_bytes,
+                    'usedBytes': used_bytes,
+                    'volumes': volumes,
+                }
+            )
+
         accounts = list(StorageAccount.objects.order_by('provider', 'account_label'))
         if not accounts:
             return Response(
@@ -319,12 +386,6 @@ class StorageInfoView(APIView):
             )
 
         # One row per stored object: originals and thumbnails both occupy space.
-        used_by_account = dict(
-            ImageLocation.objects.values('storage_account_id')
-            .annotate(total=Sum('size_bytes'))
-            .values_list('storage_account_id', 'total')
-        )
-
         volumes = []
         total_bytes = 0
         used_bytes = 0

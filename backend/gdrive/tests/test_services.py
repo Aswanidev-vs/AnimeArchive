@@ -1,8 +1,10 @@
 """Service-layer tests for gdrive (folder, quota, credentials, upload, sync)."""
 
+import time
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test.utils import override_settings
 from django.utils import timezone
 
 from gdrive import services
@@ -365,4 +367,80 @@ class SeriesFolderAndDeleteTests(GDriveTestCase):
         services.delete_screenshot(screenshot)
 
         self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
+
+
+class PreviewSigningAndCacheTests(GDriveTestCase):
+    def setUp(self):
+        super().setUp()
+        self.fake = self.make_service(folder_ids=['folder-haru'])
+        self.patch_drive_service(self.fake)
+        self.patch_credentials()
+        self.conn = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-haru', access='ya29.haru',
+        )
+
+    def test_signed_preview_is_stable_within_its_window(self):
+        with override_settings(DRIVE_PREVIEW_URL_TTL_SECONDS=3600):
+            base = (int(time.time()) // 3600) * 3600
+            expiry = services.preview_expiry(now=base)
+            self.assertEqual(expiry, (base // 3600 + 2) * 3600)
+            self.assertEqual(services.preview_expiry(now=base + 3599), expiry)
+
+            signature = services.sign_drive_preview('file-sig', expires_at=expiry)
+            self.assertEqual(
+                signature, services.sign_drive_preview('file-sig', expires_at=expiry)
+            )
+            self.assertTrue(
+                services.verify_drive_preview('file-sig', signature, expires_at=expiry)
+            )
+            self.assertFalse(
+                services.verify_drive_preview('file-other', signature, expires_at=expiry)
+            )
+            self.assertFalse(
+                services.verify_drive_preview(
+                    'file-sig', signature, expires_at=expiry + 3600
+                )
+            )
+
+            past = int(time.time()) - 10
+            expired = services.sign_drive_preview('file-sig', expires_at=past)
+            self.assertFalse(
+                services.verify_drive_preview('file-sig', expired, expires_at=past)
+            )
+
+    def test_stream_cache_stores_and_respects_file_size_limit(self):
+        yielded = b''.join(
+            services.stream_cached_drive_bytes(
+                'file-cache', iter([b'abc', b'def'])
+            )
+        )
+        self.assertEqual(yielded, b'abcdef')
+        cached = services.get_cached_drive_path('file-cache')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), b'abcdef')
+
+        with override_settings(DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES=2):
+            yielded = b''.join(
+                services.stream_cached_drive_bytes(
+                    'file-cache-too-big', iter([b'abc', b'def'])
+                )
+            )
+        self.assertEqual(yielded, b'abcdef')
+        self.assertIsNone(services.get_cached_drive_path('file-cache-too-big'))
+
+    def test_delete_drive_file_removes_cached_copy(self):
+        self.fake.register_file(
+            file_id='file-cache-del', name='frame.png', parents=['folder-haru']
+        )
+        shot = make_screenshot(
+            self.conn, uploaded_by=self.haruki, google_file_id='file-cache-del'
+        )
+        cached = services._preview_cache_path('file-cache-del')
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(b'cached')
+
+        services.delete_drive_file(shot)
+
+        self.assertFalse(cached.exists())
 

@@ -11,6 +11,8 @@ import io
 import json
 import re
 import secrets
+import shutil
+import tempfile
 from datetime import timedelta
 from unittest import mock
 from urllib.parse import urlencode
@@ -810,6 +812,11 @@ class GDriveTestCase(APITestCase):
         self.haruki = make_user('haruki')
         self.miyu = make_user('miyu')
         reset_fakes()
+        cache_dir = tempfile.mkdtemp(prefix='aa-drive-cache-')
+        cache_override = override_settings(DRIVE_PREVIEW_CACHE_DIR=cache_dir)
+        cache_override.enable()
+        self.addCleanup(cache_override.disable)
+        self.addCleanup(shutil.rmtree, cache_dir, ignore_errors=True)
 
     # -- patching helpers --------------------------------------------------- #
 

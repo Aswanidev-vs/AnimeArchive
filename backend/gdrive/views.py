@@ -14,11 +14,12 @@ member's — so a screenshot can never be written into someone else's Drive
 account by mistake.
 """
 
+import time
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.http import HttpResponseRedirect, StreamingHttpResponse
+from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from rest_framework import status
@@ -67,10 +68,44 @@ def _get_gallery_screenshot(user, file_id):
     return shot
 
 
-def _screenshot_stream_response(request, file_id, *, download: bool, shot=None):
+def _content_disposition(download: bool, filename: str) -> str:
+    disposition = 'attachment' if download else 'inline'
+    # The filename goes inside a quoted header value, so strip characters
+    # that would break out of the quotes (or the header itself).
+    safe_filename = (
+        (filename or '')
+        .replace('"', '_')
+        .replace('\r', '_')
+        .replace('\n', '_')
+    )
+    return f'{disposition}; filename="{safe_filename}"'
+
+
+def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, max_age=None):
     """Stream a gallery screenshot's bytes inline (preview) or as a file."""
     if shot is None:
         shot = _get_gallery_screenshot(request.user, file_id)
+
+    content_type = shot.mime_type or 'application/octet-stream'
+    disposition = _content_disposition(download, shot.filename)
+    cached_path = services.get_cached_drive_path(shot.google_file_id)
+    if cached_path is not None:
+        try:
+            handle = open(cached_path, 'rb')
+        except OSError:
+            handle = None
+        if handle is not None:
+            response = FileResponse(handle, content_type=content_type)
+            response['Content-Disposition'] = disposition
+            try:
+                response['Content-Length'] = str(cached_path.stat().st_size)
+            except OSError:
+                pass
+            if max_age is not None:
+                response['Cache-Control'] = f'public, max-age={max(0, int(max_age))}'
+            else:
+                response['Cache-Control'] = 'private, no-store'
+            return response
 
     # The bytes live in the source member's Drive account; if that member has
     # since disconnected, there is nothing to stream. That is a different
@@ -85,22 +120,15 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None):
     except HttpError as exc:
         raise map_http_error(exc)
 
-    response = StreamingHttpResponse(
-        chunks,
-        content_type=shot.mime_type or 'application/octet-stream',
-    )
-    disposition = 'attachment' if download else 'inline'
-    # The filename goes inside a quoted header value, so strip characters
-    # that would break out of the quotes (or the header itself).
-    safe_filename = (
-        (shot.filename or '')
-        .replace('"', '_')
-        .replace('\r', '_')
-        .replace('\n', '_')
-    )
-    response['Content-Disposition'] = f'{disposition}; filename="{safe_filename}"'
+    stream = services.stream_cached_drive_bytes(shot.google_file_id, chunks)
+    response = StreamingHttpResponse(stream, content_type=content_type)
+    response['Content-Disposition'] = disposition
     if shot.file_size:
         response['Content-Length'] = str(shot.file_size)
+    if max_age is not None:
+        response['Cache-Control'] = f'public, max-age={max(0, int(max_age))}'
+    else:
+        response['Cache-Control'] = 'private, no-store'
     return response
 
 
@@ -428,7 +456,19 @@ class DriveFilePreviewView(APIView):
 
     def get(self, request, file_id):
         token = request.query_params.get('sig', '')
-        if token and services.verify_drive_preview(file_id, token):
+        expires_param = request.query_params.get('exp')
+        verified = False
+        max_age = None
+        if token:
+            if expires_param is None:
+                verified = services.verify_drive_preview(file_id, token)
+            elif services.verify_drive_preview(file_id, token, expires_at=expires_param):
+                verified = True
+                try:
+                    max_age = max(0, int(expires_param) - int(time.time()))
+                except (TypeError, ValueError):
+                    max_age = 0
+        if verified:
             shot = (
                 Screenshot.objects.filter(google_file_id=file_id, status='available')
                 .select_related('connection')
@@ -436,7 +476,9 @@ class DriveFilePreviewView(APIView):
             )
             if shot is None:
                 raise GalleryFileNotFound()
-            return _screenshot_stream_response(request, file_id, download=False, shot=shot)
+            return _screenshot_stream_response(
+                request, file_id, download=False, shot=shot, max_age=max_age
+            )
 
         user = request.user
         if user is None or not user.is_authenticated:

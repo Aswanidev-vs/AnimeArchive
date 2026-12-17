@@ -11,32 +11,24 @@
       :items="items"
       :start-id="viewerStart"
       @close="viewerOpen = false"
-      @deleted="onDeleted"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { api } from '~/services/api/client'
+import { computed, ref } from 'vue'
+import { useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot } from '~/services/api/types'
 
-const items = ref<Screenshot[]>([])
-const loading = ref(true)
+const { data, isPending } = useScreenshotsQuery({ favourite: true })
+const loading = isPending
+const items = computed<Screenshot[]>(() => data.value ?? [])
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
 }
-const onDeleted = (id: string) => {
-  items.value = items.value.filter((s) => s.id !== id)
-  if (!items.value.length) viewerOpen.value = false
-}
-onMounted(async () => {
-  items.value = await api.listScreenshots({ favourite: true })
-  loading.value = false
-})
 </script>
 
 <style scoped>

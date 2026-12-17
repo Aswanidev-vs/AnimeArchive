@@ -91,10 +91,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { ArrowLeft, Pencil, Trash2 } from '@lucide/vue'
+import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
+import { ArrowLeft, Pencil, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
+import {
+  invalidateCollectionData,
+  queryKeys,
+  toggleFavouriteAndInvalidate,
+  useCollectionQuery,
+  useScreenshotsQuery,
+} from '~/services/api/queries'
 import type { Collection, Screenshot } from '~/services/api/types'
 import GalleryGrid from '~/components/gallery/GalleryGrid.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
@@ -103,11 +111,14 @@ import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
+const queryClient = useQueryClient()
 const collectionId = String(route.params.id)
 
-const collection = ref<Collection | null>(null)
-const shots = ref<Screenshot[]>([])
-const loading = ref(true)
+const { data: collectionData, isPending: collectionPending } = useCollectionQuery(collectionId)
+const { data: shotsData, isPending: shotsPending } = useScreenshotsQuery({ collectionId })
+const collection = computed<Collection | null>(() => collectionData.value ?? null)
+const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
+const loading = computed(() => collectionPending.value || shotsPending.value)
 const selected = ref<Set<string>>(new Set())
 const removing = ref(false)
 const viewerOpen = ref(false)
@@ -117,21 +128,6 @@ const editName = ref('')
 const editDesc = ref('')
 const saving = ref(false)
 const showDelete = ref(false)
-
-const load = async () => {
-  loading.value = true
-  try {
-    const [col, items] = await Promise.all([
-      api.getCollection(collectionId),
-      api.listScreenshots({ collectionId }),
-    ])
-    collection.value = col
-    shots.value = items
-    selected.value = new Set()
-  } finally {
-    loading.value = false
-  }
-}
 
 const toggleSelect = (id: string) => {
   const next = new Set(selected.value)
@@ -144,11 +140,7 @@ const clearSelection = () => {
 }
 
 const handleFav = async (id: string) => {
-  const updated = await api.toggleFavourite(id)
-  if (updated) {
-    const i = shots.value.findIndex((s) => s.id === id)
-    if (i >= 0) shots.value[i] = updated
-  }
+  await toggleFavouriteAndInvalidate(queryClient, id)
 }
 
 const openViewer = (id: string) => {
@@ -157,12 +149,10 @@ const openViewer = (id: string) => {
 }
 
 const onDeleted = (id: string) => {
-  shots.value = shots.value.filter((s) => s.id !== id)
   if (selected.value.has(id)) {
     selected.value.delete(id)
     selected.value = new Set(selected.value)
   }
-  if (!shots.value.length) viewerOpen.value = false
 }
 
 const removeSelected = async () => {
@@ -172,7 +162,8 @@ const removeSelected = async () => {
     for (const shotId of selected.value) {
       await api.removeFromCollection(collection.value.id, shotId)
     }
-    await load()
+    clearSelection()
+    await invalidateCollectionData(queryClient)
   } finally {
     removing.value = false
   }
@@ -194,7 +185,7 @@ const saveEdit = async () => {
       description: editDesc.value,
     })
     showEdit.value = false
-    await load()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
   } finally {
     saving.value = false
   }
@@ -208,10 +199,9 @@ const confirmDelete = async () => {
   if (!collection.value) return
   showDelete.value = false
   await api.deleteCollection(collection.value.id)
+  await invalidateCollectionData(queryClient)
   await router.push('/collections')
 }
-
-onMounted(load)
 </script>
 
 <style scoped>

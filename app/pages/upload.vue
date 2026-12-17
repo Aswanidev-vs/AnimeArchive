@@ -214,10 +214,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import type { MediaType, UploadItem, Anime } from '~/services/api/types'
+import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
+import type { MediaType, UploadItem } from '~/services/api/types'
 
 const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
   { value: 'series', label: 'Series' },
@@ -232,11 +234,15 @@ const MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 const queue = ref<UploadItem[]>([])
-const animeList = ref<Anime[]>([])
+const queryClient = useQueryClient()
+const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
+const animeList = computed(() => animeData.value ?? [])
 const uploading = ref(false)
 const successCount = ref(0)
 const selectionError = ref('')
-const animeLoadError = ref('')
+const animeLoadError = computed(() =>
+  animeLoadFailed.value ? 'Could not load series — type a new name instead.' : '',
+)
 // Uncommitted text per queue item while its tags are being typed.
 const tagDrafts = ref<Record<string, string>>({})
 const modalOpen = ref(false)
@@ -350,7 +356,6 @@ const addFiles = (files: File[]) => {
     selectionError.value = `Skipped ${rejected.join('; ')}.`
   }
 
-  const defaultSeries = animeList.value[0]
   for (const f of accepted) {
     const id = `q${Date.now()}-${Math.random()}`
     const previewUrl = URL.createObjectURL(f)
@@ -362,8 +367,8 @@ const addFiles = (files: File[]) => {
       status: 'queued',
       metadata: {
         title: '',
-        seriesName: defaultSeries?.title ?? '',
-        mediaType: defaultSeries?.mediaType ?? 'series',
+        seriesName: '',
+        mediaType: 'series',
         season: 1,
         episodeNumber: 1,
         tags: [],
@@ -416,11 +421,9 @@ const startUpload = async () => {
     }
   }
   uploading.value = false
-  // A newly typed series must show up in the dropdown for the next upload.
-  try {
-    animeList.value = await api.listAnime()
-  } catch {
-    /* best-effort refresh; the queue keeps working */
+  // A newly typed series must show up in the dropdown and gallery queries.
+  if (successCount.value) {
+    await invalidateUploadData(queryClient)
   }
   const hasError = queue.value.some((item) => item.status === 'error')
   if (!hasError && successCount.value) {
@@ -435,15 +438,6 @@ const startUpload = async () => {
     if (!queue.value.length) activeId.value = ''
   }, 1500)
 }
-
-onMounted(async () => {
-  try {
-    animeList.value = await api.listAnime()
-  } catch (error) {
-    animeLoadError.value =
-      error instanceof Error ? error.message : 'Could not load series — type a new name instead.'
-  }
-})
 </script>
 
 <style scoped>
@@ -668,6 +662,11 @@ onMounted(async () => {
 .queue__field .field {
   height: 36px;
   font-size: 12px;
+}
+/* Native datalist pickers add a select-like arrow; keep suggestions on typing
+   but let the field read as the text input it is. */
+.queue__field input[list]::-webkit-calendar-picker-indicator {
+  display: none !important;
 }
 .queue__field textarea.field {
   height: auto;

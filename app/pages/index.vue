@@ -15,7 +15,7 @@
 
     <!-- Featured cut: the frame is full-bleed, its caption sits in the scrim -->
     <section v-if="featured" class="hero" :aria-label="`Featured cut: ${featured.title || 'Untitled'}`">
-      <img v-if="featured.thumbUrl" :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" />
+      <img v-if="featured.thumbUrl" :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" fetchpriority="high" />
       <div class="hero__scrim" />
       <div class="hero__top">
         <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured cut</span>
@@ -121,22 +121,27 @@
       :items="allScreenshots"
       :start-id="viewerStart"
       @close="viewerOpen = false"
-      @deleted="onDeleted"
     />
   </section>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, computed } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import type { Screenshot, Anime, Collection } from '~/services/api/types'
+import { queryKeys, useAnimeQuery, useCollectionsQuery, useScreenshotsQuery } from '~/services/api/queries'
+import type { Screenshot, Collection } from '~/services/api/types'
 import { cutNo, episodeNo } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 
-const allScreenshots = ref<Screenshot[]>([])
-const allAnime = ref<Anime[]>([])
-const allCollections = ref<Collection[]>([])
+const queryClient = useQueryClient()
+const { data: screenshotsData } = useScreenshotsQuery()
+const { data: animeData } = useAnimeQuery()
+const { data: collectionsData } = useCollectionsQuery()
+const allScreenshots = computed<Screenshot[]>(() => screenshotsData.value ?? [])
+const allAnime = computed(() => animeData.value ?? [])
+const allCollections = computed<Collection[]>(() => collectionsData.value ?? [])
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const filter = ref<{ kind: 'all' | 'favourites' | 'series'; id?: string }>({ kind: 'all' })
@@ -171,33 +176,10 @@ const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
 }
-const onDeleted = (id: string) => {
-  const removed = allScreenshots.value.find((s) => s.id === id)
-  allScreenshots.value = allScreenshots.value.filter((s) => s.id !== id)
-  if (removed) {
-    const anime = allAnime.value.find((a) => a.id === removed.animeId)
-    if (anime) anime.screenshotCount = Math.max(0, anime.screenshotCount - 1)
-  }
-  if (!allScreenshots.value.length) viewerOpen.value = false
-}
 const handleFav = async (id: string) => {
-  const updated = await api.toggleFavourite(id)
-  if (updated) {
-    const i = allScreenshots.value.findIndex((s) => s.id === id)
-    if (i >= 0) allScreenshots.value[i] = updated
-  }
+  await api.toggleFavourite(id)
+  await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
-
-onMounted(async () => {
-  const [shots, anime, cols] = await Promise.all([
-    api.listScreenshots(),
-    api.listAnime(),
-    api.listCollections(),
-  ])
-  allScreenshots.value = shots
-  allAnime.value = anime
-  allCollections.value = cols
-})
 </script>
 
 <style scoped>

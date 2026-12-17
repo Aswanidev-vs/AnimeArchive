@@ -44,21 +44,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
-import { api } from '~/services/api/client'
-import type { Anime } from '~/services/api/types'
+import { ref, computed, watch } from 'vue'
 import { useGallery } from '~/composables/useGallery'
+import { useAnimeQuery } from '~/services/api/queries'
 
-const { items, loading, viewMode, selected, filters, load, toggleSelect, clearSelection, toggleFavourite } =
+const { items, loading, viewMode, selected, filters, toggleSelect, clearSelection, toggleFavourite } =
   useGallery()
-const animeList = ref<Anime[]>([])
+const { data: animeData } = useAnimeQuery()
+const animeList = computed(() => animeData.value ?? [])
 const tags = computed(() => Array.from(new Set(items.value.flatMap((s) => s.tags))))
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 
 const onFilters = (f: any) => {
   filters.value = f
-  load()
 }
 const handleFav = async (id: string) => {
   await toggleFavourite(id)
@@ -68,17 +67,13 @@ const openViewer = (id: string) => {
   viewerOpen.value = true
 }
 const onDeleted = (id: string) => {
-  items.value = items.value.filter((s) => s.id !== id)
   if (selected.value.has(id)) {
     selected.value.delete(id)
     selected.value = new Set(selected.value)
   }
-  if (!items.value.length) viewerOpen.value = false
 }
-
-onMounted(async () => {
-  animeList.value = await api.listAnime()
-  await load()
+watch(items, (list) => {
+  if (viewerOpen.value && !list.length) viewerOpen.value = false
 })
 </script>
 

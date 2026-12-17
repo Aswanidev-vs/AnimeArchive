@@ -199,6 +199,23 @@ MAX_UPLOAD_SIZE_MB = int(os.environ.get('MAX_UPLOAD_SIZE_MB', '50'))
 GOOGLE_DRIVE_MAX_UPLOAD_MB = int(
     os.environ.get('GOOGLE_DRIVE_MAX_UPLOAD_MB', str(MAX_UPLOAD_SIZE_MB))
 )
+# Signed Drive preview URLs stay stable within this window (seconds) so
+# browsers can cache them; each token is valid for 1x–2x the window.
+DRIVE_PREVIEW_URL_TTL_SECONDS = int(
+    os.environ.get('DRIVE_PREVIEW_URL_TTL_SECONDS', str(6 * 60 * 60))
+)
+# Derived disk cache for Drive preview/download bytes. Empty means
+# MEDIA_ROOT/drive-cache. Kept bounded so two members share repeated downloads.
+DRIVE_PREVIEW_CACHE_DIR = os.environ.get('DRIVE_PREVIEW_CACHE_DIR', '')
+DRIVE_PREVIEW_CACHE_MAX_BYTES = int(
+    os.environ.get('DRIVE_PREVIEW_CACHE_MAX_BYTES', str(3 * 1024 * 1024 * 1024))
+)
+DRIVE_PREVIEW_CACHE_TTL_SECONDS = int(
+    os.environ.get('DRIVE_PREVIEW_CACHE_TTL_SECONDS', str(7 * 24 * 60 * 60))
+)
+DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES = int(
+    os.environ.get('DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES', str(25 * 1024 * 1024))
+)
 
 # The SPA needs credentialed requests for the OAuth session flow; origins are
 # already an explicit allowlist above, so this stays opt-in per environment.

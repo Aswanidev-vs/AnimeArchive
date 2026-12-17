@@ -8,42 +8,71 @@ stored in **their own Google Drive** and browsed through one shared gallery.
 
 ## Stack
 
-- **Front end:** Nuxt 4 (Vue 3, TypeScript) in SPA mode, Tailwind CSS,
-  Lucide icons. All data loads client-side; there is no SSR.
-- **Back end:** Django 6 + Django REST Framework (`backend/`), Pillow for
-  thumbnails/dimensions.
+- **Front end:** Nuxt 4 (Vue 3, TypeScript) in SPA mode, TanStack Vue Query
+  for server-state caching/invalidation, Tailwind CSS, Lucide icons. All data
+  loads client-side; there is no SSR.
+- **Back end:** Django 6 + Django REST Framework (`backend/`). Pillow
+  converts uploads to AVIF (WebP fallback), preserves animated frames, builds
+  thumbnails and derives dimensions/checksums.
 - **Database:** Neon PostgreSQL via `DATABASE_URL` (SQLite fallback for
   tests/local experiments). Neon stores metadata, connections, gallery
   membership and upload records — never image bytes.
 - **Storage:** Google Drive per member (`drive.file` scope only) via
   `google-api-python-client`; OAuth tokens Fernet-encrypted at rest.
-  Members without a connected Drive upload to local disk.
+  Originals go to `ScreenshotLibrary/<Series Name>/` in the uploader's own
+  Drive; members without a connected Drive upload to local disk. Derived
+  thumbnails and a bounded preview cache live on the origin disk.
 - **Auth:** Django session sign-in (two app accounts), then per-member
   Google OAuth 2.0 connection. See [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md).
 
 ## Architecture in 30 seconds
 
 ```
-Browser (Nuxt SPA, :3000)
+Browser (Nuxt SPA + TanStack Query, :3000)
   │  REST/JSON (+ session cookie, CSRF)
   ▼
 Django API (:8000) ── Neon PostgreSQL: users, series/episodes/images,
-  │                   Drive connections (encrypted tokens), gallery,
-  │                   upload records, quota snapshots, sync state
-  │  Google APIs (per-member credentials, auto-refresh)
+  │                   collections, Drive connections (encrypted tokens),
+  │                   gallery, upload records, quota snapshots, sync state
+  │  ├─ Origin disk: local originals/thumbnails + bounded Drive preview cache
+  │  └─ Google Drive API (each member's own credentials, auto-refresh)
   ▼
-Each member's Google Drive: ScreenshotLibrary/ folders hold the bytes
+Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
 ```
 
-Uploads keep their series/episode/tag filing in the archive, but when the
-uploader has a connected Drive the bytes land there; the gallery streams
-them back through short-lived signed preview URLs. Uploads are **never**
-redirected to the other member's Drive — a full Drive is a 507 error.
+**Upload path**
+
+1. Files are accepted in the upload modal (Title, Series, Type, Season,
+   Episode, Tags, optional Timestamp/Notes) and re-encoded once as AVIF, with
+   WebP as fallback if AVIF encoding is unavailable. Animated GIF/APNG/WebP
+   frames are preserved.
+2. If the uploader has a connected Drive, the converted original goes to
+   `ScreenshotLibrary/<Series Name>/` in **their own** Drive. A small derived
+   thumbnail is saved locally so gallery cards never download full originals.
+3. If the uploader has no Drive connection, the original is stored on local
+   disk instead. A connection that needs re-authentication is an error, not a
+   silent fallback. Uploads are **never** redirected to the other member's
+   Drive; a full Drive returns a 507 error.
+
+**Read path**
+
+1. The SPA loads metadata through TanStack Query (`/api/screenshots/`,
+   `/api/anime/`, `/api/collections/`, …) and shares cached results across
+   pages; mutations invalidate the affected keys.
+2. Gallery cards use locally cached thumbnails. The viewer streams originals:
+   local files via `/media/...`, Drive files via short-lived signed preview
+   URLs (`?exp=...&sig=...`).
+3. Signed preview URLs stay stable within a time window so browsers can cache
+   them. The origin keeps a bounded disk cache of Drive preview bytes, so a
+   file downloaded once from Google is reused across views by both members
+   (and removed when the cut is deleted).
+4. Deleting a cut removes its Drive file (when Drive-backed), local files,
+   preview cache, and archive rows.
 
 ## Quick start (Docker)
 
 ```bash
-cp backend/.env.example .env   # then fill in DATABASE_URL + GOOGLE_* (see below)
+cp backend/.env.example .env   # fill in DATABASE_URL + GOOGLE_* (see below)
 docker compose up --build
 ```
 
@@ -51,16 +80,22 @@ docker compose up --build
 - API: http://localhost:8000/api/
 - Django admin: http://localhost:8000/admin/
 
-The API image migrates + collects static files on boot and seeds only the
-two member accounts (`ANIMEARCHIVE_SEED_DEMO=true` also inserts demo
-series/frames — off by default). Set passwords for the seeded users with
-`manage.py changepassword haruki` (and `miyu`), or via the admin.
+The API container runs migrations, collects static files and seeds the two
+member accounts (`haruki` and `miyu`) on boot. Set their passwords with
+`docker compose exec api python manage.py changepassword haruki` (and `miyu`),
+or via the admin.
+
+Docker Compose sets `ANIMEARCHIVE_SEED_DEMO=false`, so only the two member
+accounts and the local storage account are seeded. Set
+`ANIMEARCHIVE_SEED_DEMO=true` in `.env` if you want the demo series/frames.
+Set `CORS_ALLOW_CREDENTIALS=true` in `.env` for session sign-in when running
+the backend outside Compose (Compose already defaults it to `true`).
 
 > First time? Do the Google setup below before connecting Drive in the app.
 
 ## Local development
 
-Front end (bun; npm works too):
+Front end (bun; npm works too; Docker uses `package-lock.json`):
 
 ```bash
 bun install
@@ -72,13 +107,17 @@ Back end (uv; or a plain venv + pip with the same dependencies):
 ```bash
 cd backend
 uv sync
+cp .env.example .env   # or put shared values in the repo-root .env
 uv run python manage.py migrate
-uv run python manage.py seed_archive   # members + storage account (demo off by default)
+ANIMEARCHIVE_SEED_DEMO=false uv run python manage.py seed_archive
 uv run python manage.py runserver      # http://127.0.0.1:8000
 ```
 
+> `seed_archive` defaults to seeding demo content when
+> `ANIMEARCHIVE_SEED_DEMO` is unset; pass `false` on a real archive.
+
 Settings load `backend/.env` first, then the repo-root `.env` as fallback,
-so a root `.env` with `DATABASE_URL` works for both `manage.py` and compose.
+so a root `.env` with `DATABASE_URL` works for both `manage.py` and Compose.
 
 Front-end API base (`app/services/api/http.ts`):
 
@@ -89,7 +128,8 @@ Front-end API base (`app/services/api/http.ts`):
 
 ## Environment
 
-Copy `backend/.env.example` to `.env` and fill in values. The important ones:
+Copy `backend/.env.example` to `.env` (or `backend/.env`) and fill in values.
+Never commit a filled `.env` — it is gitignored; `.env.example` is the template.
 
 | Variable | Purpose |
 | --- | --- |
@@ -97,14 +137,22 @@ Copy `backend/.env.example` to `.env` and fill in values. The important ones:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client (Web application) |
 | `GOOGLE_REDIRECT_URI` | Must match the Console registration exactly |
 | `GOOGLE_TOKEN_ENCRYPTION_KEY` | Fernet key for tokens at rest (comma-separate to rotate) |
-| `GOOGLE_OAUTH_SCOPES` | Defaults to `openid,email,profile,.../drive.file` |
-| `GOOGLE_OAUTH_ENVIRONMENT` | `testing` vs `production` (see expiry note below) |
+| `GOOGLE_OAUTH_SCOPES` | Defaults to `openid`, canonical userinfo email/profile, and `.../auth/drive.file` |
+| `GOOGLE_OAUTH_ENVIRONMENT` | `testing` vs `production` note for operators (actual expiry is controlled by the Google consent screen) |
+| `FRONTEND_URL` | Where the OAuth callback redirects the browser (default `http://localhost:3000`) |
+| `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` | Front-end origins allowed to call the API (include both `localhost:3000` and `127.0.0.1:3000` locally) |
+| `CORS_ALLOW_CREDENTIALS` | Must be `true` so the SPA can carry the session cookie (the example template ships `false`; Compose's fallback is `true`, but a copied `.env` with `false` overrides it) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
-| `CORS_ALLOW_CREDENTIALS` | `true` so the SPA can carry the session cookie |
-| `API_REQUIRE_AUTH` | `true` closes the archive API; Drive endpoints always require auth |
-| `ANIMEARCHIVE_SEED_DEMO` | `true` also seeds demo series/frames (off by default) |
+| `API_REQUIRE_AUTH` | `true` closes the archive API; Drive/OAuth endpoints always require auth |
+| `ANIMEARCHIVE_SEED_DEMO` | `false` seeds only accounts/storage (Compose sets `false`; CLI defaults to demo on) |
+| `DRIVE_PREVIEW_URL_TTL_SECONDS` | Stable signed preview URL window (default 21600 = 6 h; tokens live 1–2× the window) |
+| `DRIVE_PREVIEW_CACHE_DIR` | Origin disk cache directory (default `MEDIA_ROOT/drive-cache`) |
+| `DRIVE_PREVIEW_CACHE_MAX_BYTES` | Total cache budget (default 3 GiB) |
+| `DRIVE_PREVIEW_CACHE_TTL_SECONDS` | Cache entry TTL (default 7 days) |
+| `DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES` | Skip caching single files above this size (default 25 MiB) |
 
-Never commit a filled `.env` (it is gitignored; `.env.example` is the template).
+Also set `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` and
+`NUXT_PUBLIC_API_BASE` appropriately for any non-local deployment.
 
 ## Google Drive setup
 
@@ -118,41 +166,96 @@ Full walkthrough in [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md). Summary:
    **Testing mode expires Drive refresh tokens after 7 days** — affected
    users simply reconnect; publishing removes the expiry.
 4. In the app: **Settings → Account** sign in as yourself, then
-   **Google Drive → Connect**. OAuth uses PKCE + server-side state.
+   **Google Drive → Connect**. OAuth uses PKCE + single-use server-side state.
+
+Disconnecting revokes/clears the local tokens but keeps the Drive folder/files
+and archive records. Drive-backed frames then need a reconnect (same account)
+before they can be previewed or deleted again.
 
 ## Features
 
-- Home dashboard (featured frame, tallies, newest cuts, series boards, collections)
-- Gallery with masonry/grid/compact views, filters, selection, viewer
-  (keyboard navigation, zoom, favourite, add-to-collection)
-- Anime library + per-series episode reels; collections CRUD
-- Favourites and recently-added views
-- Upload with drag-and-drop, queue, progress, metadata
-  (series/episode/tags/characters) — bytes to the uploader's Drive when connected
-- Unified Drive gallery API across both accounts (`/api/drive/files/…`)
-  with source-account attribution, pagination, signed previews
-- Per-member Drive quota endpoint; upload quota pre-checks and 507 handling
-- Global search (Ctrl/Cmd+K)
-- Settings: account sign-in, Google Drive connection status/quota, storage
-  usage, dark/light themes
+- **Home dashboard** — featured frame, tally cards, newest cuts, series boards,
+  collections.
+- **Gallery** — masonry/grid/compact views, series/tag/favourite filters,
+  selection, viewer with keyboard navigation, zoom, favourite,
+  add-to-collection, delete cut, and neighbour prefetch.
+- **Anime library** — series detail page with episode reels and per-series
+  counts; series types (Series / Movie / OVA / ONA).
+- **Collections** — create/edit/delete shelves, detail page with gallery and
+  viewer, add from viewer, bulk remove from shelf.
+- **Favourites** and **Recently added** views.
+- **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
+  per-file progress, Title, Series combobox, Type, Season, Episode, tag
+  capsules, optional Timestamp and Notes. New series are created on first
+  upload and reused by name.
+- **Fast Drive delivery** — derived local thumbnails, stable signed preview
+  URLs, HTTP cache headers, bounded origin preview cache, local `/media`
+  immutable caching, and TanStack Query in the SPA.
+- **Unified Drive gallery API** across both accounts (`/api/drive/files/…`)
+  with source-account attribution, pagination and signed previews.
+- **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
+- **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
+- **Settings** — app account sign-in, Google Drive connection status/quota,
+  storage usage, dark/light theme (Night Desk UI).
 
-The archive API is open by default for this private two-person tool
-(`API_REQUIRE_AUTH=true` closes it); all Drive/OAuth endpoints always
-require a signed-in member.
+### Security / privacy notes
+
+- OAuth access/refresh tokens are Fernet-encrypted at rest and never returned
+  by serializers.
+- The archive API (`/api/screenshots/`, collections, etc.) is **open by
+  default** (`API_REQUIRE_AUTH=false`) for this private two-person tool.
+  Set `API_REQUIRE_AUTH=true` and protect `/admin/` / `/media/` (or keep the
+  stack on a private network) before exposing it publicly.
+- Drive/OAuth endpoints require a signed-in member. Signed preview URLs
+  (`?exp=...&sig=...`) are capability URLs valid until their expiry and are
+  accepted without a session so `<img>` tags can load cross-origin.
+- `/media/` is served directly by Django in all modes; local media URLs are
+  UUID-based and cached as immutable.
+
+## Drive preview cache & backfill
+
+- New Drive uploads save a derived thumbnail locally automatically.
+- Existing Drive-backed images created before this feature can be backfilled
+  once (idempotent; skips records without a Drive row and reports failures):
+
+```bash
+docker compose exec api python manage.py backfill_drive_thumbnails
+# or locally:
+cd backend && uv run python manage.py backfill_drive_thumbnails
+```
+
+- Preview byte cache lives at `MEDIA_ROOT/drive-cache` (in Compose this is the
+  persisted `api-media` volume). Delete a cut to purge its cached copy; cache
+  entries also expire per TTL and are evicted oldest-first over the size cap.
 
 ## API overview
 
-Archive (existing front-end contract): `/api/anime/` (incl.
-`/api/anime/<id>/episodes/`), `/api/screenshots/`, `/api/collections/`,
-`/api/search/`, `/api/storage/`.
+**Archive**
 
-Google/Drive (new): `GET /api/auth/google/login|callback|status/`,
-`POST /api/auth/google/disconnect/`, `GET /api/drive/storage/`,
-`POST /api/drive/upload/`, `GET /api/drive/files/` (+ `/{id}/`, `preview/`,
-`download/`), plus `POST /api/auth/app-login/`, `GET /api/auth/app-session/`,
-`POST /api/auth/app-logout/`. Errors are consistent
-`{"code": "...", "message": "..."}` JSON (401 `GOOGLE_REAUTH_REQUIRED`,
-507 `STORAGE_QUOTA_EXCEEDED`, 429 `GOOGLE_RATE_LIMITED`, …). Full table in
+- `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
+  `POST /api/screenshots/<id>/toggle_favourite/`
+  (list filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`, `limit`)
+- `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
+- `GET /api/episodes/`, `GET /api/tags/`
+- `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
+  `POST /api/collections/<id>/add_image/`, `POST /api/collections/<id>/remove_image/`
+- `GET /api/search/?q=`, `GET /api/storage/`
+
+**Auth / Google Drive**
+
+- `POST /api/auth/app-login/`, `GET /api/auth/app-session/`,
+  `POST /api/auth/app-logout/`
+- `GET /api/auth/google/login|callback|status/`,
+  `POST /api/auth/google/disconnect/`
+- `GET /api/drive/storage/`, `POST /api/drive/upload/`,
+  `GET /api/drive/files/` (+ `/<file_id>/`, `preview/`, `download/`)
+- Signed previews: `GET /api/drive/files/<file_id>/preview/?exp=<unix>&sig=<sig>`
+  (also accepts the older timestamp signature and session-authenticated
+  previews for gallery members).
+
+Errors are consistent `{"code": "...", "message": "..."}` JSON (401
+`GOOGLE_REAUTH_REQUIRED`, 507 `STORAGE_QUOTA_EXCEEDED`, 429
+`GOOGLE_RATE_LIMITED`, …). Full table in
 [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md#5-endpoints).
 
 ## Tests
@@ -164,7 +267,8 @@ cd backend
 DATABASE_URL=sqlite:///:memory: uv run python manage.py test
 ```
 
-Front end:
+Front end (there is no unit-test runner yet; type-check/build + manual browser
+verification):
 
 ```bash
 bun run typecheck
@@ -174,12 +278,21 @@ bun run build
 ## Project layout
 
 ```
-app/            Nuxt front end (pages, components, services/api client)
+app/
+  pages/                 home, gallery, recent, favourites, upload,
+                         settings, anime/*, collections/*
+  components/            app shell, gallery, viewer, collections, ui, search
+  composables/           useGallery, useAnimeIndex, useSidebar, useTheme
+  plugins/               vue-query.client.ts, api-unreachable.client.ts
+  services/api/          client.ts, http.ts, queries.ts (TanStack keys/hooks), types.ts
+  assets/css/            tokens.css, tailwind.css, base.css
 backend/
-  archive/      series/episodes/images/collections API + ingest pipeline
-  storage/      storage accounts + per-file locations
-  gdrive/       Google OAuth, Drive service, unified gallery, tests
-  config/       Django settings + root URLs
-docs/           GOOGLE_SETUP.md and direction notes
+  archive/               series/episodes/images/collections API + ingest pipeline
+                         + management commands (seed_archive, backfill_drive_thumbnails)
+  storage/               storage accounts + per-file locations
+  gdrive/                OAuth, Drive service, stable signed previews,
+                         preview cache, unified gallery API, tests
+  config/                Django settings + root URLs
+docs/                    GOOGLE_SETUP.md and design/architecture notes
 docker-compose.yml
 ```

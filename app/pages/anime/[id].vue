@@ -59,7 +59,6 @@
       :items="filteredShots"
       :start-id="viewerStart"
       @close="viewerOpen = false"
-      @deleted="onDeleted"
     />
   </div>
 
@@ -75,18 +74,28 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Heart, Images } from '@lucide/vue'
-import { api } from '~/services/api/client'
+import {
+  useAnimeDetailQuery,
+  useEpisodesQuery,
+  useScreenshotsQuery,
+} from '~/services/api/queries'
 import type { Anime, Screenshot, Episode } from '~/services/api/types'
 import { animeNo } from '~/utils/catalog'
 
 const route = useRoute()
-const anime = ref<Anime | null>(null)
-const shots = ref<Screenshot[]>([])
-const episodes = ref<Episode[]>([])
-const loading = ref(true)
+const animeId = computed(() => String(route.params.id))
+const { data: animeData, isPending: animePending } = useAnimeDetailQuery(animeId)
+const { data: episodesData } = useEpisodesQuery(animeId)
+const { data: shotsData, isPending: shotsPending } = useScreenshotsQuery(
+  computed(() => ({ animeId: animeId.value })),
+)
+const anime = computed<Anime | null>(() => animeData.value ?? null)
+const episodes = computed<Episode[]>(() => episodesData.value ?? [])
+const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
+const loading = computed(() => animePending.value || shotsPending.value)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
@@ -98,19 +107,6 @@ const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
 }
-const onDeleted = (id: string) => {
-  shots.value = shots.value.filter((s) => s.id !== id)
-  if (anime.value) anime.value.screenshotCount = Math.max(0, anime.value.screenshotCount - 1)
-  if (!filteredShots.value.length) viewerOpen.value = false
-}
-
-onMounted(async () => {
-  const id = route.params.id as string
-  anime.value = await api.getAnime(id)
-  episodes.value = await api.listEpisodes(id)
-  shots.value = await api.listScreenshots({ animeId: id })
-  loading.value = false
-})
 </script>
 
 <style scoped>

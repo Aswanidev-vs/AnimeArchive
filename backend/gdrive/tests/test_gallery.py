@@ -158,6 +158,22 @@ class GalleryApiTests(GDriveTestCase):
         self.assertIn('haru-frame.png', disposition)
         self.assertEqual(response_body_bytes(response), png_bytes)
 
+    def test_preview_second_request_is_served_from_disk_cache(self):
+        png_bytes = make_png_bytes()
+        FakeMediaIoBaseDownload.content_by_file_id['file-miyu-cached'] = png_bytes
+        self._shot(self.conn_m, self.miyu, 'file-miyu-cached')
+
+        first = self.client.get(file_url('file-miyu-cached', 'preview'))
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(response_body_bytes(first), png_bytes)
+        self.assertEqual(first.headers.get('Cache-Control'), 'private, no-store')
+        self.fake.files_resource.get_media_calls.clear()
+
+        second = self.client.get(file_url('file-miyu-cached', 'preview'))
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(response_body_bytes(second), png_bytes)
+        self.assertEqual(self.fake.files_resource.get_media_calls, [])
+
     def test_preview_disconnected_connection_returns_400(self):
         self._shot(self.conn_m, self.miyu, 'file-miyu-disc')
         self.conn_m.is_connected = False

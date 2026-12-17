@@ -7,3 +7,5 @@
 - Request canonical Google `userinfo.email` and `userinfo.profile` scopes; Google may return those URLs even when shorthand `email`/`profile` aliases were requested, and strict oauthlib validation rejects that apparent scope change.
 - The Upload page uses the local `/api/screenshots/` endpoint for series/episode metadata; Google Drive `/api/drive/upload/` is a separate model and is not interchangeable without a gallery integration decision.
 - Keep the upload limit in `MAX_UPLOAD_SIZE_MB` for both local validation and request sizing; default Docker CORS/CSRF origins must include both `localhost:3000` and `127.0.0.1:3000` because the browser treats them as different sites.
+- Drive preview URLs must bucket their signed `exp` (not `now + TTL` per response) so identical URLs reach browser caches; pair with a bounded origin disk cache and local derived thumbnails for Drive uploads.
+- TanStack Vue Query owns SPA server state; invalidate key prefixes after mutations (`screenshots`, `anime`, `collections`, `storage`, `google`) and bridge `ApiUnreachableError` from `QueryCache.onError` to the global banner because query errors bypass Vue's error handler.

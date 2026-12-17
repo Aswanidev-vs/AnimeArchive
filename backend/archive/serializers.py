@@ -12,7 +12,7 @@ from django.conf import settings
 from rest_framework import serializers
 
 from archive.models import Anime, Collection, Episode, Image, Tag
-from gdrive.services import sign_drive_preview
+from gdrive.services import build_drive_preview_path
 from storage.models import ImageLocation, StorageAccount
 
 
@@ -204,20 +204,16 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def _drive_preview_url(self, obj, location_type):
         """Signed preview URL for Drive-backed frames (see gdrive preview view)."""
-        location = (
-            obj.locations.filter(
-                location_type=location_type,
-                storage_account__provider=StorageAccount.GDRIVE,
-            )
-            .order_by('-created_at')
-            .first()
-        )
-        if location is None:
+        locations = [
+            location
+            for location in obj.locations.all()
+            if location.location_type == location_type
+            and location.storage_account.provider == StorageAccount.GDRIVE
+        ]
+        if not locations:
             return ''
-        path = (
-            f'/api/drive/files/{location.object_key}/preview/'
-            f'?sig={sign_drive_preview(location.object_key)}'
-        )
+        location = max(locations, key=lambda item: item.created_at)
+        path = build_drive_preview_path(location.object_key)
         request = self.context.get('request')
         return request.build_absolute_uri(path) if request else path
 

@@ -52,7 +52,6 @@ import type { Screenshot } from '~/services/api/types'
 import GalleryImageCard from './GalleryImageCard.vue'
 import EmptyState from './EmptyState.vue'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
-import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = defineProps<{
   items: Screenshot[]
@@ -66,9 +65,6 @@ const emit = defineEmits<{
   'toggle-favourite': [id: string]
   open: [id: string]
 }>()
-
-const { load } = useAnimeIndex()
-onMounted(load)
 
 const root = ref<HTMLElement | null>(null)
 const columnCount = ref(3)
