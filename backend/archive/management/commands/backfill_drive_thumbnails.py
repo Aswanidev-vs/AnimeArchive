@@ -3,6 +3,8 @@
 from io import BytesIO
 
 from django.core.management.base import BaseCommand
+from django.db import transaction
+from django.db.models import Exists, OuterRef
 
 from archive.ingest import build_thumbnail, local_account
 from archive.models import Image
@@ -20,22 +22,40 @@ class Command(BaseCommand):
             help='Only process the first N images (0 means all).',
         )
 
+    @staticmethod
+    def _needs_backfill(image):
+        if not image.thumbnail:
+            return True
+        if not image.has_local_thumbnail:
+            return True
+        return not image.thumbnail.storage.exists(image.thumbnail.name)
+
     def handle(self, *args, **options):
+        local_thumbnail_locations = ImageLocation.objects.filter(
+            image=OuterRef('pk'),
+            location_type=ImageLocation.THUMBNAIL,
+            storage_account__provider=StorageAccount.LOCAL,
+            object_key=OuterRef('thumbnail'),
+        )
         queryset = (
-            Image.objects.filter(thumbnail='')
-            .filter(
+            Image.objects.filter(
                 locations__location_type=ImageLocation.ORIGINAL,
                 locations__storage_account__provider=StorageAccount.GDRIVE,
             )
+            .annotate(has_local_thumbnail=Exists(local_thumbnail_locations))
             .distinct()
             .order_by('pk')
         )
         limit = options.get('limit') or 0
-        if limit > 0:
-            queryset = queryset[:limit]
+        considered = updated = skipped = failed = 0
 
-        updated = skipped = failed = 0
         for image in queryset.iterator():
+            if not self._needs_backfill(image):
+                continue
+            if limit > 0 and considered >= limit:
+                break
+            considered += 1
+
             location = (
                 image.locations.filter(
                     location_type=ImageLocation.ORIGINAL,
@@ -56,23 +76,59 @@ class Command(BaseCommand):
                 self.stderr.write(f'Image {image.pk}: no Drive screenshot record; skipped.')
                 continue
 
+            # A legacy row can have the local thumbnail file on disk without its
+            # ImageLocation row; repair the bookkeeping without re-downloading.
+            if image.thumbnail and image.thumbnail.storage.exists(image.thumbnail.name):
+                try:
+                    with transaction.atomic():
+                        ImageLocation.objects.get_or_create(
+                            image=image,
+                            storage_account=local_account(),
+                            object_key=image.thumbnail.name,
+                            defaults={
+                                'location_type': ImageLocation.THUMBNAIL,
+                                'verification_status': ImageLocation.VERIFIED,
+                                'size_bytes': image.thumbnail.size,
+                            },
+                        )
+                    updated += 1
+                except Exception as exc:
+                    failed += 1
+                    self.stderr.write(f'Image {image.pk}: {exc}')
+                continue
+
+            saved_name = None
             try:
                 payload = b''.join(drive_services.download_screenshot(drive_shot))
                 thumbnail = build_thumbnail(BytesIO(payload))
-                image.thumbnail.save(f'{image.pk}.jpg', thumbnail, save=False)
-                image.save(update_fields=['thumbnail'])
-                ImageLocation.objects.get_or_create(
-                    image=image,
-                    storage_account=local_account(),
-                    object_key=image.thumbnail.name,
-                    defaults={
-                        'location_type': ImageLocation.THUMBNAIL,
-                        'verification_status': ImageLocation.VERIFIED,
-                        'size_bytes': image.thumbnail.size,
-                    },
-                )
+                with transaction.atomic():
+                    image.thumbnail.save(f'{image.pk}.jpg', thumbnail, save=False)
+                    saved_name = image.thumbnail.name
+                    image.save(update_fields=['thumbnail'])
+                    ImageLocation.objects.get_or_create(
+                        image=image,
+                        storage_account=local_account(),
+                        object_key=image.thumbnail.name,
+                        defaults={
+                            'location_type': ImageLocation.THUMBNAIL,
+                            'verification_status': ImageLocation.VERIFIED,
+                            'size_bytes': image.thumbnail.size,
+                        },
+                    )
+                    # Regeneration assigns a new object key; drop the stale row
+                    # pointing at the deleted file so usage stays accurate.
+                    ImageLocation.objects.filter(
+                        image=image,
+                        storage_account__provider=StorageAccount.LOCAL,
+                        location_type=ImageLocation.THUMBNAIL,
+                    ).exclude(object_key=image.thumbnail.name).delete()
                 updated += 1
             except Exception as exc:  # external Drive/auth failures must not stop the batch
+                if saved_name:
+                    try:
+                        image.thumbnail.storage.delete(saved_name)
+                    except Exception:
+                        pass
                 failed += 1
                 self.stderr.write(f'Image {image.pk}: {exc}')
 
