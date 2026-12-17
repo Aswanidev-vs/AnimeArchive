@@ -399,6 +399,88 @@ class ScreenshotWriteTests(ArchiveBase):
         res = self.client.post(f'/api/screenshots/{self.img_shrine.pk}/toggle_favourite/')
         self.assertIs(res.json()['favourite'], False)
 
+    def test_patch_moves_cut_to_new_series_type_and_reel(self):
+        old_episode_id = self.img_shrine.episode_id
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {
+                'seriesName': 'Brand New Series',
+                'mediaType': 'movie',
+                'season': 2,
+                'episodeNumber': 3,
+                'coverUrl': 'https://example.com/brand-cover.jpg',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        new_anime = Anime.objects.get(title='Brand New Series')
+        self.assertEqual(new_anime.media_type, Anime.MOVIE)
+        self.assertEqual(new_anime.cover_url, 'https://example.com/brand-cover.jpg')
+        new_episode = Episode.objects.get(anime=new_anime, season=2, number=3)
+        self.assertEqual(body['animeId'], str(new_anime.pk))
+        self.assertEqual(body['episodeId'], str(new_episode.pk))
+        self.assertEqual(body['season'], 2)
+        self.assertEqual(body['episodeNumber'], 3)
+        self.img_shrine.refresh_from_db()
+        self.assertEqual(self.img_shrine.anime_id, new_anime.pk)
+        self.assertEqual(self.img_shrine.episode_id, new_episode.pk)
+        # The old series still has other cuts; its now-empty episode is pruned.
+        self.assertTrue(Anime.objects.filter(pk=self.edo.pk).exists())
+        self.assertFalse(Episode.objects.filter(pk=old_episode_id).exists())
+
+    def test_patch_moving_only_cut_prunes_old_series(self):
+        old_series = Anime.objects.create(title='Old Solo Series')
+        old_episode = Episode.objects.create(anime=old_series, season=1, number=1)
+        cut = Image.objects.create(
+            anime=old_series, episode=old_episode, title='Solo Cut',
+            uploaded_by=self.owner,
+        )
+        res = self.client.patch(
+            f'/api/screenshots/{cut.pk}/',
+            {
+                'seriesName': 'New Solo Series',
+                'mediaType': 'ova',
+                'season': 1,
+                'episodeNumber': 4,
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertFalse(Anime.objects.filter(pk=old_series.pk).exists())
+        self.assertFalse(Episode.objects.filter(pk=old_episode.pk).exists())
+        new_series = Anime.objects.get(title='New Solo Series')
+        self.assertEqual(new_series.media_type, Anime.OVA)
+        cut.refresh_from_db()
+        self.assertEqual(cut.anime_id, new_series.pk)
+        self.assertEqual(cut.episode.number, 4)
+
+    def test_patch_updates_existing_series_type_by_alt_title(self):
+        self.edo.alt_title = 'Edo no Kage'
+        self.edo.save(update_fields=['alt_title'])
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {
+                'seriesName': 'Edo no Kage',
+                'mediaType': 'ona',
+                'season': self.edo_eps[1].season,
+                'episodeNumber': self.edo_eps[1].number,
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.edo.refresh_from_db()
+        self.assertEqual(self.edo.media_type, Anime.ONA)
+        self.assertEqual(res.json()['animeId'], str(self.edo.pk))
+
+    def test_patch_rejects_blank_series_name(self):
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'seriesName': '   '},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
 
 class ScreenshotUploadTests(ArchiveBase):
     def test_upload_happy_path(self):

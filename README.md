@@ -179,7 +179,12 @@ before they can be previewed or deleted again.
 - **Gallery** — masonry/grid/compact views, series/tag/favourite filters,
   selection, viewer with keyboard navigation, zoom, favourite,
   add-to-collection, delete cut, neighbour prefetch, and an inline metadata
-  editor (title, scene title, tags, characters, timestamp, notes).
+  editor (title, series name via AniList autocomplete, type, season, episode
+  number, scene title, tags, characters, timestamp, notes). The expand button
+  opens an in-app view that fills the window with the image (hiding viewer
+  chrome) without triggering browser/OS fullscreen; Esc or the exit button
+  returns to the normal viewer. Moving a cut to a new series/episode prunes
+  empty parents and creates/updates the series with its media type and cover art.
 - **Anime library** — series detail page with episode reels and per-series
   counts; series types (Series / Movie / OVA / ONA). Series cover art comes
   from AniList: selecting a suggestion stores its cover URL on the series, and
@@ -267,8 +272,10 @@ docker compose exec api python manage.py prune_empty_anime
   `POST /api/screenshots/<id>/toggle_favourite/`;
   `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/wipe/`
   (PATCH updates metadata: title, sceneTitle, characters, tags, notes,
-  timecode, favourite, animeId/episodeId; list filters: `animeId`, `episodeId`,
-  `favourite`, `tag`, `collectionId`, `q`, `limit`)
+  timecode, favourite, animeId/episodeId, or `seriesName` + `mediaType` +
+  `season` + `episodeNumber` to move the cut to another series/episode; list
+  filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`,
+  `limit`)
 - `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;

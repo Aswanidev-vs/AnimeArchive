@@ -172,6 +172,8 @@ class ImageSerializer(serializers.ModelSerializer):
     id = serializers.SerializerMethodField()
     animeId = serializers.SerializerMethodField()
     episodeId = serializers.SerializerMethodField()
+    season = serializers.SerializerMethodField()
+    episodeNumber = serializers.SerializerMethodField()
     title = serializers.CharField(allow_blank=True)
     sceneTitle = serializers.CharField(source='scene_title', allow_blank=True)
     characters = JSONOrListField()
@@ -189,9 +191,10 @@ class ImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Image
         fields = [
-            'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
-            'notes', 'description', 'timecode', 'storage', 'thumbUrl', 'originalUrl',
-            'favourite', 'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+            'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'title',
+            'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
+            'storage', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
+            'uploadedAt', 'viewedAt', 'width', 'height',
         ]
 
     def get_storage(self, obj):
@@ -213,6 +216,12 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def get_episodeId(self, obj):
         return str(obj.episode_id) if obj.episode_id else None
+
+    def get_season(self, obj):
+        return obj.episode.season if obj.episode_id and obj.episode else None
+
+    def get_episodeNumber(self, obj):
+        return obj.episode.number if obj.episode_id and obj.episode else None
 
     def get_tags(self, obj):
         # Prefetched by the viewset; falls back to a query for ad-hoc use.
@@ -326,6 +335,17 @@ class ImageUpdateSerializer(serializers.Serializer):
     episodeId = serializers.PrimaryKeyRelatedField(
         source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
     )
+    seriesName = serializers.CharField(
+        required=False, allow_blank=True, write_only=True, max_length=255
+    )
+    mediaType = serializers.ChoiceField(
+        choices=Anime.MEDIA_TYPE_CHOICES, required=False, write_only=True
+    )
+    coverUrl = serializers.URLField(
+        source='cover_url', required=False, allow_blank=True, write_only=True, max_length=500
+    )
+    season = serializers.IntegerField(required=False, min_value=1)
+    episodeNumber = serializers.IntegerField(required=False, min_value=1, write_only=True)
 
     def validate(self, attrs):
         anime = attrs.get('anime')

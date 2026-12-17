@@ -3,6 +3,7 @@
     v-if="current"
     ref="root"
     class="viewer"
+    :class="{ 'viewer--expanded': expanded }"
     role="dialog"
     aria-modal="true"
     aria-label="Image viewer"
@@ -10,7 +11,7 @@
     @keydown="onKey"
   >
     <div class="viewer__main">
-      <header class="viewer__bar">
+      <header v-if="!expanded" class="viewer__bar">
         <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
         <span class="viewer__counter">
@@ -48,9 +49,20 @@
         >
           <ChevronRight :size="20" />
         </button>
+        <button
+          v-if="expanded"
+          ref="expandedExit"
+          class="viewer__exit"
+          type="button"
+          aria-label="Exit expanded view"
+          title="Exit expanded view (Esc)"
+          @click="toggleFullscreen"
+        >
+          <Minimize :size="18" />
+        </button>
       </div>
 
-      <footer class="viewer__toolbar">
+      <footer v-if="!expanded" class="viewer__toolbar">
         <div class="tools">
           <button class="tool" type="button" aria-label="Zoom out" @click="zoomOut">
             <Minus :size="16" />
@@ -71,7 +83,14 @@
           >
             <Heart :size="16" :fill="current.favourite ? 'currentColor' : 'none'" />
           </button>
-          <button class="tool" type="button" aria-label="Toggle fullscreen" @click="toggleFullscreen">
+          <button
+            ref="fullscreenTrigger"
+            class="tool"
+            type="button"
+            aria-label="Expand image"
+            title="Expand image"
+            @click="toggleFullscreen"
+          >
             <Maximize :size="16" />
           </button>
         </div>
@@ -79,7 +98,7 @@
       </footer>
     </div>
 
-    <aside class="panel" aria-label="Moment details">
+    <aside v-if="!expanded" class="panel" aria-label="Moment details">
       <header class="panel__head">
         <span class="panel__code">{{ cutNo(current.id) }}</span>
         <span class="panel__ep">{{ episodeNo(current.episodeId) }}</span>
@@ -209,16 +228,31 @@
       <div class="edit-form">
         <label class="edit-field">
           <span class="edit-label">Title</span>
-          <input v-model="editForm.title" class="field" maxlength="255" placeholder="Untitled" />
+          <input v-model="editForm.title" class="field" maxlength="255" placeholder="Name this cut" />
         </label>
-        <div class="edit-row">
+        <SeriesAutocomplete
+          :key="`edit-series-${editTargetId}`"
+          :item-id="`edit-${editTargetId}`"
+          :model-value="editForm.seriesName"
+          @update:model-value="onEditSeriesInput"
+          @select="onEditSeriesSelect"
+        />
+        <div class="edit-row edit-row--three">
           <label class="edit-field">
-            <span class="edit-label">Scene title</span>
-            <input v-model="editForm.sceneTitle" class="field" maxlength="255" placeholder="Optional" />
+            <span class="edit-label">Type</span>
+            <select v-model="editForm.mediaType" class="field">
+              <option v-for="option in MEDIA_TYPE_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </label>
           <label class="edit-field">
-            <span class="edit-label">Timestamp</span>
-            <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34" />
+            <span class="edit-label">Season</span>
+            <input v-model.number="editForm.season" class="field" type="number" min="1" />
+          </label>
+          <label class="edit-field">
+            <span class="edit-label">Episode</span>
+            <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" />
           </label>
         </div>
         <label class="edit-field">
@@ -226,13 +260,23 @@
           <input v-model="editForm.tags" class="field" placeholder="rain, night" />
           <span class="edit-hint">Separate tags with commas.</span>
         </label>
+        <div class="edit-row">
+          <label class="edit-field">
+            <span class="edit-label">Timestamp</span>
+            <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34 (optional)" />
+          </label>
+          <label class="edit-field">
+            <span class="edit-label">Scene title</span>
+            <input v-model="editForm.sceneTitle" class="field" maxlength="255" placeholder="Optional" />
+          </label>
+        </div>
         <label class="edit-field">
           <span class="edit-label">Characters</span>
           <input v-model="editForm.characters" class="field" placeholder="Ren, Yuki" />
           <span class="edit-hint">Separate characters with commas.</span>
         </label>
         <label class="edit-field">
-          <span class="edit-label">Notes</span>
+          <span class="edit-label">Notes <span class="edit-optional">(optional)</span></span>
           <textarea v-model="editForm.notes" class="field" rows="3" placeholder="Anything else about this frame" />
         </label>
         <p v-if="editError" class="edit-error" role="alert">{{ editError }}</p>
@@ -258,6 +302,7 @@ import {
   Plus,
   Heart,
   Maximize,
+  Minimize,
   ChevronDown,
   Check,
   Images,
@@ -265,7 +310,9 @@ import {
   Pencil,
 } from '@lucide/vue'
 import AppModal from '~/components/ui/AppModal.vue'
-import type { Screenshot, Collection } from '~/services/api/types'
+import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
+import type { MediaType, Screenshot, Collection } from '~/services/api/types'
+import type { AnimeSeriesSuggestion } from '~/services/anilist'
 import { api } from '~/services/api/client'
 import {
   invalidateCollectionData,
@@ -286,7 +333,14 @@ if (index.value < 0) index.value = 0
 const zoom = ref(1)
 const root = ref<HTMLElement | null>(null)
 const queryClient = useQueryClient()
-const { seriesName, seriesAlt } = useAnimeIndex()
+const { seriesName, seriesAlt, find, anime: animeIndex } = useAnimeIndex()
+
+const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
+  { value: 'series', label: 'Series' },
+  { value: 'movie', label: 'Movie' },
+  { value: 'ova', label: 'OVA' },
+  { value: 'ona', label: 'ONA' },
+]
 
 // Ids deleted in this session: filtered out immediately so the booth never
 // shows a cut the owner just removed, even before the parent list catches up.
@@ -353,12 +407,56 @@ const editError = ref('')
 const editTargetId = ref('')
 const editForm = reactive({
   title: '',
+  seriesName: '',
+  mediaType: 'series' as MediaType,
+  season: 1,
+  episodeNumber: 1,
+  coverUrl: undefined as string | undefined,
   sceneTitle: '',
   timecode: '',
   tags: '',
   characters: '',
   notes: '',
 })
+
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
+  const titles = new Set(
+    [
+      suggestion.title,
+      suggestion.english,
+      suggestion.romaji,
+      suggestion.native,
+      ...suggestion.synonyms,
+    ]
+      .map(normalizeSeriesTitle)
+      .filter(Boolean),
+  )
+  return animeIndex.value.find((item) => {
+    if (titles.has(normalizeSeriesTitle(item.title))) return true
+    return Boolean(item.altTitle && titles.has(normalizeSeriesTitle(item.altTitle)))
+  })
+}
+
+const onEditSeriesInput = (value: string) => {
+  editForm.seriesName = value
+  editForm.coverUrl = undefined
+  const match = animeIndex.value.find(
+    (item) =>
+      normalizeSeriesTitle(item.title) === normalizeSeriesTitle(value) ||
+      Boolean(item.altTitle && normalizeSeriesTitle(item.altTitle) === normalizeSeriesTitle(value)),
+  )
+  if (match?.mediaType) editForm.mediaType = match.mediaType
+}
+
+const onEditSeriesSelect = (suggestion: AnimeSeriesSuggestion) => {
+  const existing = archiveSeriesForSuggestion(suggestion)
+  editForm.seriesName = existing?.title ?? suggestion.title
+  editForm.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
+  if (existing?.mediaType) editForm.mediaType = existing.mediaType
+  else if (suggestion.mediaType) editForm.mediaType = suggestion.mediaType
+}
 
 const splitMetadataList = (value: string): string[] => {
   const seen = new Set<string>()
@@ -379,7 +477,13 @@ const openEdit = () => {
   editError.value = ''
   confirmingDelete.value = false
   editTargetId.value = current.value.id
+  const series = find(current.value.animeId)
   editForm.title = current.value.title ?? ''
+  editForm.seriesName = series?.title ?? ''
+  editForm.mediaType = series?.mediaType ?? 'series'
+  editForm.season = current.value.season ?? 1
+  editForm.episodeNumber = current.value.episodeNumber ?? 1
+  editForm.coverUrl = undefined
   editForm.sceneTitle = current.value.sceneTitle ?? ''
   editForm.timecode = current.value.timecode ?? ''
   editForm.tags = (current.value.tags ?? []).join(', ')
@@ -403,12 +507,32 @@ const closeEdit = () => {
 
 const saveEdit = async () => {
   if (saving.value) return
+  const seriesTitle = editForm.seriesName.trim()
+  const season = Number(editForm.season)
+  const episodeNumber = Number(editForm.episodeNumber)
+  if (!seriesTitle) {
+    editError.value = 'Enter a series name.'
+    return
+  }
+  if (!Number.isInteger(season) || season < 1) {
+    editError.value = 'Season must be a positive number.'
+    return
+  }
+  if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
+    editError.value = 'Episode must be a positive number.'
+    return
+  }
   saving.value = true
   editError.value = ''
   const id = editTargetId.value || current.value.id
   try {
     const updated = await api.updateScreenshot(id, {
       title: editForm.title.trim(),
+      seriesName: seriesTitle,
+      mediaType: editForm.mediaType,
+      season,
+      episodeNumber,
+      coverUrl: editForm.coverUrl,
       sceneTitle: editForm.sceneTitle.trim(),
       timecode: editForm.timecode.trim(),
       tags: splitMetadataList(editForm.tags),
@@ -423,7 +547,7 @@ const saveEdit = async () => {
     if (target) Object.assign(target, updated)
     editing.value = false
     relockBodyAfterModal()
-    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    await invalidateScreenshotData(queryClient)
   } catch (error) {
     editError.value = errorMessage(error, 'Could not save these changes.')
   } finally {
@@ -469,9 +593,21 @@ const toggleFav = async () => {
   }
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
+const expanded = ref(false)
+const fullscreenTrigger = ref<HTMLButtonElement | null>(null)
+const expandedExit = ref<HTMLButtonElement | null>(null)
+const setExpanded = async (value: boolean) => {
+  expanded.value = value
+  await nextTick()
+  if (value) expandedExit.value?.focus()
+  else if (fullscreenTrigger.value) fullscreenTrigger.value.focus()
+  else root.value?.focus()
+}
+// In-app expanded view: fills the window with the image and hides the viewer
+// chrome instead of putting the whole browser into OS-level fullscreen.
 const toggleFullscreen = () => {
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
-  else document.exitFullscreen?.()
+  if (confirmingDelete.value || deleting.value) return
+  void setExpanded(!expanded.value)
 }
 const pickCollection = (id: string) => {
   chosenCollection.value = id
@@ -489,6 +625,7 @@ const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     if (deleting.value) return
     if (confirmingDelete.value) confirmingDelete.value = false
+    else if (expanded.value) void setExpanded(false)
     else emit('close')
     return
   }
@@ -647,6 +784,29 @@ onUnmounted(() => {
 .viewer__nav--next {
   right: 12px;
 }
+.viewer__exit {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--gate-line);
+  border-radius: var(--r-pill);
+  background: var(--gate-bg);
+  color: var(--gate-text);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.viewer__exit:hover,
+.viewer__exit:focus-visible {
+  border-color: var(--gate-accent);
+  color: var(--gate-text);
+}
 .viewer__toolbar {
   display: flex;
   align-items: center;
@@ -782,6 +942,9 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) 120px;
   gap: 10px;
 }
+.edit-row--three {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
+}
 .edit-field {
   display: flex;
   flex-direction: column;
@@ -799,13 +962,19 @@ onUnmounted(() => {
   line-height: 15px;
   color: var(--text-muted);
 }
+.edit-optional {
+  font-weight: 400;
+  color: var(--text-muted);
+  opacity: 0.85;
+}
 .edit-error {
   font-size: 12px;
   line-height: 17px;
   color: var(--danger);
 }
 @media (max-width: 520px) {
-  .edit-row {
+  .edit-row,
+  .edit-row--three {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -951,6 +1120,25 @@ onUnmounted(() => {
     min-width: 44px;
     height: 44px;
   }
+}
+
+/* In-app expanded view: the image fills the window; no browser fullscreen. */
+.viewer--expanded {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.viewer--expanded .viewer__main {
+  grid-template-rows: minmax(0, 1fr);
+}
+.viewer--expanded .viewer__stage {
+  padding: 0;
+}
+.viewer--expanded .viewer__img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
 }
 
 .panel__danger {

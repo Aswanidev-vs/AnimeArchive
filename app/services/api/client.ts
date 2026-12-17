@@ -17,6 +17,7 @@ import type {
   ImportResult,
   Screenshot,
   ScreenshotFilters,
+  ScreenshotUpdate,
   SearchResult,
   StorageInfo,
   UploadItem,
@@ -26,7 +27,7 @@ import type {
 export interface ApiClient {
   listScreenshots(filters?: ScreenshotFilters): Promise<Screenshot[]>
   getScreenshot(id: string): Promise<Screenshot | null>
-  updateScreenshot(id: string, patch: Partial<Screenshot>): Promise<Screenshot | null>
+  updateScreenshot(id: string, patch: ScreenshotUpdate): Promise<Screenshot | null>
   deleteScreenshot(id: string): Promise<void>
   toggleFavourite(id: string): Promise<Screenshot | null>
   upload(item: UploadItem): Promise<Screenshot>
@@ -123,7 +124,21 @@ export const api: ApiClient = {
 
   async updateScreenshot(id, patch) {
     const body: Record<string, unknown> = {}
-    const writable = ['title', 'sceneTitle', 'notes', 'description', 'timecode', 'favourite', 'animeId', 'episodeId'] as const
+    const writable = [
+      'title',
+      'sceneTitle',
+      'notes',
+      'description',
+      'timecode',
+      'favourite',
+      'animeId',
+      'episodeId',
+      'seriesName',
+      'mediaType',
+      'season',
+      'episodeNumber',
+      'coverUrl',
+    ] as const
     for (const key of writable) {
       if (patch[key] !== undefined) body[key] = patch[key]
     }
