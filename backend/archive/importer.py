@@ -430,6 +430,23 @@ def _import_images(
     return image_map
 
 
+def _clean_collection_cover_url(value) -> str:
+    """Keep external cover URLs only; uploaded cover URLs are instance-local.
+
+    Serializers emit local `/media/...` URLs or signed `/api/drive/files/...`
+    previews for uploaded collection covers. Those reference files/expiring
+    links that a metadata-only import does not carry, so they are ignored
+    instead of becoming broken cover links.
+    """
+    cleaned = _clean_url(value)
+    if not cleaned:
+        return ''
+    path = urlparse(cleaned).path
+    if path.startswith('/media/') or path.startswith('/api/drive/files/'):
+        return ''
+    return cleaned
+
+
 def _import_collections(
     section: list,
     image_map: dict,
@@ -448,7 +465,7 @@ def _import_collections(
             warnings.append(f'collections[{index}]: skipped row without a name.')
             continue
         description = _clean_str(raw.get('description'))
-        cover_url = _clean_url(raw.get('coverUrl'))
+        cover_url = _clean_collection_cover_url(raw.get('coverUrl'))
 
         collection = (
             Collection.objects.filter(name__iexact=name).order_by('id').first()

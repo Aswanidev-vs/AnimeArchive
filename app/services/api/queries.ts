@@ -22,6 +22,7 @@ export const queryKeys = {
   episodes: (animeId: string) => ['anime', 'detail', animeId, 'episodes'] as const,
   collections: ['collections'] as const,
   collection: (id: string) => ['collections', 'detail', id] as const,
+  apiTokens: ['apiTokens'] as const,
   storage: ['storage'] as const,
   session: ['session'] as const,
   google: ['google'] as const,
@@ -62,6 +63,15 @@ export function useCollectionQuery(id: MaybeRefOrGetter<string>) {
   return useQuery({
     queryKey: computed(() => queryKeys.collection(String(toValue(id)))),
     queryFn: () => api.getCollection(String(toValue(id))),
+  })
+}
+
+export function useApiTokensQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.apiTokens,
+    queryFn: () => api.listApiTokens(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+    staleTime: 0,
   })
 }
 

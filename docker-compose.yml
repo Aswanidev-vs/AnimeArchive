@@ -32,6 +32,7 @@ services:
       # Where the OAuth callback returns the browser after Google consent.
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       ANIMEARCHIVE_SEED_DEMO: ${ANIMEARCHIVE_SEED_DEMO:-false}
+      API_REQUIRE_AUTH: ${API_REQUIRE_AUTH:-false}
     ports:
       - "8000:8000"
     volumes:

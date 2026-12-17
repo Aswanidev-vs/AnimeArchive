@@ -6,7 +6,7 @@
       :description="`${collections.length} shelves of cuts`"
     >
       <template #actions>
-        <button class="btn btn--primary" @click="showCreate = true">
+        <button type="button" class="btn btn--primary" @click="openCreate">
           <Plus :size="16" />
           New collection
         </button>
@@ -28,33 +28,77 @@
       </CollectionCard>
     </div>
 
-    <AppModal :open="showCreate" kicker="Collection" title="New collection" @close="showCreate = false">
+    <AppModal :open="showCreate" kicker="Collection" title="New collection" @close="closeCreate">
       <label class="form-row">
         <span class="form-label">Name</span>
-        <input v-model="newName" class="field" placeholder="e.g. Quiet endings" />
+        <input
+          v-model="newName"
+          class="field"
+          placeholder="e.g. Quiet endings"
+          :disabled="creating"
+        />
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="newDesc" class="field" rows="3" placeholder="What belongs on this shelf" />
+        <textarea
+          v-model="newDesc"
+          class="field"
+          rows="3"
+          placeholder="What belongs on this shelf"
+          :disabled="creating"
+        />
       </label>
+      <CollectionCoverField
+        v-model="newCover"
+        v-model:remove="newCoverRemove"
+        existing-url=""
+        :disabled="creating"
+      />
+      <p v-if="createError" class="form-error" role="alert">{{ createError }}</p>
       <template #actions>
-        <button class="btn btn--ghost" @click="showCreate = false">Cancel</button>
-        <button class="btn btn--primary" :disabled="!newName.trim()" @click="create">Create</button>
+        <button type="button" class="btn btn--ghost" :disabled="creating" @click="closeCreate">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!newName.trim() || creating"
+          @click="create"
+        >
+          {{ creating ? 'Creating…' : 'Create' }}
+        </button>
       </template>
     </AppModal>
 
-    <AppModal :open="!!editing" kicker="Collection" title="Edit collection" @close="editing = null">
+    <AppModal :open="!!editing" kicker="Collection" title="Edit collection" @close="closeEdit">
       <label class="form-row">
         <span class="form-label">Name</span>
-        <input v-model="editName" class="field" />
+        <input v-model="editName" class="field" :disabled="saving" />
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="editDesc" class="field" rows="3" />
+        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
       </label>
+      <CollectionCoverField
+        :key="editing ?? 'edit'"
+        v-model="editCover"
+        v-model:remove="editRemoveCover"
+        :existing-url="editCoverUrl"
+        :disabled="saving"
+      />
+      <p v-if="editError" class="form-error" role="alert">{{ editError }}</p>
       <template #actions>
-        <button class="btn btn--ghost" @click="editing = null">Cancel</button>
-        <button class="btn btn--primary" :disabled="!editName.trim()" @click="saveEdit">Save</button>
+        <button type="button" class="btn btn--ghost" :disabled="saving" @click="closeEdit">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!editName.trim() || saving"
+          @click="saveEdit"
+        >
+          {{ saving ? 'Saving…' : 'Save' }}
+        </button>
       </template>
     </AppModal>
 
@@ -78,12 +122,13 @@ import { ref, computed } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Plus, Pencil, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
 import {
   invalidateCollectionData,
   queryKeys,
   useCollectionsQuery,
 } from '~/services/api/queries'
-import type { Collection } from '~/services/api/types'
+import type { Collection, CollectionUpdateInput } from '~/services/api/types'
 
 const queryClient = useQueryClient()
 const { data: collectionsData } = useCollectionsQuery()
@@ -91,29 +136,100 @@ const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const showCreate = ref(false)
 const newName = ref('')
 const newDesc = ref('')
+const newCover = ref<File | null>(null)
+const newCoverRemove = ref(false)
+const creating = ref(false)
+const createError = ref('')
 const editing = ref<string | null>(null)
 const editName = ref('')
 const editDesc = ref('')
+const editCoverUrl = ref('')
+const editCover = ref<File | null>(null)
+const editRemoveCover = ref(false)
+const saving = ref(false)
+const editError = ref('')
 const deleteTarget = ref<Collection | null>(null)
 
-const create = async () => {
-  if (!newName.value.trim()) return
-  await api.createCollection({ name: newName.value, description: newDesc.value })
-  await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
+const resetCreate = () => {
   newName.value = ''
   newDesc.value = ''
+  newCover.value = null
+  newCoverRemove.value = false
+  createError.value = ''
+}
+const openCreate = () => {
+  resetCreate()
+  showCreate.value = true
+}
+const closeCreate = () => {
+  if (creating.value) return
   showCreate.value = false
+  resetCreate()
+}
+const create = async () => {
+  if (!newName.value.trim() || creating.value) return
+  creating.value = true
+  createError.value = ''
+  try {
+    await api.createCollection({
+      name: newName.value.trim(),
+      description: newDesc.value,
+      cover: newCover.value,
+    })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
+    resetCreate()
+    showCreate.value = false
+  } catch (error) {
+    createError.value = errorMessage(error, 'Could not create the collection.')
+  } finally {
+    creating.value = false
+  }
+}
+const resetEdit = () => {
+  editing.value = null
+  editName.value = ''
+  editDesc.value = ''
+  editCoverUrl.value = ''
+  editCover.value = null
+  editRemoveCover.value = false
+  editError.value = ''
 }
 const startEdit = (c: Collection) => {
-  editing.value = c.id
   editName.value = c.name
   editDesc.value = c.description ?? ''
+  editCoverUrl.value = c.coverUrl ?? ''
+  editCover.value = null
+  editRemoveCover.value = false
+  editError.value = ''
+  editing.value = c.id
+}
+const closeEdit = () => {
+  if (saving.value) return
+  resetEdit()
 }
 const saveEdit = async () => {
-  if (!editing.value) return
-  await api.updateCollection(editing.value, { name: editName.value, description: editDesc.value })
-  await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
-  editing.value = null
+  if (!editing.value || !editName.value.trim() || saving.value) return
+  saving.value = true
+  editError.value = ''
+  try {
+    const payload: CollectionUpdateInput = {
+      name: editName.value.trim(),
+      description: editDesc.value,
+      ...(editCover.value ? { cover: editCover.value } : {}),
+      ...(!editCover.value && editRemoveCover.value ? { removeCover: true } : {}),
+    }
+    const updated = await api.updateCollection(editing.value, payload)
+    if (!updated) {
+      editError.value = 'This collection is no longer available. It may have been deleted.'
+      return
+    }
+    await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
+    resetEdit()
+  } catch (error) {
+    editError.value = errorMessage(error, 'Could not save the collection.')
+  } finally {
+    saving.value = false
+  }
 }
 const askDelete = (c: Collection) => {
   deleteTarget.value = c
@@ -142,5 +258,15 @@ const confirmDelete = async () => {
   font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
+}
+.form-error {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 16px;
 }
 </style>

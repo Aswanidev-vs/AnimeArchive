@@ -326,6 +326,428 @@ class CollectionTests(ArchiveBase):
         self.assertEqual(res.json()['screenshotIds'], [])
 
 
+class CollectionCoverTests(ArchiveBase):
+    """Collection cover upload, replace, remove and cleanup paths."""
+
+    def _png_upload(self, name='cover.png', size=(2400, 1800)):
+        return SimpleUploadedFile(
+            name, make_png(name, size).getvalue(), content_type='image/png'
+        )
+
+    def _create_with_cover(self, name='Cover Vault', upload=None):
+        res = self.client.post(
+            '/api/collections/',
+            {'name': name, 'cover': upload or self._png_upload()},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        return res
+
+    def _create_drive_connection(self, google_account_id='g-owner-cover'):
+        from gdrive.models import GoogleDriveConnection
+
+        return GoogleDriveConnection.objects.create(
+            user=self.owner,
+            google_account_id=google_account_id,
+            google_email='owner@example.com',
+            drive_folder_id='folder-owner-cover',
+            is_connected=True,
+        )
+
+    def _fake_drive_upload(self, uploaded, file_ids):
+        from types import SimpleNamespace
+
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        pending = list(file_ids)
+
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            file_obj.seek(0)
+            payload = file_obj.read()
+            file_obj.seek(0)
+            google_file_id = pending.pop(0)
+            uploaded.append({
+                'connection': connection,
+                'user': user,
+                'filename': filename,
+                'mime_type': mime_type,
+                'description': description,
+                'series_name': series_name,
+                'payload': payload,
+                'google_file_id': google_file_id,
+            })
+            DriveScreenshot.objects.create(
+                connection=connection,
+                uploaded_by=user,
+                google_file_id=google_file_id,
+                filename=filename,
+                mime_type=mime_type,
+                status='available',
+            )
+            return SimpleNamespace(google_file_id=google_file_id)
+
+        return fake_upload
+
+    def test_create_collection_with_local_cover_and_list_returns_it(self):
+        res = self._create_with_cover(name='Local Cover Vault')
+        body = res.json()
+        self.assertTrue(body['coverUrl'].startswith('http'))
+        self.assertIn('/media/collection-covers/', body['coverUrl'])
+
+        collection = Collection.objects.get(pk=body['id'])
+        self.assertTrue(collection.cover_file)
+        self.assertTrue(collection.cover_file.name.startswith('collection-covers/'))
+        self.assertTrue(collection.cover_file.name.endswith(('.avif', '.webp')))
+        self.assertTrue(
+            collection.cover_file.storage.exists(collection.cover_file.name)
+        )
+        self.assertEqual(collection.cover_drive_file_id, '')
+        self.assertIsNone(collection.cover_image)
+        self.assertEqual(collection.cover_url, '')
+
+        rows = self.get_list('/api/collections/')
+        row = next(item for item in rows if item['id'] == body['id'])
+        self.assertEqual(row['coverUrl'], body['coverUrl'])
+
+    def test_custom_cover_replaces_cover_image_and_cover_url(self):
+        collection = Collection.objects.create(
+            name='Composite Cover', owner=self.owner,
+            cover_url='https://example.com/old-cover.jpg',
+            cover_image=self.img_rain,
+        )
+        res = self.client.patch(
+            f'/api/collections/{collection.pk}/',
+            {'cover': self._png_upload('new-cover.png')},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        collection.refresh_from_db()
+        self.assertIsNone(collection.cover_image)
+        self.assertEqual(collection.cover_url, '')
+        self.assertTrue(collection.cover_file)
+        self.assertIn('/media/collection-covers/', res.json()['coverUrl'])
+        # The referenced archive Image itself is never deleted.
+        self.assertTrue(Image.objects.filter(pk=self.img_rain.pk).exists())
+
+    def test_replace_local_cover_removes_old_file(self):
+        created = self._create_with_cover(name='Replaceable Vault').json()
+        collection = Collection.objects.get(pk=created['id'])
+        old_name = collection.cover_file.name
+        old_path = collection.cover_file.path
+        self.assertTrue(os.path.exists(old_path))
+
+        res = self.client.patch(
+            f'/api/collections/{collection.pk}/',
+            {'cover': self._png_upload('replacement.png', size=(1200, 900))},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertNotEqual(body['coverUrl'], created['coverUrl'])
+        self.assertIn('/media/collection-covers/', body['coverUrl'])
+
+        collection.refresh_from_db()
+        self.assertTrue(collection.cover_file)
+        self.assertNotEqual(collection.cover_file.name, old_name)
+        self.assertTrue(
+            collection.cover_file.storage.exists(collection.cover_file.name)
+        )
+        self.assertFalse(os.path.exists(old_path))
+
+    def test_remove_cover_clears_fields_and_deletes_file(self):
+        created = self._create_with_cover(name='Removable Vault').json()
+        collection = Collection.objects.get(pk=created['id'])
+        old_name = collection.cover_file.name
+        old_path = collection.cover_file.path
+        self.assertTrue(os.path.exists(old_path))
+
+        res = self.client.patch(
+            f'/api/collections/{collection.pk}/',
+            {'removeCover': True}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['coverUrl'], '')
+
+        collection.refresh_from_db()
+        self.assertFalse(collection.cover_file)
+        self.assertEqual(collection.cover_drive_file_id, '')
+        self.assertIsNone(collection.cover_image)
+        self.assertEqual(collection.cover_url, '')
+        self.assertFalse(os.path.exists(old_path))
+        self.assertFalse(collection.cover_file.storage.exists(old_name))
+
+    def test_cover_wins_over_remove_cover(self):
+        created = self._create_with_cover(name='Both Vault').json()
+        collection = Collection.objects.get(pk=created['id'])
+        res = self.client.patch(
+            f'/api/collections/{collection.pk}/',
+            {'removeCover': 'true', 'cover': self._png_upload('wins.png')},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        collection.refresh_from_db()
+        self.assertTrue(collection.cover_file)
+        self.assertIn('/media/collection-covers/', res.json()['coverUrl'])
+
+    def test_invalid_or_corrupt_cover_rejected_without_changes(self):
+        bad_mime = SimpleUploadedFile(
+            'notes.txt', b'not an image', content_type='text/plain'
+        )
+        res = self.client.post(
+            '/api/collections/',
+            {'name': 'Rejected Vault', 'cover': bad_mime},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('cover', res.json())
+        self.assertFalse(Collection.objects.filter(name='Rejected Vault').exists())
+
+        corrupt = SimpleUploadedFile(
+            'broken.png', b'definitely not a png', content_type='image/png'
+        )
+        res = self.client.post(
+            '/api/collections/',
+            {'name': 'Rejected Corrupt Vault', 'cover': corrupt},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('cover', res.json())
+        self.assertFalse(
+            Collection.objects.filter(name='Rejected Corrupt Vault').exists()
+        )
+
+        created = self._create_with_cover(name='Stable Vault').json()
+        collection = Collection.objects.get(pk=created['id'])
+        old_name = collection.cover_file.name
+        old_path = collection.cover_file.path
+        bad_update = SimpleUploadedFile(
+            'broken.png', b'not an image', content_type='image/png'
+        )
+        res = self.client.patch(
+            f'/api/collections/{collection.pk}/',
+            {'name': 'Changed Name', 'cover': bad_update},
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('cover', res.json())
+        collection.refresh_from_db()
+        self.assertEqual(collection.name, 'Stable Vault')
+        self.assertEqual(collection.cover_file.name, old_name)
+        self.assertTrue(os.path.exists(old_path))
+
+    def test_oversized_cover_rejected(self):
+        big = SimpleUploadedFile(
+            'big-cover.png', b'x' * (2 * 1024 * 1024), content_type='image/png'
+        )
+        with override_settings(MAX_UPLOAD_SIZE_MB=1):
+            res = self.client.post(
+                '/api/collections/',
+                {'name': 'Too Big Vault', 'cover': big},
+                format='multipart',
+            )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        body = res.json()
+        self.assertIn('cover', body)
+        self.assertIn('Maximum upload size is 1 MB.', str(body['cover']))
+        self.assertFalse(Collection.objects.filter(name='Too Big Vault').exists())
+
+    def test_local_cover_falls_back_to_webp(self):
+        from unittest import mock
+
+        from archive import covers
+
+        with mock.patch.object(covers, 'COVER_FORMATS', (covers.COVER_FORMATS[1],)):
+            res = self._create_with_cover(name='WebP Vault')
+        collection = Collection.objects.get(pk=res.json()['id'])
+        self.assertTrue(collection.cover_file.name.endswith('.webp'))
+        self.assertTrue(
+            collection.cover_file.storage.exists(collection.cover_file.name)
+        )
+
+    def test_drive_backed_cover_stores_id_and_signed_preview(self):
+        from unittest import mock
+
+        from gdrive import services as drive_services
+
+        connection = self._create_drive_connection()
+        uploaded = []
+        fake_upload = self._fake_drive_upload(uploaded, ['cover-drive-1'])
+
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload):
+            res = self._create_with_cover(name='Drive Cover Vault')
+
+        self.assertEqual(len(uploaded), 1)
+        call = uploaded[0]
+        self.assertEqual(call['connection'].pk, connection.pk)
+        self.assertEqual(call['user'].pk, self.owner.pk)
+        self.assertTrue(call['filename'].endswith(('.avif', '.webp')))
+        self.assertIn(call['mime_type'], {'image/avif', 'image/webp'})
+        self.assertEqual(call['description'], 'Collection cover: Drive Cover Vault')
+        self.assertEqual(call['series_name'], 'Collection Covers')
+
+        body = res.json()
+        self.assertIn(
+            '/api/drive/files/cover-drive-1/preview/?exp=', body['coverUrl']
+        )
+        self.assertIn('&sig=', body['coverUrl'])
+
+        collection = Collection.objects.get(pk=body['id'])
+        self.assertEqual(collection.cover_drive_file_id, 'cover-drive-1')
+        self.assertFalse(collection.cover_file)
+        self.assertIsNone(collection.cover_image)
+        self.assertEqual(collection.cover_url, '')
+
+        cached = drive_services.get_cached_drive_path('cover-drive-1')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), call['payload'])
+
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([b'remote-bytes']),
+        ) as download:
+            preview = self.client.get(body['coverUrl'])
+            self.assertEqual(preview.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                b''.join(preview.streaming_content), call['payload']
+            )
+        self.assertEqual(download.call_count, 0)
+
+    def test_drive_reauth_required_rolls_back_update(self):
+        connection = self._create_drive_connection()
+        connection.reauth_required = True
+        connection.save(update_fields=['reauth_required'])
+
+        res = self.client.patch(
+            f'/api/collections/{self.empty_collection.pk}/',
+            {
+                'name': 'Should Not Persist',
+                'cover': self._png_upload('reauth.png'),
+            },
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED, res.content)
+        self.assertEqual(res.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
+        self.empty_collection.refresh_from_db()
+        self.assertEqual(self.empty_collection.name, 'Background Art')
+        self.assertFalse(self.empty_collection.cover_file)
+        self.assertEqual(self.empty_collection.cover_drive_file_id, '')
+
+    def test_drive_quota_exceeded_rolls_back_collection_and_drive_row(self):
+        from unittest import mock
+
+        from gdrive.exceptions import StorageQuotaExceeded
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        self._create_drive_connection()
+
+        def failing_upload(connection, user, file_obj, filename, mime_type,
+                           description='', tags='', series_name=''):
+            DriveScreenshot.objects.create(
+                connection=connection,
+                uploaded_by=user,
+                google_file_id='cover-quota-1',
+                filename=filename,
+                mime_type=mime_type,
+                status='available',
+            )
+            raise StorageQuotaExceeded()
+
+        with mock.patch('gdrive.services.upload_screenshot', failing_upload):
+            res = self.client.post(
+                '/api/collections/',
+                {'name': 'Quota Vault', 'cover': self._png_upload('quota.png')},
+                format='multipart',
+            )
+        self.assertEqual(res.status_code, 507, res.content)
+        self.assertEqual(res.json()['code'], 'STORAGE_QUOTA_EXCEEDED')
+        self.assertFalse(Collection.objects.filter(name='Quota Vault').exists())
+        self.assertFalse(
+            DriveScreenshot.objects.filter(google_file_id='cover-quota-1').exists()
+        )
+
+    def test_delete_collection_removes_local_cover_file(self):
+        created = self._create_with_cover(name='Deletable Vault').json()
+        collection = Collection.objects.get(pk=created['id'])
+        cover_path = collection.cover_file.path
+        self.assertTrue(os.path.exists(cover_path))
+
+        res = self.client.delete(f'/api/collections/{collection.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Collection.objects.filter(pk=collection.pk).exists())
+        self.assertFalse(os.path.exists(cover_path))
+        self.assertTrue(Image.objects.filter(pk=self.img_rain.pk).exists())
+
+    def test_delete_collection_cleans_up_drive_cover(self):
+        from unittest import mock
+
+        self._create_drive_connection()
+        uploaded = []
+        with mock.patch(
+            'gdrive.services.upload_screenshot',
+            self._fake_drive_upload(uploaded, ['cover-drive-del']),
+        ):
+            created = self._create_with_cover(name='Drive Delete Vault').json()
+
+        with mock.patch('gdrive.services.delete_screenshot') as delete_shot:
+            res = self.client.delete(f"/api/collections/{created['id']}/")
+
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        delete_shot.assert_called_once()
+        shot = delete_shot.call_args[0][0]
+        self.assertEqual(shot.google_file_id, 'cover-drive-del')
+        self.assertFalse(Collection.objects.filter(pk=created['id']).exists())
+
+    def test_delete_collection_survives_drive_cleanup_failure(self):
+        from unittest import mock
+
+        self._create_drive_connection()
+        uploaded = []
+        with mock.patch(
+            'gdrive.services.upload_screenshot',
+            self._fake_drive_upload(uploaded, ['cover-drive-fail-del']),
+        ):
+            created = self._create_with_cover(name='Drive Fail Delete Vault').json()
+
+        with mock.patch(
+            'gdrive.services.delete_screenshot',
+            side_effect=RuntimeError('drive down'),
+        ):
+            res = self.client.delete(f"/api/collections/{created['id']}/")
+
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Collection.objects.filter(pk=created['id']).exists())
+
+    def test_replace_drive_cover_cleans_up_old_drive_asset(self):
+        from unittest import mock
+
+        self._create_drive_connection()
+        uploaded = []
+        fake_upload = self._fake_drive_upload(
+            uploaded, ['cover-drive-old', 'cover-drive-new']
+        )
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload):
+            created = self._create_with_cover(name='Drive Replace Vault').json()
+            with mock.patch('gdrive.services.delete_screenshot') as delete_shot:
+                res = self.client.patch(
+                    f"/api/collections/{created['id']}/",
+                    {'cover': self._png_upload('drive-replacement.png')},
+                    format='multipart',
+                )
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertIn(
+            '/api/drive/files/cover-drive-new/preview/?exp=',
+            res.json()['coverUrl'],
+        )
+        collection = Collection.objects.get(pk=created['id'])
+        self.assertEqual(collection.cover_drive_file_id, 'cover-drive-new')
+        self.assertFalse(collection.cover_file)
+        delete_shot.assert_called_once()
+        shot = delete_shot.call_args[0][0]
+        self.assertEqual(shot.google_file_id, 'cover-drive-old')
+
+
 class SearchTests(ArchiveBase):
     def test_search_finds_screenshot_by_title_and_tag(self):
         results = self.get_list('/api/search/?q=neon')
@@ -1511,6 +1933,38 @@ class ArchiveImportTests(ArchiveBase):
         row = next(c for c in collections if c['name'] == 'Favourite Cinematic Cuts')
         self.assertEqual(
             set(row['screenshotIds']), {str(rain_new.pk), str(neon_new.pk)}
+        )
+
+    def test_import_ignores_instance_local_collection_cover_urls(self):
+        payload = {
+            'collections': [
+                {
+                    'id': 'c1',
+                    'name': 'Local Cover Shelf',
+                    'coverUrl': 'http://testserver/media/collection-covers/abc.avif',
+                },
+                {
+                    'id': 'c2',
+                    'name': 'Drive Cover Shelf',
+                    'coverUrl': (
+                        'http://localhost:8000/api/drive/files/drive-1/preview/'
+                        '?exp=1&sig=abc'
+                    ),
+                },
+                {
+                    'id': 'c3',
+                    'name': 'External Cover Shelf',
+                    'coverUrl': 'https://example.com/external-cover.jpg',
+                },
+            ],
+        }
+        res = self._import_raw(payload)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(Collection.objects.get(name='Local Cover Shelf').cover_url, '')
+        self.assertEqual(Collection.objects.get(name='Drive Cover Shelf').cover_url, '')
+        self.assertEqual(
+            Collection.objects.get(name='External Cover Shelf').cover_url,
+            'https://example.com/external-cover.jpg',
         )
 
     def test_reimporting_the_same_export_is_idempotent(self):

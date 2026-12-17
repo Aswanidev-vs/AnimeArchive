@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'corsheaders',
     'rest_framework',
     'archive',
+    'api_access',
     'storage',
     'gdrive',
 ]
@@ -141,6 +142,7 @@ API_REQUIRE_AUTH = env_bool('API_REQUIRE_AUTH', False)
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
+        'api_access.authentication.ApiTokenAuthentication',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [

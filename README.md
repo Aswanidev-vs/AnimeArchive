@@ -6,6 +6,10 @@ A private, two-person anime screenshot archive. Preserve the moments,
 organise the memories, revisit the frames — with every member's screenshots
 stored in **their own Google Drive** and browsed through one shared gallery.
 
+Developer manual: [docs/index.html](docs/index.html) — a standalone landing and
+instruction site for the REST API and MCP access (also served from the
+repository's `docs/` folder on GitHub Pages).
+
 ## Stack
 
 - **Front end:** Nuxt 4 (Vue 3, TypeScript) in SPA mode, TanStack Vue Query
@@ -143,7 +147,7 @@ Never commit a filled `.env` — it is gitignored; `.env.example` is the templat
 | `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` | Front-end origins allowed to call the API (include both `localhost:3000` and `127.0.0.1:3000` locally) |
 | `CORS_ALLOW_CREDENTIALS` | Must be `true` so the SPA can carry the session cookie (the example template ships `false`; Compose's fallback is `true`, but a copied `.env` with `false` overrides it) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
-| `API_REQUIRE_AUTH` | `true` closes the archive API; Drive/OAuth endpoints always require auth |
+| `API_REQUIRE_AUTH` | `true` closes the archive API (archive endpoints require a session or bearer token); Drive/OAuth, token management and MCP endpoints always require auth. Compose passes this through from `.env` |
 | `ANIMEARCHIVE_SEED_DEMO` | `false` seeds only accounts/storage (Compose sets `false`; CLI defaults to demo on) |
 | `DRIVE_PREVIEW_URL_TTL_SECONDS` | Stable signed preview URL window (default 21600 = 6 h; tokens live 1–2× the window) |
 | `DRIVE_PREVIEW_CACHE_DIR` | Origin disk cache directory (default `MEDIA_ROOT/drive-cache`) |
@@ -190,8 +194,9 @@ before they can be previewed or deleted again.
   from AniList: selecting a suggestion stores its cover URL on the series, and
   missing covers are backfilled/resolved from AniList (cards fall back to an
   on-demand AniList lookup when `coverUrl` is empty).
-- **Collections** — create/edit/delete shelves, detail page with gallery and
-  viewer, add from viewer, bulk remove from shelf.
+- **Collections** — create/edit/delete shelves, custom cover upload/replace/remove
+  (stored in the uploader's Drive when connected, local disk fallback),
+  detail page with gallery and viewer, add from viewer, bulk remove from shelf.
 - **Favourites** and **Recently added** views.
 - **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
   per-file progress, Title, Series combobox, Type, Season, Episode, tag
@@ -205,9 +210,9 @@ before they can be previewed or deleted again.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
 - **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
 - **Settings** — app account sign-in, Google Drive connection status/quota,
-  storage usage, dark/light theme (Night Desk UI), plus Data management:
-  archive JSON export, metadata-only import, bulk delete and confirmed
-  wipe-all tools.
+  storage usage, dark/light theme (Night Desk UI), API & MCP token management
+  with copyable client config, plus Data management: archive JSON export,
+  metadata-only import, bulk delete and confirmed wipe-all tools.
 
 ### Security / privacy notes
 
@@ -222,6 +227,12 @@ before they can be previewed or deleted again.
   accepted without a session so `<img>` tags can load cross-origin.
 - `/media/` is served directly by Django in all modes; local media URLs are
   UUID-based and cached as immutable.
+- API tokens (Settings → API & MCP or `manage.py create_api_token`) are stored
+  as SHA-256 hashes and shown once at creation. Send them as
+  `Authorization: Bearer <token>` (or `X-API-Key`). Token management endpoints
+  and the MCP endpoint always require authentication, even when
+  `API_REQUIRE_AUTH=false`; set `API_REQUIRE_AUTH=true` to require auth on all
+  archive REST endpoints as well.
 
 ## Drive preview cache & backfill
 
@@ -280,6 +291,10 @@ docker compose exec api python manage.py prune_empty_anime
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
   `POST /api/collections/<id>/add_image/`, `POST /api/collections/<id>/remove_image/`
+  (multipart `POST`/`PATCH` accepts a `cover` image file to set/replace the
+  collection cover and `removeCover=true` to clear it; covers upload to the
+  uploader's Drive under `ScreenshotLibrary/Collection Covers/` when connected
+  and fall back to local disk only without a Drive connection)
 - `GET /api/search/?q=`, `GET /api/storage/`
 - `GET /api/export/` (streamed metadata JSON), `POST /api/import/`
   (multipart `file` or raw JSON; metadata-only, idempotent, transactional)
@@ -288,6 +303,10 @@ docker compose exec api python manage.py prune_empty_anime
 
 - `POST /api/auth/app-login/`, `GET /api/auth/app-session/`,
   `POST /api/auth/app-logout/`
+- `GET/POST /api/auth/api-tokens/`, `DELETE /api/auth/api-tokens/<id>/`
+  (session or bearer auth; list active tokens, create returns the raw token
+  once, delete revokes)
+- `POST /api/mcp/` (hosted stateless MCP endpoint; requires an API token)
 - `GET /api/auth/google/login|callback|status/`,
   `POST /api/auth/google/disconnect/`
 - `GET /api/drive/storage/`, `POST /api/drive/upload/`,
@@ -295,6 +314,49 @@ docker compose exec api python manage.py prune_empty_anime
 - Signed previews: `GET /api/drive/files/<file_id>/preview/?exp=<unix>&sig=<sig>`
   (also accepts the older timestamp signature and session-authenticated
   previews for gallery members).
+
+## API & MCP access
+
+The standalone developer manual at [docs/index.html](docs/index.html) covers
+the same setup with copyable snippets, an endpoint reference, the tool
+catalogue, protocol notes and JavaScript/Python recipes.
+
+Create a personal API token in **Settings → API & MCP** (the raw token is shown
+once) or from the CLI inside the API container:
+
+```bash
+docker compose exec api python manage.py create_api_token --user haruki --name "Claude desktop"
+```
+
+Authenticate REST calls with `Authorization: Bearer <token>` (or
+`X-API-Key: <token>`). The existing archive REST API works unchanged; to make
+authentication mandatory for every archive endpoint, set `API_REQUIRE_AUTH=true`
+on the API service.
+
+MCP clients connect to `POST /api/mcp/` with the same bearer header. The
+endpoint is stateless Streamable HTTP JSON-RPC 2.0, supports protocol versions
+`2024-11-05` through `2026-07-28` (legacy `initialize` handshake and modern
+`server/discover`), and exposes tools for:
+
+- `archive_overview`, `search_archive`
+- `list_anime`, `get_anime`
+- `list_collections`, `get_collection`
+- `list_cuts`, `get_cut`
+- `create_collection`, `add_cut_to_collection`, `remove_cut_from_collection`
+- `update_cut` (title, scene title, notes, timecode, tags, characters, favourite)
+
+Example client config (the Settings page shows the live URL and a copy button):
+
+```json
+{
+  "mcpServers": {
+    "animearchive": {
+      "url": "http://localhost:8000/api/mcp/",
+      "headers": { "Authorization": "Bearer <your-api-token>" }
+    }
+  }
+}
+```
 
 Errors are consistent `{"code": "...", "message": "..."}` JSON (401
 `GOOGLE_REAUTH_REQUIRED`, 507 `STORAGE_QUOTA_EXCEEDED`, 429
@@ -331,11 +393,14 @@ app/
   assets/css/            tokens.css, tailwind.css, base.css
 backend/
   archive/               series/episodes/images/collections API + ingest pipeline
+                         + collection cover storage (covers.py)
                          + management commands (seed_archive, backfill_drive_thumbnails)
+  api_access/            hashed API tokens, bearer auth, hosted MCP endpoint/tools
   storage/               storage accounts + per-file locations
   gdrive/                OAuth, Drive service, stable signed previews,
                          preview cache, unified gallery API, tests
   config/                Django settings + root URLs
-docs/                    GOOGLE_SETUP.md and design/architecture notes
+docs/                    index.html + assets/ (standalone API & MCP manual site),
+                         GOOGLE_SETUP.md and design/architecture notes
 docker-compose.yml
 ```

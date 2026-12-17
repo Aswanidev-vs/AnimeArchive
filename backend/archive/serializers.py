@@ -288,8 +288,14 @@ class CollectionSerializer(serializers.ModelSerializer):
         return str(obj.pk)
 
     def get_coverUrl(self, obj):
+        request = self.context.get('request')
+        if obj.cover_drive_file_id:
+            path = build_drive_preview_path(obj.cover_drive_file_id)
+            return request.build_absolute_uri(path) if request else path
+        local_url = existing_file_url(obj.cover_file, request)
+        if local_url:
+            return local_url
         if obj.cover_image is not None:
-            request = self.context.get('request')
             url = existing_file_url(obj.cover_image.thumbnail, request)
             if url:
                 return url
@@ -305,10 +311,12 @@ class CollectionSerializer(serializers.ModelSerializer):
 class CollectionWriteSerializer(serializers.ModelSerializer):
     description = serializers.CharField(allow_blank=True, required=False, default='')
     coverUrl = serializers.URLField(source='cover_url', required=False, allow_blank=True)
+    cover = serializers.FileField(write_only=True, required=False)
+    removeCover = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = Collection
-        fields = ['name', 'description', 'coverUrl']
+        fields = ['name', 'description', 'coverUrl', 'cover', 'removeCover']
 
     def validate_name(self, value):
         if not value.strip():
