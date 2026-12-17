@@ -177,7 +177,7 @@
             </span>
           </div>
         </div>
-        <div class="data-actions">
+        <div class="drive-actions">
           <button class="btn btn--primary" type="button" :disabled="exporting" @click="exportArchive">
             <Download :size="15" />
             {{ exporting ? 'Preparing…' : 'Export archive' }}
@@ -191,7 +191,7 @@
         <p v-if="dataError" class="form-error" role="alert">{{ dataError }}</p>
 
         <div class="danger-zone">
-          <p class="danger-zone__title">Danger zone</p>
+          <h3 class="danger-zone__title">Danger zone</h3>
           <p class="card__note">
             Deleting every cut removes each frame from the archive — and any Drive files behind them.
             This cannot be undone. Type <code class="code">DELETE ALL CUTS</code> to confirm.
@@ -543,11 +543,6 @@ const disconnectGoogle = async () => {
   gap: 8px;
   margin-top: 4px;
 }
-.data-actions {
-  display: flex;
-  gap: 8px;
-  margin-top: 4px;
-}
 .danger-zone {
   display: flex;
   flex-direction: column;
@@ -557,6 +552,7 @@ const disconnectGoogle = async () => {
   border-top: 1px solid var(--line);
 }
 .danger-zone__title {
+  margin: 0;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -565,13 +561,13 @@ const disconnectGoogle = async () => {
 }
 .danger-zone__row {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 .danger-zone__row .field {
   flex: 1 1 auto;
-  height: 36px;
-  font-size: 12px;
+  min-width: 0;
 }
 @media (max-width: 767px) {
   .settings__grid {

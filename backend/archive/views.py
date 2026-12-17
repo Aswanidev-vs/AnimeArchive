@@ -192,7 +192,9 @@ class ImageViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        wanted = [str(item) for item in raw_ids]
+        # Deduplicate while keeping order: the same cut listed twice must be
+        # processed (and reported) once, not deleted twice.
+        wanted = list(dict.fromkeys(str(item) for item in raw_ids))
         images = {str(image.pk): image
                   for image in image_queryset().filter(pk__in=[i for i in wanted if i.isdigit()])}
 
@@ -214,8 +216,8 @@ class ImageViewSet(viewsets.ModelViewSet):
         Destructive and irreversible (Drive files included), so it requires
         the confirmation phrase to be typed verbatim.
         """
-        supplied = (request.data.get('confirm') or '').strip()
-        if supplied != WIPE_CONFIRMATION_PHRASE:
+        supplied = request.data.get('confirm')
+        if not isinstance(supplied, str) or supplied.strip() != WIPE_CONFIRMATION_PHRASE:
             return Response(
                 {'confirm': f'Type "{WIPE_CONFIRMATION_PHRASE}" to confirm.'},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -487,10 +489,10 @@ class StorageInfoView(APIView):
 class ArchiveExportView(APIView):
     """`GET /api/export/` � the archive's metadata as a downloadable JSON file.
 
-    Streamed section by section rather than assembled in memory, so a large
-    archive does not have to fit in a worker. Metadata only: no bytes, no
-    provider credentials; ids stay internal so the file is a snapshot, not a
-    restore point.
+    Streamed item by item rather than assembled in memory, so a large archive
+    does not have to fit in a worker. Metadata only: no bytes, no provider
+    credentials; ids stay internal so the file is a snapshot, not a restore
+    point.
     """
 
     def get(self, request):
@@ -507,16 +509,21 @@ class ArchiveExportView(APIView):
     def _stream(self, request, stamp):
         context = {'request': request}
         sections = (
-            ('anime', lambda: AnimeSerializer(anime_queryset(), many=True, context=context).data),
-            ('episodes', lambda: EpisodeSerializer(episode_queryset(), many=True, context=context).data),
-            ('tags', lambda: TagSerializer(Tag.objects.all(), many=True, context=context).data),
-            ('collections', lambda: CollectionSerializer(
-                collection_queryset(), many=True, context=context).data),
-            ('images', lambda: ImageSerializer(image_queryset(), many=True, context=context).data),
+            ('anime', AnimeSerializer, anime_queryset()),
+            ('episodes', EpisodeSerializer, episode_queryset()),
+            ('tags', TagSerializer, Tag.objects.all()),
+            ('collections', CollectionSerializer, collection_queryset()),
+            ('images', ImageSerializer, image_queryset()),
         )
         yield '{\n'
         yield f'  "exportedAt": {json.dumps(stamp.isoformat())},\n'
-        for index, (name, build) in enumerate(sections):
-            comma = ',' if index < len(sections) - 1 else ''
-            yield f'  {json.dumps(name)}: {json.dumps(build(), default=str)}{comma}\n'
+        for index, (name, serializer_class, queryset) in enumerate(sections):
+            yield f'  {json.dumps(name)}: ['
+            first = True
+            for obj in queryset.iterator(chunk_size=200):
+                item = serializer_class(obj, context=context).data
+                yield ('\n    ' if first else ',\n    ') + json.dumps(item, default=str)
+                first = False
+            yield '\n  ]'
+            yield ',\n' if index < len(sections) - 1 else '\n'
         yield '}\n'

@@ -115,7 +115,6 @@ const runBulkDelete = async () => {
     const result = await api.bulkDeleteScreenshots(ids)
     const gone = new Set(result.deleted)
     selected.value = new Set([...selected.value].filter((id) => !gone.has(id)))
-    confirmBulkDelete.value = false
     await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
     if (result.failed.length) {
       const first = result.failed[0]
@@ -124,6 +123,9 @@ const runBulkDelete = async () => {
   } catch (error) {
     bulkError.value = errorMessage(error, 'Could not delete the selected cuts.')
   } finally {
+    // Always close the dialog: an error shown behind the open modal (or a
+    // success leaving it stuck) would be invisible to the member.
+    confirmBulkDelete.value = false
     bulkDeleting.value = false
   }
 }

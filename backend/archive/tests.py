@@ -878,6 +878,23 @@ class DataManagementTests(ArchiveBase):
             self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
         self.assertEqual(Image.objects.count(), 4)
 
+    def test_bulk_delete_processes_duplicate_ids_once(self):
+        duplicate = str(self.img_rain.pk)
+        res = self.client.post(
+            '/api/screenshots/bulk_delete/',
+            {'imageIds': [duplicate, duplicate]},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'deleted': [duplicate], 'failed': []})
+        self.assertFalse(Image.objects.filter(pk=duplicate).exists())
+        self.assertEqual(Image.objects.count(), 3)
+
+    def test_wipe_rejects_a_non_string_confirmation(self):
+        res = self.client.post('/api/screenshots/wipe/', {'confirm': 123}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(Image.objects.count(), 4)
+
     def test_wipe_requires_the_confirmation_phrase(self):
         res = self.client.post('/api/screenshots/wipe/', {'confirm': 'yes'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
