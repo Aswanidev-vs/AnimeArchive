@@ -429,6 +429,65 @@ class PreviewSigningAndCacheTests(GDriveTestCase):
         self.assertEqual(yielded, b'abcdef')
         self.assertIsNone(services.get_cached_drive_path('file-cache-too-big'))
 
+    def test_store_cached_drive_bytes_seeds_cache_atomically(self):
+        stored = services.store_cached_drive_bytes('file-seed', b'seeded-bytes')
+        self.assertTrue(stored)
+        cached = services.get_cached_drive_path('file-seed')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), b'seeded-bytes')
+        cache_dir = services._preview_cache_dir()
+        tmp_files = [p for p in cache_dir.rglob('*.tmp') if p.is_file()]
+        self.assertEqual(tmp_files, [])
+
+    def test_store_cached_drive_bytes_rejects_oversized_payload(self):
+        with override_settings(DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES=2):
+            stored = services.store_cached_drive_bytes('file-seed-big', b'abc')
+        self.assertFalse(stored)
+        self.assertIsNone(services.get_cached_drive_path('file-seed-big'))
+
+    def test_store_cached_drive_bytes_skips_when_cache_limits_disabled(self):
+        for setting, value in (
+            ('DRIVE_PREVIEW_CACHE_TTL_SECONDS', 0),
+            ('DRIVE_PREVIEW_CACHE_TTL_SECONDS', -1),
+            ('DRIVE_PREVIEW_CACHE_MAX_BYTES', 0),
+            ('DRIVE_PREVIEW_CACHE_MAX_BYTES', -1),
+        ):
+            file_id = f'file-seed-off-{setting.casefold()}-{value}'
+            with self.subTest(setting=setting, value=value):
+                with override_settings(**{setting: value}):
+                    stored = services.store_cached_drive_bytes(file_id, b'abc')
+                self.assertFalse(stored)
+                self.assertIsNone(services.get_cached_drive_path(file_id))
+                self.assertFalse(services._preview_cache_path(file_id).exists())
+
+    def test_store_cached_drive_bytes_skips_empty_payload(self):
+        self.assertFalse(services.store_cached_drive_bytes('file-seed-empty', b''))
+        self.assertIsNone(services.get_cached_drive_path('file-seed-empty'))
+        self.assertFalse(services._preview_cache_path('file-seed-empty').exists())
+
+    def test_store_cached_drive_bytes_tolerates_replace_failure(self):
+        with mock.patch.object(services.os, 'replace', side_effect=OSError('disk full')):
+            stored = services.store_cached_drive_bytes('file-seed-error', b'abc')
+        self.assertFalse(stored)
+        self.assertIsNone(services.get_cached_drive_path('file-seed-error'))
+        cache_dir = services._preview_cache_dir()
+        tmp_files = [p for p in cache_dir.rglob('*.tmp') if p.is_file()]
+        self.assertEqual(tmp_files, [])
+
+    def test_store_cached_drive_bytes_prunes_to_max_total_bytes(self):
+        with override_settings(DRIVE_PREVIEW_CACHE_MAX_BYTES=5):
+            self.assertTrue(
+                services.store_cached_drive_bytes('file-evict-a', b'aaaa')
+            )
+            services.store_cached_drive_bytes('file-evict-b', b'bbbb')
+            cache_dir = services._preview_cache_dir()
+            remaining = [
+                p for p in cache_dir.rglob('*')
+                if p.is_file() and not p.name.endswith('.tmp')
+            ]
+            self.assertEqual(len(remaining), 1)
+            self.assertLessEqual(sum(p.stat().st_size for p in remaining), 5)
+
     def test_delete_drive_file_removes_cached_copy(self):
         self.fake.register_file(
             file_id='file-cache-del', name='frame.png', parents=['folder-haru']

@@ -237,6 +237,13 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             tags=','.join(tag_names),
             series_name=image.anime.title,
         )
+        # Seed the preview cache with the exact uploaded bytes so the first
+        # preview request does not need to fetch the file back from Drive.
+        # Caching is best-effort and must never fail a landed Drive upload.
+        try:
+            drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+        except Exception:
+            pass
         # A small derived thumbnail stays on local disk so gallery cards never
         # download the full Drive original; Drive remains the source of truth.
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)

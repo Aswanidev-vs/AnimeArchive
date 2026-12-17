@@ -584,13 +584,17 @@ class DriveBackedUploadTests(ArchiveBase):
         from types import SimpleNamespace
         from unittest import mock
 
+        from gdrive import services as drive_services
         from gdrive.models import Screenshot as DriveScreenshot
 
         uploaded = []
 
         def fake_upload(connection, user, file_obj, filename, mime_type,
                         description='', tags='', series_name=''):
-            uploaded.append((connection, filename, mime_type, series_name))
+            file_obj.seek(0)
+            payload_bytes = file_obj.read()
+            file_obj.seek(0)
+            uploaded.append((connection, filename, mime_type, series_name, payload_bytes))
             DriveScreenshot.objects.create(
                 connection=connection, uploaded_by=user,
                 google_file_id='drive-file-1', filename=filename,
@@ -611,6 +615,13 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertIn(uploaded[0][2], {'image/avif', 'image/webp'})
         self.assertTrue(uploaded[0][1].endswith(('.avif', '.webp')))
         self.assertEqual(uploaded[0][3], self.edo.title)
+        expected_bytes = uploaded[0][4]
+
+        # Upload seeds the preview cache with the converted payload so the
+        # first preview request never has to hit Google Drive.
+        cached = drive_services.get_cached_drive_path('drive-file-1')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), expected_bytes)
 
         payload = res.json()
         self.assertIn('/api/drive/files/drive-file-1/preview/?exp=', payload['originalUrl'])
@@ -625,17 +636,74 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertEqual(providers, {StorageAccount.GDRIVE, StorageAccount.LOCAL})
         self.assertTrue(image.thumbnail and image.thumbnail.storage.exists(image.thumbnail.name))
 
-        # Signed preview streams anonymously (gallery <img> sends no cookies).
-        with mock.patch('gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])) as download:
+        # Signed preview streams anonymously (gallery <img> sends no cookies),
+        # and both requests are served from the seeded disk cache.
+        with mock.patch(
+            'gdrive.services.download_screenshot', return_value=iter([b'imgbytes'])
+        ) as download:
             preview = self.client.get(payload['originalUrl'])
             self.assertEqual(preview.status_code, status.HTTP_200_OK)
-            self.assertEqual(b''.join(preview.streaming_content), b'imgbytes')
+            self.assertEqual(b''.join(preview.streaming_content), expected_bytes)
             self.assertIn('public', preview.headers.get('Cache-Control', ''))
-            # The second request is served from the derived disk cache.
             again = self.client.get(payload['originalUrl'])
             self.assertEqual(again.status_code, status.HTTP_200_OK)
-            self.assertEqual(b''.join(again.streaming_content), b'imgbytes')
-        self.assertEqual(download.call_count, 1)
+            self.assertEqual(b''.join(again.streaming_content), expected_bytes)
+        self.assertEqual(download.call_count, 0)
+
+    def test_upload_succeeds_when_preview_cache_seed_fails(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from gdrive import services as drive_services
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            DriveScreenshot.objects.create(
+                connection=connection, uploaded_by=user,
+                google_file_id='drive-file-cache-fail', filename=filename,
+                mime_type=mime_type, status='available',
+            )
+            return SimpleNamespace(google_file_id='drive-file-cache-fail')
+
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload), \
+                mock.patch(
+                    'gdrive.services.store_cached_drive_bytes',
+                    side_effect=RuntimeError('cache down'),
+                ):
+            res = self.client.post(
+                '/api/screenshots/',
+                {'original': make_png('frame.png'), 'animeId': str(self.edo.pk)},
+                format='multipart',
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        image = Image.objects.get(pk=payload['id'])
+        providers = set(image.locations.values_list('storage_account__provider', flat=True))
+        self.assertEqual(providers, {StorageAccount.GDRIVE, StorageAccount.LOCAL})
+        self.assertEqual(image.locations.count(), 2)
+        self.assertIsNone(
+            drive_services.get_cached_drive_path('drive-file-cache-fail')
+        )
+
+    def test_upload_skips_preview_cache_when_cache_is_disabled(self):
+        from gdrive import services as drive_services
+
+        cases = (
+            ('drive-file-limit-size', {'DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES': 1}),
+            ('drive-file-limit-ttl', {'DRIVE_PREVIEW_CACHE_TTL_SECONDS': 0}),
+            ('drive-file-limit-total', {'DRIVE_PREVIEW_CACHE_MAX_BYTES': 0}),
+        )
+        for file_id, overrides in cases:
+            with self.subTest(overrides=overrides):
+                with override_settings(**overrides):
+                    payload = self._drive_backed_upload(file_id=file_id)
+                self.assertTrue(Image.objects.filter(pk=payload['id']).exists())
+                self.assertIsNone(drive_services.get_cached_drive_path(file_id))
+                self.assertFalse(
+                    drive_services._preview_cache_path(file_id).exists()
+                )
 
     def test_upload_without_connection_stays_local(self):
         self.connection.delete()
@@ -649,7 +717,7 @@ class DriveBackedUploadTests(ArchiveBase):
         providers = set(image.locations.values_list('storage_account__provider', flat=True))
         self.assertEqual(providers, {StorageAccount.LOCAL})
 
-    def _drive_backed_upload(self):
+    def _drive_backed_upload(self, file_id='drive-del-1'):
         from types import SimpleNamespace
         from unittest import mock
 
@@ -659,10 +727,10 @@ class DriveBackedUploadTests(ArchiveBase):
                         description='', tags='', series_name=''):
             DriveScreenshot.objects.create(
                 connection=connection, uploaded_by=user,
-                google_file_id='drive-del-1', filename=filename,
+                google_file_id=file_id, filename=filename,
                 mime_type=mime_type, status='available',
             )
-            return SimpleNamespace(google_file_id='drive-del-1')
+            return SimpleNamespace(google_file_id=file_id)
 
         with mock.patch('gdrive.services.upload_screenshot', fake_upload):
             res = self.client.post(
@@ -814,6 +882,28 @@ class DriveBackedUploadTests(ArchiveBase):
                 location_type=ImageLocation.THUMBNAIL,
             ).exists()
         )
+
+    def test_backfill_drive_thumbnails_seeds_preview_cache(self):
+        from unittest import mock
+
+        from django.core.management import call_command
+        from gdrive import services as drive_services
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = self._legacy_drive_image(file_id='drive-backfill-cache')
+        payload_bytes = make_png_bytes()
+
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([payload_bytes]),
+        ):
+            call_command('backfill_drive_thumbnails', stdout=io.StringIO())
+
+        image.refresh_from_db()
+        self.assertTrue(image.thumbnail)
+        cached = drive_services.get_cached_drive_path('drive-backfill-cache')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), payload_bytes)
 
     def _legacy_drive_image(self, file_id='drive-backfill-1'):
         from gdrive.models import Screenshot as DriveScreenshot

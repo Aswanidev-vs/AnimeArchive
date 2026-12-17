@@ -100,6 +100,9 @@ class Command(BaseCommand):
             saved_name = None
             try:
                 payload = b''.join(drive_services.download_screenshot(drive_shot))
+                # Seed the preview cache while the bytes are already in memory;
+                # caching is best-effort and must not affect backfill outcomes.
+                drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
                 thumbnail = build_thumbnail(BytesIO(payload))
                 with transaction.atomic():
                     image.thumbnail.save(f'{image.pk}.jpg', thumbnail, save=False)

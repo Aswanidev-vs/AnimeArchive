@@ -249,6 +249,46 @@ def delete_cached_drive_file(google_file_id: str) -> None:
         pass
 
 
+def store_cached_drive_bytes(google_file_id: str, payload: bytes) -> bool:
+    """Atomically seed the preview cache for `google_file_id` with `payload`.
+
+    Upload-time seeding lets the first preview request be served from local
+    disk without fetching the file back from Drive. Returns ``True`` only when
+    a cache file was published; disabled settings, empty payloads, oversized
+    files, and storage errors return ``False`` without raising.
+    """
+    if not payload:
+        return False
+    ttl = int(_setting('DRIVE_PREVIEW_CACHE_TTL_SECONDS', 7 * 24 * 60 * 60))
+    if ttl <= 0:
+        return False
+    max_total = int(_setting('DRIVE_PREVIEW_CACHE_MAX_BYTES', 3 * 1024 * 1024 * 1024))
+    if max_total <= 0:
+        return False
+    max_file = int(_setting('DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES', 25 * 1024 * 1024))
+    if max_file <= 0 or len(payload) > max_file:
+        return False
+
+    target = _preview_cache_path(google_file_id)
+    tmp_path = target.with_name(f'{target.name}.{uuid.uuid4().hex}.tmp')
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with open(tmp_path, 'wb') as handle:
+            handle.write(payload)
+        os.replace(tmp_path, target)
+    except OSError:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        return False
+    try:
+        prune_preview_cache()
+    except OSError:
+        pass
+    return True
+
+
 def stream_cached_drive_bytes(google_file_id: str, chunks):
     """Yield Drive chunks while writing a bounded disk cache copy.
 
