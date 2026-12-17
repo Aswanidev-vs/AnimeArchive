@@ -180,9 +180,11 @@ before they can be previewed or deleted again.
   selection, viewer with keyboard navigation, zoom, favourite,
   add-to-collection, delete cut, neighbour prefetch, and an inline metadata
   editor (title, series name via AniList autocomplete, type, season, episode
-  number, scene title, tags, characters, timestamp, notes). Moving a cut to a
-  new series/episode prunes empty parents and creates/updates the series with
-  its media type and cover art.
+  number, scene title, tags, characters, timestamp, notes). The expand button
+  opens an in-app view that fills the window with the image (hiding viewer
+  chrome) without triggering browser/OS fullscreen; Esc or the exit button
+  returns to the normal viewer. Moving a cut to a new series/episode prunes
+  empty parents and creates/updates the series with its media type and cover art.
 - **Anime library** — series detail page with episode reels and per-series
   counts; series types (Series / Movie / OVA / ONA). Series cover art comes
   from AniList: selecting a suggestion stores its cover URL on the series, and
