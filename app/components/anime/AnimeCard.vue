@@ -1,7 +1,7 @@
 <template>
   <NuxtLink :to="`/anime/${anime.id}`" class="series">
     <div class="series__cover">
-      <img v-if="anime.coverUrl" :src="anime.coverUrl" :alt="anime.title" loading="lazy" />
+      <img v-if="coverUrl" :src="coverUrl" :alt="anime.title" loading="lazy" decoding="async" />
       <div v-else class="series__cover-empty" aria-hidden="true"><Images :size="26" /></div>
       <span class="series__code slug">{{ animeNo(anime.id) }}</span>
       <span v-if="anime.favourite" class="series__fav" aria-label="Favourite">
@@ -20,11 +20,33 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref, watch } from 'vue'
 import { Heart, Images } from '@lucide/vue'
+import { resolveAnimeCover } from '~/services/anilist'
 import type { Anime } from '~/services/api/types'
 import { animeNo } from '~/utils/catalog'
 
-defineProps<{ anime: Anime }>()
+const props = defineProps<{ anime: Anime }>()
+const fallbackCover = ref('')
+let requestId = 0
+
+const loadFallbackCover = async () => {
+  if (props.anime.coverUrl) {
+    fallbackCover.value = ''
+    return
+  }
+  const current = ++requestId
+  const url = await resolveAnimeCover(props.anime.title, props.anime.altTitle)
+  if (current === requestId) fallbackCover.value = url
+}
+
+watch(
+  () => [props.anime.coverUrl, props.anime.title, props.anime.altTitle],
+  loadFallbackCover,
+  { immediate: true },
+)
+
+const coverUrl = computed(() => props.anime.coverUrl || fallbackCover.value)
 </script>
 
 <style scoped>

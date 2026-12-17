@@ -13,6 +13,7 @@ export interface AnimeSeriesSuggestion {
   seasonYear: number | null
   episodes: number | null
   siteUrl: string | null
+  coverUrl: string | null
   mediaType: MediaType | null
 }
 
@@ -30,6 +31,7 @@ const SEARCH_QUERY = `query ($search: String!) {
       seasonYear
       episodes
       siteUrl
+      coverImage { extraLarge large medium }
     }
   }
 }`
@@ -66,6 +68,13 @@ interface RawMedia {
   seasonYear?: unknown
   episodes?: unknown
   siteUrl?: unknown
+  coverImage?: unknown
+}
+
+interface RawCoverImage {
+  extraLarge?: unknown
+  large?: unknown
+  medium?: unknown
 }
 
 interface RawSearchBody {
@@ -109,6 +118,77 @@ function cleanFormat(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const trimmed = value.trim().toUpperCase()
   return trimmed || null
+}
+
+function cleanUrl(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  if (!/^https?:\/\//i.test(trimmed)) return null
+  return trimmed
+}
+
+function extractCoverUrl(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null
+  const cover = value as RawCoverImage
+  return cleanUrl(cover.extraLarge) ?? cleanUrl(cover.large) ?? cleanUrl(cover.medium)
+}
+
+function normalizeTitle(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+function titleTokens(value: string): string[] {
+  return value.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+}
+
+function suggestionTitles(suggestion: AnimeSeriesSuggestion): string[] {
+  return [
+    suggestion.title,
+    suggestion.english,
+    suggestion.romaji,
+    suggestion.native,
+    ...suggestion.synonyms,
+  ].filter((value): value is string => Boolean(value))
+}
+
+function pickBestSuggestion(query: string, results: AnimeSeriesSuggestion[]): AnimeSeriesSuggestion | null {
+  if (!results.length) return null
+  const queryNorm = normalizeTitle(query)
+  for (const item of results) {
+    if (
+      queryNorm &&
+      suggestionTitles(item).some((value) => normalizeTitle(value) === queryNorm) &&
+      item.coverUrl
+    ) {
+      return item
+    }
+  }
+  const queryTokens = new Set(titleTokens(query))
+  let best: AnimeSeriesSuggestion | null = null
+  let bestKey: [number, number] | null = null
+  for (const item of results) {
+    const titles = suggestionTitles(item)
+    let overlap = 0
+    for (const value of titles) {
+      const tokens = new Set(titleTokens(value))
+      let count = 0
+      for (const token of queryTokens) {
+        if (tokens.has(token)) count += 1
+      }
+      overlap = Math.max(overlap, count)
+    }
+    const diffs = titles
+      .map((value) => normalizeTitle(value))
+      .filter(Boolean)
+      .map((value) => Math.abs(value.length - queryNorm.length))
+    const diff = diffs.length ? Math.min(...diffs) : 1_000_000
+    const key: [number, number] = [overlap, -diff]
+    if (!bestKey || key[0] > bestKey[0] || (key[0] === bestKey[0] && key[1] > bestKey[1])) {
+      best = item
+      bestKey = key
+    }
+  }
+  return best
 }
 
 export function formatAnilistLabel(format: string | null): string {
@@ -159,6 +239,7 @@ function toSuggestion(raw: unknown): AnimeSeriesSuggestion | null {
     seasonYear,
     episodes,
     siteUrl: cleanText(entry.siteUrl),
+    coverUrl: extractCoverUrl(entry.coverImage),
     mediaType: format ? (FORMAT_MEDIA_TYPE[format] ?? null) : null,
   }
 }
@@ -205,4 +286,28 @@ export async function searchAnimeSeries(
 
   rememberSeries(key, results)
   return results
+}
+
+const coverCache = new Map<string, Promise<string>>()
+
+/** Resolve a cover URL for an archive series missing `coverUrl`, via AniList. */
+export async function resolveAnimeCover(title: string, altTitle?: string): Promise<string> {
+  const queries = [title, altTitle]
+    .filter((value): value is string => Boolean(value && value.trim()))
+    .filter((value, index, list) => list.findIndex((other) => normalizeSeriesQuery(other) === normalizeSeriesQuery(value)) === index)
+
+  for (const query of queries) {
+    const key = normalizeSeriesQuery(query)
+    if (!key) continue
+    let pending = coverCache.get(key)
+    if (!pending) {
+      pending = searchAnimeSeries(query)
+        .then((results) => pickBestSuggestion(query, results)?.coverUrl ?? '')
+        .catch(() => '')
+      coverCache.set(key, pending)
+    }
+    const cover = await pending
+    if (cover) return cover
+  }
+  return ''
 }

@@ -318,12 +318,14 @@ const syncTypeFromSeries = (item: UploadItem) => {
 
 const onSeriesInput = (item: UploadItem, value: string) => {
   item.metadata.seriesName = value
+  item.metadata.coverUrl = undefined
   syncTypeFromSeries(item)
 }
 
 const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => {
   const existing = archiveSeriesForSuggestion(suggestion)
   item.metadata.seriesName = existing?.title ?? suggestion.title
+  item.metadata.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
   if (existing?.mediaType) item.metadata.mediaType = existing.mediaType
   else if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
 }

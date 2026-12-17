@@ -1095,6 +1095,119 @@ class MediaTypeUploadTests(ArchiveBase):
         self.assertEqual(by_title['Shadows of Edo']['mediaType'], 'series')
 
 
+class AnimeCoverTests(ArchiveBase):
+    def _upload(self, **extra):
+        data = {
+            'original': make_png('frame.png'),
+            'episodeNumber': 1,
+            **extra,
+        }
+        return self.client.post('/api/screenshots/', data, format='multipart')
+
+    def test_upload_creates_series_with_anilist_cover(self):
+        cover = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx202955-9ESiLpN9AynZ.jpg'
+        res = self._upload(
+            seriesName='Love Through A Prism', mediaType='ona', coverUrl=cover,
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        anime = Anime.objects.get(title='Love Through A Prism')
+        self.assertEqual(anime.cover_url, cover)
+
+        rows = self.get_list('/api/anime/')
+        row = next(item for item in rows if item['title'] == 'Love Through A Prism')
+        self.assertEqual(row['coverUrl'], cover)
+
+    def test_upload_fills_blank_cover_but_does_not_overwrite_one(self):
+        self.edo.cover_url = ''
+        self.edo.save(update_fields=['cover_url'])
+        first = 'https://s4.anilist.co/file/first-cover.jpg'
+        second = 'https://s4.anilist.co/file/second-cover.jpg'
+
+        res = self._upload(seriesName=self.edo.title, coverUrl=first)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.edo.refresh_from_db()
+        self.assertEqual(self.edo.cover_url, first)
+
+        res = self._upload(seriesName=self.edo.title, coverUrl=second)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.edo.refresh_from_db()
+        self.assertEqual(self.edo.cover_url, first)
+
+    def test_upload_matches_existing_series_by_alt_title(self):
+        self.edo.alt_title = 'Edo no Kage'
+        self.edo.cover_url = ''
+        self.edo.save(update_fields=['alt_title', 'cover_url'])
+        cover = 'https://s4.anilist.co/file/edo-cover.jpg'
+
+        res = self._upload(seriesName='Edo no Kage', coverUrl=cover)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(Anime.objects.filter(alt_title__iexact='Edo no Kage').count(), 1)
+        self.edo.refresh_from_db()
+        self.assertEqual(self.edo.cover_url, cover)
+
+    def test_pick_best_media_prefers_exact_title_over_first_result(self):
+        from archive.anilist import pick_best_media
+
+        media = [
+            {'id': 1, 'title': {'romaji': 'Hori-san to Miyamura-kun', 'english': None},
+             'coverImage': {'large': 'https://cover/ova.jpg'}},
+            {'id': 2, 'title': {'romaji': 'Horimiya', 'english': 'Horimiya'},
+             'coverImage': {'large': 'https://cover/tv.jpg'}},
+        ]
+        best = pick_best_media('Horimiya', media)
+        self.assertEqual(best['id'], 2)
+
+    def test_pick_best_media_handles_abbreviated_title(self):
+        from archive.anilist import pick_best_media
+
+        media = [
+            {'id': 169755, 'title': {
+                'romaji': 'BLEACH: Sennen Kessen-hen - Soukoku-tan',
+                'english': 'BLEACH: Thousand-Year Blood War - The Conflict',
+            }, 'coverImage': {'large': 'https://cover/conflict.jpg'}},
+            {'id': 116674, 'title': {
+                'romaji': 'BLEACH: Sennen Kessen-hen',
+                'english': 'BLEACH: Thousand-Year Blood War',
+            }, 'coverImage': {'large': 'https://cover/tybw.jpg'}},
+        ]
+        best = pick_best_media('BLEACH TYBW', media)
+        self.assertEqual(best['id'], 116674)
+
+    def test_backfill_anime_covers_updates_missing_and_reports_failures(self):
+        from unittest import mock
+
+        from archive.anilist import AniListError
+        from archive.models import Anime
+        from django.core.management import call_command
+
+        Anime.objects.update(cover_url='')
+        cover = 'https://s4.anilist.co/file/edo-cover.jpg'
+
+        def fake_fetch(title, alt_title=''):
+            if title == self.edo.title:
+                return cover
+            if title == self.neon.title:
+                raise AniListError('AniList could not be reached.')
+            return ''
+
+        with mock.patch(
+            'archive.management.commands.backfill_anime_covers.fetch_anime_cover',
+            side_effect=fake_fetch,
+        ):
+            out = io.StringIO()
+            err = io.StringIO()
+            call_command('backfill_anime_covers', stdout=out, stderr=err)
+
+        self.edo.refresh_from_db()
+        self.neon.refresh_from_db()
+        self.garden.refresh_from_db()
+        self.assertEqual(self.edo.cover_url, cover)
+        self.assertEqual(self.neon.cover_url, '')
+        self.assertEqual(self.garden.cover_url, '')
+        self.assertIn('Updated 1 cover(s); skipped 1; failed 1.', out.getvalue())
+        self.assertIn('AniList could not be reached.', err.getvalue())
+
+
 class DataManagementTests(ArchiveBase):
     """Settings ? Data management: export, bulk delete, wipe-all."""
 
