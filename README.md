@@ -180,7 +180,10 @@ before they can be previewed or deleted again.
   selection, viewer with keyboard navigation, zoom, favourite,
   add-to-collection, delete cut, and neighbour prefetch.
 - **Anime library** — series detail page with episode reels and per-series
-  counts; series types (Series / Movie / OVA / ONA).
+  counts; series types (Series / Movie / OVA / ONA). Series cover art comes
+  from AniList: selecting a suggestion stores its cover URL on the series, and
+  missing covers are backfilled/resolved from AniList (cards fall back to an
+  on-demand AniList lookup when `coverUrl` is empty).
 - **Collections** — create/edit/delete shelves, detail page with gallery and
   viewer, add from viewer, bulk remove from shelf.
 - **Favourites** and **Recently added** views.
@@ -237,6 +240,13 @@ cd backend && uv run python manage.py backfill_drive_thumbnails
   signed Drive preview (or external URL); missing local-only files return empty
   URLs instead of broken image links. Run `backfill_drive_thumbnails` on a new
   instance to generate its own local thumbnails for Drive-backed frames.
+- Existing series without cover art can be populated from AniList (idempotent;
+  skips series with no AniList match and reports failures):
+
+```bash
+docker compose exec api python manage.py backfill_anime_covers
+# refresh existing covers with --force
+```
 
 ## API overview
 

@@ -12,3 +12,4 @@
 - AniList GraphQL `Page.media(search: ..., type: ANIME, sort: SEARCH_MATCH)` matches English, romaji, native, and alternative titles directly; keep it as suggestions only so the Series Name input still accepts any custom name when AniList is empty or unavailable.
 - Metadata is shared via Neon while `MEDIA_ROOT` is per-instance, so serializers must verify local thumbnail/original files exist before emitting their URLs and fall back to signed Drive previews (or empty URLs) when a file lives on another machine.
 - Drive uploads seed the preview cache with the converted payload (best-effort) so the first preview hits local disk; keep seeding non-fatal and bounded by the existing cache TTL/size settings.
+- AniList `coverImage.extraLarge` URLs are stored on `Anime.cover_url` via upload `coverUrl` and `backfill_anime_covers`; `AnimeCard` resolves missing covers through AniList search as a fallback.
