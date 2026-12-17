@@ -227,6 +227,12 @@ cd backend && uv run python manage.py backfill_drive_thumbnails
 - Preview byte cache lives at `MEDIA_ROOT/drive-cache` (in Compose this is the
   persisted `api-media` volume). Delete a cut to purge its cached copy; cache
   entries also expire per TTL and are evicted oldest-first over the size cap.
+- Metadata is shared through Neon while `MEDIA_ROOT` is local to each app
+  instance. If a derived thumbnail file is missing on the instance serving the
+  request, the serializer omits the missing local URL and falls back to the
+  signed Drive preview (or external URL); missing local-only files return empty
+  URLs instead of broken image links. Run `backfill_drive_thumbnails` on a new
+  instance to generate its own local thumbnails for Drive-backed frames.
 
 ## API overview
 
