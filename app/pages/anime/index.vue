@@ -9,7 +9,10 @@
       </template>
     </PageHeader>
 
-    <div v-if="filtered.length" class="anime-grid">
+    <div v-if="animePending" class="anime-grid">
+      <LoadingSkeleton v-for="i in 8" :key="i" aspect-ratio="2 / 3" />
+    </div>
+    <div v-else-if="filtered.length" class="anime-grid">
       <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
     </div>
     <div v-else class="empty">
@@ -22,8 +25,9 @@
 import { ref, computed } from 'vue'
 import { Search } from '@lucide/vue'
 import { useAnimeQuery } from '~/services/api/queries'
+import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 
-const { data: animeData } = useAnimeQuery()
+const { data: animeData, isPending: animePending } = useAnimeQuery()
 const list = computed(() => animeData.value ?? [])
 const q = ref('')
 const filtered = computed(() =>
