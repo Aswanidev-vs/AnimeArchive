@@ -19,19 +19,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed } from 'vue'
 import { Search } from '@lucide/vue'
-import { api } from '~/services/api/client'
-import type { Anime } from '~/services/api/types'
+import { useAnimeQuery } from '~/services/api/queries'
 
-const list = ref<Anime[]>([])
+const { data: animeData } = useAnimeQuery()
+const list = computed(() => animeData.value ?? [])
 const q = ref('')
 const filtered = computed(() =>
   list.value.filter((a) => a.title.toLowerCase().includes(q.value.toLowerCase())),
 )
-onMounted(async () => {
-  list.value = await api.listAnime()
-})
 </script>
 
 <style scoped>

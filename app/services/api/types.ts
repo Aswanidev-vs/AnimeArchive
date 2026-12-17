@@ -57,6 +57,14 @@ export interface Screenshot {
   height?: number
 }
 
+export interface ScreenshotFilters {
+  animeId?: string
+  episodeId?: string
+  favourite?: boolean
+  tag?: string
+  collectionId?: string
+}
+
 export interface Collection {
   id: string
   name: string

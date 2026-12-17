@@ -123,7 +123,7 @@ def _convert_to_storage_format(upload) -> tuple[bytes, str, str, int, int]:
     )
 
 
-def _build_thumbnail(upload) -> ContentFile:
+def build_thumbnail(upload) -> ContentFile:
     upload.seek(0)
     with PILImage.open(upload) as source:
         frame = source.convert('RGB')
@@ -181,7 +181,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
 
     payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
     checksum = _checksum(payload)
-    thumbnail = _build_thumbnail(upload)
+    thumbnail = build_thumbnail(upload)
     stored_name = f'{Path(upload.name or "frame").stem or "frame"}{extension}'
 
     connection = _drive_connection_for(uploader)
@@ -217,7 +217,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
                 defaults={
                     'location_type': location_type,
                     'verification_status': ImageLocation.VERIFIED,
-                    'size_bytes': image.file_size,
+                    'size_bytes': field.size,
                 },
             )
     else:
@@ -237,9 +237,9 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             tags=','.join(tag_names),
             series_name=image.anime.title,
         )
-        # No separate thumbnail file in Drive: the serializer points thumb
-        # URLs at the original's signed preview and the browser downscales.
-        # (A raw thumbnail upload would have no gallery row to preview by.)
+        # A small derived thumbnail stays on local disk so gallery cards never
+        # download the full Drive original; Drive remains the source of truth.
+        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
         image.save()
 
         account = _drive_account(connection, uploader)
@@ -251,6 +251,15 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             verification_status=ImageLocation.VERIFIED,
             size_bytes=image.file_size,
         )
+        if image.thumbnail:
+            ImageLocation.objects.create(
+                image=image,
+                storage_account=local_account(),
+                object_key=image.thumbnail.name,
+                location_type=ImageLocation.THUMBNAIL,
+                verification_status=ImageLocation.VERIFIED,
+                size_bytes=image.thumbnail.size,
+            )
 
     image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
 

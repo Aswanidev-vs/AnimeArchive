@@ -7,11 +7,16 @@ place. Nothing here returns token material to callers: decrypted tokens are
 used to build Google credentials in memory and then discarded.
 """
 
+import hashlib
 import io
 import logging
+import os
+import time
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone as dt_timezone
+from pathlib import Path
 
 from django.conf import settings
 from django.core import signing
@@ -46,6 +51,8 @@ from .models import (
     UploadRecord,
 )
 
+# Derived preview cache settings are read at runtime so tests/media moves apply.
+# (Defaults live in config.settings.)
 _DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8000/api/auth/google/callback/'
 _DEFAULT_SCOPES = [
     'openid',
@@ -113,26 +120,194 @@ def _is_token_expired(expiry) -> bool:
     return timezone.now() >= _ensure_aware(expiry) - timedelta(minutes=5)
 
 
-def sign_drive_preview(google_file_id: str) -> str:
-    """Short-lived capability token for one file's preview URL.
+def preview_expiry(now=None) -> int:
+    """Stable unix expiry bucketed by the configured URL window."""
+    window = max(60, int(_setting('DRIVE_PREVIEW_URL_TTL_SECONDS', 6 * 60 * 60)))
+    current = int(time.time() if now is None else now)
+    return (current // window + 2) * window
 
-    Gallery ``<img>`` tags load cross-origin without cookies, so they
-    cannot use the session-authenticated preview endpoint. The archive
-    serializer mints these instead; the preview view accepts a valid
-    signature (24h) in place of a session. Signing covers the file id, so
-    a token minted for one screenshot opens no other.
+
+def sign_drive_preview(google_file_id: str, expires_at: int | None = None) -> str:
+    """Signature for one file's preview URL, bound to an explicit expiry.
+
+    ``expires_at`` is bucketed by :func:`preview_expiry` so repeated API
+    responses hand out the exact same URL for hours and browser caches can
+    reuse the image. The legacy ``TimestampSigner`` format is still accepted
+    by :func:`verify_drive_preview` for links already in flight.
     """
-    return signing.TimestampSigner(salt='gdrive.preview').sign(google_file_id)
+    expires = int(expires_at if expires_at is not None else preview_expiry())
+    return signing.Signer(salt='gdrive.preview').sign(f'{google_file_id}:{expires}')
 
 
-def verify_drive_preview(google_file_id: str, token: str) -> bool:
+def verify_drive_preview(
+    google_file_id: str, token: str, expires_at: int | str | None = None
+) -> bool:
+    if not token:
+        return False
+    if expires_at is None:
+        try:
+            signed = signing.TimestampSigner(salt='gdrive.preview').unsign(
+                token, max_age=60 * 60 * 24,
+            )
+        except signing.BadSignature:
+            return False
+        return signed == google_file_id
     try:
-        signed = signing.TimestampSigner(salt='gdrive.preview').unsign(
-            token, max_age=60 * 60 * 24,
-        )
+        expires = int(expires_at)
+    except (TypeError, ValueError):
+        return False
+    if expires <= int(time.time()):
+        return False
+    try:
+        signed = signing.Signer(salt='gdrive.preview').unsign(token)
     except signing.BadSignature:
         return False
-    return signed == google_file_id
+    return signed == f'{google_file_id}:{expires}'
+
+
+def build_drive_preview_path(google_file_id: str, expires_at: int | None = None) -> str:
+    """Relative signed preview URL with an explicit, stable expiry."""
+    expires = int(expires_at if expires_at is not None else preview_expiry())
+    signature = sign_drive_preview(google_file_id, expires_at=expires)
+    query = urllib.parse.urlencode({'exp': expires, 'sig': signature})
+    return f'/api/drive/files/{google_file_id}/preview/?{query}'
+
+
+def _preview_cache_dir() -> Path:
+    configured = _setting('DRIVE_PREVIEW_CACHE_DIR', '') or ''
+    if configured:
+        return Path(configured)
+    return Path(settings.MEDIA_ROOT) / 'drive-cache'
+
+
+def _preview_cache_path(google_file_id: str) -> Path:
+    digest = hashlib.sha256(google_file_id.encode('utf-8')).hexdigest()
+    return _preview_cache_dir() / digest[:2] / digest
+
+
+def get_cached_drive_path(google_file_id: str) -> Path | None:
+    """Return the cached file path for `google_file_id`, or None when absent/expired."""
+    path = _preview_cache_path(google_file_id)
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    ttl = int(_setting('DRIVE_PREVIEW_CACHE_TTL_SECONDS', 7 * 24 * 60 * 60))
+    if ttl <= 0 or time.time() - stat.st_mtime > ttl:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        return None
+    try:
+        os.utime(path, None)
+    except OSError:
+        pass
+    return path
+
+
+def prune_preview_cache() -> None:
+    """Drop expired entries and oldest files until the cache fits its budget."""
+    cache_dir = _preview_cache_dir()
+    if not cache_dir.exists():
+        return
+    max_total = int(_setting('DRIVE_PREVIEW_CACHE_MAX_BYTES', 3 * 1024 * 1024 * 1024))
+    ttl = int(_setting('DRIVE_PREVIEW_CACHE_TTL_SECONDS', 7 * 24 * 60 * 60))
+    now = time.time()
+    entries = []
+    for path in cache_dir.rglob('*'):
+        if not path.is_file() or path.name.endswith('.tmp'):
+            continue
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        if ttl > 0 and now - stat.st_mtime > ttl:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            continue
+        entries.append((stat.st_mtime, stat.st_size, path))
+    total = sum(size for _mtime, size, _path in entries)
+    if total <= max_total:
+        return
+    for _mtime, size, path in sorted(entries):
+        if total <= max_total:
+            break
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        total -= size
+
+
+def delete_cached_drive_file(google_file_id: str) -> None:
+    try:
+        _preview_cache_path(google_file_id).unlink()
+    except OSError:
+        pass
+
+
+def stream_cached_drive_bytes(google_file_id: str, chunks):
+    """Yield Drive chunks while writing a bounded disk cache copy.
+
+    A cache failure never interrupts the client stream; the partial temp file
+    is removed and only a complete response is atomically published.
+    """
+    max_file = int(_setting('DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES', 25 * 1024 * 1024))
+    target = _preview_cache_path(google_file_id)
+    tmp_path = target.with_name(f'{target.name}.{uuid.uuid4().hex}.tmp')
+    handle = None
+    if max_file > 0:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(tmp_path, 'wb')
+        except OSError:
+            handle = None
+
+    total = 0
+    completed = False
+    try:
+        for chunk in chunks:
+            if handle is not None:
+                total += len(chunk)
+                if total > max_file:
+                    handle.close()
+                    handle = None
+                    try:
+                        tmp_path.unlink()
+                    except OSError:
+                        pass
+                else:
+                    try:
+                        handle.write(chunk)
+                    except OSError:
+                        handle.close()
+                        handle = None
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
+            yield chunk
+        if handle is not None:
+            handle.close()
+            handle = None
+            try:
+                os.replace(tmp_path, target)
+                completed = True
+            except OSError:
+                pass
+    finally:
+        if handle is not None:
+            handle.close()
+        if not completed:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+    if completed:
+        prune_preview_cache()
 
 
 def _int_or_none(value):
@@ -568,6 +743,14 @@ def get_storage_quota(connection, service=None) -> dict:
         remaining_bytes=remaining,
         is_unlimited=is_unlimited,
     )
+    # Keep the storage-account row in sync so the storage card still has the
+    # Drive limit even if snapshots are later pruned.
+    from storage.models import StorageAccount
+
+    StorageAccount.objects.filter(
+        provider=StorageAccount.GDRIVE,
+        credentials_reference=f'gdrive-connection:{connection.pk}',
+    ).update(quota_bytes=limit)
 
     return {
         'connection_id': connection.id,
@@ -775,6 +958,7 @@ def delete_drive_file(screenshot) -> None:
     except HttpError as exc:
         if _http_error_status(exc) != 404:
             raise map_http_error(exc) from exc
+    delete_cached_drive_file(screenshot.google_file_id)
 
 
 def delete_screenshot(screenshot) -> None:

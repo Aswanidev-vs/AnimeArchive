@@ -74,12 +74,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import { Plus, Pencil, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
+import {
+  invalidateCollectionData,
+  queryKeys,
+  useCollectionsQuery,
+} from '~/services/api/queries'
 import type { Collection } from '~/services/api/types'
 
-const collections = ref<Collection[]>([])
+const queryClient = useQueryClient()
+const { data: collectionsData } = useCollectionsQuery()
+const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const showCreate = ref(false)
 const newName = ref('')
 const newDesc = ref('')
@@ -91,7 +99,7 @@ const deleteTarget = ref<Collection | null>(null)
 const create = async () => {
   if (!newName.value.trim()) return
   await api.createCollection({ name: newName.value, description: newDesc.value })
-  collections.value = await api.listCollections()
+  await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
   newName.value = ''
   newDesc.value = ''
   showCreate.value = false
@@ -104,7 +112,7 @@ const startEdit = (c: Collection) => {
 const saveEdit = async () => {
   if (!editing.value) return
   await api.updateCollection(editing.value, { name: editName.value, description: editDesc.value })
-  collections.value = await api.listCollections()
+  await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
   editing.value = null
 }
 const askDelete = (c: Collection) => {
@@ -113,13 +121,9 @@ const askDelete = (c: Collection) => {
 const confirmDelete = async () => {
   if (!deleteTarget.value) return
   await api.deleteCollection(deleteTarget.value.id)
-  collections.value = await api.listCollections()
+  await invalidateCollectionData(queryClient)
   deleteTarget.value = null
 }
-
-onMounted(async () => {
-  collections.value = await api.listCollections()
-})
 </script>
 
 <style scoped>

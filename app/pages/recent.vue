@@ -11,40 +11,28 @@
       :items="items"
       :start-id="viewerStart"
       @close="viewerOpen = false"
-      @deleted="onDeleted"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { api } from '~/services/api/client'
+import { computed, ref } from 'vue'
+import { useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot } from '~/services/api/types'
 
-const items = ref<Screenshot[]>([])
-const loading = ref(true)
+const { data, isPending } = useScreenshotsQuery()
+const loading = isPending
+const items = computed<Screenshot[]>(() =>
+  [...(data.value ?? [])]
+    .sort((a, b) => +new Date(b.uploadedAt) - +new Date(a.uploadedAt))
+    .slice(0, 12),
+)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
 }
-const load = async () => {
-  const all = await api.listScreenshots()
-  items.value = [...all]
-    .sort((a, b) => +new Date(b.uploadedAt) - +new Date(a.uploadedAt))
-    .slice(0, 12)
-}
-const onDeleted = async (id: string) => {
-  items.value = items.value.filter((s) => s.id !== id)
-  if (!items.value.length) viewerOpen.value = false
-  // Refill the "last twelve" window so a deletion does not leave eleven.
-  await load()
-}
-onMounted(async () => {
-  await load()
-  loading.value = false
-})
 </script>
 
 <style scoped>

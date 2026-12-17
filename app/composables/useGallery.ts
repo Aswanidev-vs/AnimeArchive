@@ -1,24 +1,23 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { api } from '~/services/api/client'
-import type { Screenshot } from '~/services/api/types'
+import { queryKeys } from '~/services/api/queries'
+import type { Screenshot, ScreenshotFilters } from '~/services/api/types'
 
 export type ViewMode = 'masonry' | 'grid' | 'compact'
 
 export function useGallery() {
-  const items = ref<Screenshot[]>([])
-  const loading = ref(false)
+  const queryClient = useQueryClient()
   const viewMode = ref<ViewMode>('masonry')
   const selected = ref<Set<string>>(new Set())
-  const filters = ref<{ animeId?: string; tag?: string; favourite?: boolean; collectionId?: string }>({})
+  const filters = ref<ScreenshotFilters>({})
 
-  const load = async () => {
-    loading.value = true
-    try {
-      items.value = await api.listScreenshots(filters.value)
-    } finally {
-      loading.value = false
-    }
-  }
+  const query = useQuery({
+    queryKey: computed(() => queryKeys.screenshotsList(filters.value)),
+    queryFn: () => api.listScreenshots(filters.value),
+  })
+  const items = computed<Screenshot[]>(() => query.data.value ?? [])
+  const loading = computed(() => query.isPending.value)
 
   const toggleSelect = (id: string) => {
     if (selected.value.has(id)) selected.value.delete(id)
@@ -30,11 +29,9 @@ export function useGallery() {
 
   const toggleFavourite = async (id: string) => {
     const updated = await api.toggleFavourite(id)
-    if (updated) {
-      const idx = items.value.findIndex((s) => s.id === id)
-      if (idx >= 0) items.value[idx] = updated
-    }
+    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    return updated
   }
 
-  return { items, loading, viewMode, selected, filters, load, toggleSelect, clearSelection, toggleFavourite }
+  return { items, loading, viewMode, selected, filters, toggleSelect, clearSelection, toggleFavourite }
 }

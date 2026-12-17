@@ -14,13 +14,14 @@ import type {
   Episode,
   GoogleStatus,
   Screenshot,
+  ScreenshotFilters,
   SearchResult,
   StorageInfo,
   UploadItem,
 } from './types'
 
 export interface ApiClient {
-  listScreenshots(filters?: { animeId?: string; episodeId?: string; favourite?: boolean; tag?: string; collectionId?: string }): Promise<Screenshot[]>
+  listScreenshots(filters?: ScreenshotFilters): Promise<Screenshot[]>
   getScreenshot(id: string): Promise<Screenshot | null>
   updateScreenshot(id: string, patch: Partial<Screenshot>): Promise<Screenshot | null>
   deleteScreenshot(id: string): Promise<void>
@@ -48,7 +49,7 @@ export interface ApiClient {
 }
 
 /** Django filters reject `undefined`, `null` and empty strings, so drop them. */
-function toQuery(filters: Record<string, unknown>): Record<string, string> {
+function toQuery(filters: object): Record<string, string> {
   const query: Record<string, string> = {}
   for (const [key, value] of Object.entries(filters)) {
     if (value === undefined || value === null || value === '') continue

@@ -1,5 +1,6 @@
 <template>
   <div
+    v-if="current"
     ref="root"
     class="viewer"
     role="dialog"
@@ -15,7 +16,7 @@
         <span class="viewer__counter">
           {{ String(index + 1).padStart(2, '0') }} / {{ String(visibleItems.length).padStart(2, '0') }}
         </span>
-        <button class="viewer__close" type="button" aria-label="Close viewer" @click="emit('close')">
+        <button class="viewer__close" type="button" aria-label="Close viewer" :disabled="deleting" @click="emit('close')">
           <X :size="18" />
         </button>
       </header>
@@ -25,7 +26,7 @@
           class="viewer__nav viewer__nav--prev"
           type="button"
           aria-label="Previous cut"
-          :disabled="index <= 0"
+          :disabled="confirmingDelete || deleting || index <= 0"
           @click="prev"
         >
           <ChevronLeft :size="20" />
@@ -42,7 +43,7 @@
           class="viewer__nav viewer__nav--next"
           type="button"
           aria-label="Next cut"
-          :disabled="index >= items.length - 1"
+          :disabled="confirmingDelete || deleting || index >= visibleItems.length - 1"
           @click="next"
         >
           <ChevronRight :size="20" />
@@ -195,6 +196,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import {
   X,
   ChevronLeft,
@@ -210,6 +212,12 @@ import {
 } from '@lucide/vue'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { api } from '~/services/api/client'
+import {
+  invalidateCollectionData,
+  invalidateScreenshotData,
+  queryKeys,
+  useCollectionsQuery,
+} from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
 import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
@@ -222,7 +230,8 @@ if (index.value < 0) index.value = 0
 
 const zoom = ref(1)
 const root = ref<HTMLElement | null>(null)
-const { seriesName, seriesAlt, load } = useAnimeIndex()
+const queryClient = useQueryClient()
+const { seriesName, seriesAlt } = useAnimeIndex()
 
 // Ids deleted in this session: filtered out immediately so the booth never
 // shows a cut the owner just removed, even before the parent list catches up.
@@ -260,7 +269,10 @@ const deleteNote = computed(() =>
 watch(confirmingDelete, async (open) => {
   await nextTick()
   if (open) cancelDelete.value?.focus()
-  else deleteTrigger.value?.focus()
+  else {
+    deleteError.value = ''
+    deleteTrigger.value?.focus()
+  }
 })
 
 const deleteCurrent = async () => {
@@ -272,6 +284,7 @@ const deleteCurrent = async () => {
     removed.value = new Set([...removed.value, id])
     confirmingDelete.value = false
     emit('deleted', id)
+    void invalidateScreenshotData(queryClient)
   } catch (error) {
     deleteError.value = errorMessage(error, 'Could not delete this cut.')
   } finally {
@@ -279,7 +292,8 @@ const deleteCurrent = async () => {
   }
 }
 
-const collections = ref<Collection[]>([])
+const { data: collectionsData } = useCollectionsQuery()
+const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const chosenCollection = ref('')
 const comboOpen = ref(false)
 const comboQuery = ref('')
@@ -308,8 +322,13 @@ const zoomOut = () => {
   zoom.value = Math.max(0.5, zoom.value - 0.25)
 }
 const toggleFav = async () => {
-  await api.toggleFavourite(current.value.id)
-  current.value.favourite = !current.value.favourite
+  const id = current.value.id
+  const updated = await api.toggleFavourite(id)
+  if (updated) {
+    const target = visibleItems.value.find((item) => item.id === id)
+    if (target) target.favourite = updated.favourite
+  }
+  await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
 const toggleFullscreen = () => {
   if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
@@ -323,10 +342,12 @@ const addToCollection = async () => {
   if (!chosenCollection.value) return
   await api.addToCollection(chosenCollection.value, current.value.id)
   chosenCollection.value = ''
+  await invalidateCollectionData(queryClient)
 }
 
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
+    if (deleting.value) return
     if (confirmingDelete.value) confirmingDelete.value = false
     else emit('close')
     return
@@ -344,12 +365,25 @@ const onKey = (e: KeyboardEvent) => {
 
 let returnFocus: HTMLElement | null = null
 
-onMounted(async () => {
+// Warm the neighbouring originals so prev/next feels instant.
+watch(
+  current,
+  (item) => {
+    if (!item) return
+    for (const offset of [-1, 1]) {
+      const neighbor = visibleItems.value[index.value + offset]
+      if (!neighbor?.originalUrl) continue
+      const preload = new Image()
+      preload.src = neighbor.originalUrl
+    }
+  },
+  { immediate: true },
+)
+
+onMounted(() => {
   returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
   root.value?.focus()
   document.body.classList.add('is-locked')
-  collections.value = await api.listCollections()
-  load()
 })
 
 onUnmounted(() => {

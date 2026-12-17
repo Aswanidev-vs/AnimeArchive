@@ -3,6 +3,7 @@
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
+from django.views.decorators.cache import cache_control
 from django.views.generic import RedirectView
 from django.views.static import serve
 
@@ -17,7 +18,10 @@ urlpatterns = [
 # Uploaded frames live under MEDIA_ROOT and the SPA loads them straight
 # from the API origin, so media must be served in every mode — the
 # DEBUG-only static() helper would 404 them under gunicorn. Private
-# two-person app; serve() normalizes paths against MEDIA_ROOT.
+# two-person app; serve() normalizes paths against MEDIA_ROOT. UUID-named
+# media objects never change, so browsers/proxies may cache them forever.
+_media_serve = cache_control(public=True, max_age=31536000, immutable=True)(serve)
+
 urlpatterns += [
-    path('media/<path:path>', serve, {'document_root': settings.MEDIA_ROOT}),
+    path('media/<path:path>', _media_serve, {'document_root': settings.MEDIA_ROOT}),
 ]

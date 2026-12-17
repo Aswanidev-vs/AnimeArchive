@@ -106,7 +106,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   Home,
@@ -119,8 +119,12 @@ import {
   PanelLeft,
   Plus,
 } from '@lucide/vue'
-import { api } from '~/services/api/client'
-import type { Anime, Collection, StorageInfo } from '~/services/api/types'
+import {
+  useAnimeQuery,
+  useCollectionsQuery,
+  useScreenshotsQuery,
+  useStorageQuery,
+} from '~/services/api/queries'
 import { useSidebar } from '~/composables/useSidebar'
 import { formatBytes } from '~/utils/catalog'
 
@@ -130,12 +134,19 @@ const route = useRoute()
 const { collapsed, toggle } = useSidebar()
 const isCollapsed = computed(() => !props.expanded && collapsed.value)
 
-const collections = ref<Collection[]>([])
-const recentAnime = ref<Anime[]>([])
-const storage = ref<StorageInfo | null>(null)
-const favCount = ref(0)
+const { data: collectionsData } = useCollectionsQuery()
+const { data: animeData } = useAnimeQuery()
+const { data: storageData } = useStorageQuery()
+const { data: favouritesData } = useScreenshotsQuery({ favourite: true })
+const collections = computed(() => (collectionsData.value ?? []).slice(0, 4))
+const recentAnime = computed(() => (animeData.value ?? []).slice(0, 3))
+const storage = computed(() => storageData.value ?? null)
+const favCount = computed(() => (favouritesData.value ?? []).length)
 
-const usedRatio = computed(() => (storage.value ? storage.value.usedBytes / storage.value.totalBytes : 0))
+const usedRatio = computed(() => {
+  if (!storage.value || storage.value.totalBytes <= 0) return 0
+  return Math.min(1, storage.value.usedBytes / storage.value.totalBytes)
+})
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
 const primaryNav = [
@@ -151,19 +162,6 @@ const indexNav = [
 ]
 
 const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/'))
-
-onMounted(async () => {
-  const [cols, anime, info, shots] = await Promise.all([
-    api.listCollections(),
-    api.listAnime(),
-    api.getStorageInfo(),
-    api.listScreenshots(),
-  ])
-  collections.value = cols.slice(0, 4)
-  recentAnime.value = anime.slice(0, 3)
-  storage.value = info
-  favCount.value = shots.filter((s) => s.favourite).length
-})
 </script>
 
 <style scoped>
