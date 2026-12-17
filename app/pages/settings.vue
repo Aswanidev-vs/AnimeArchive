@@ -164,6 +164,154 @@
         </div>
       </section>
 
+      <section class="panel card card--wide">
+        <header class="card__head">
+          <h2 class="card__title">API &amp; MCP</h2>
+          <span class="label">{{ tokenSummary }}</span>
+        </header>
+
+        <div class="rows">
+          <div class="row api-endpoint-row">
+            <span class="row__key">REST API base URL</span>
+            <code class="api-url">{{ apiUrl }}</code>
+          </div>
+          <div class="row api-endpoint-row">
+            <span class="row__key">MCP endpoint URL</span>
+            <code class="api-url">{{ mcpUrl }}</code>
+          </div>
+        </div>
+
+        <p class="card__note">
+          API tokens use an <code class="code">Authorization: Bearer &lt;token&gt;</code> header against the archive
+          REST API. MCP clients connect to the MCP endpoint URL with the same header.
+        </p>
+        <p class="card__note">
+          MCP tools can search and browse cuts, series, episodes and collections, create collections, add or remove
+          cuts from collections, and update cut metadata.
+        </p>
+
+        <div class="api-config">
+          <div class="api-config__head">
+            <span class="label">Client config</span>
+            <div class="api-config__actions">
+              <button type="button" class="btn btn--sm btn--ghost" aria-label="Copy config" @click="copyMcpConfig">
+                <Check v-if="mcpConfigCopied" :size="14" aria-hidden="true" />
+                <Copy v-else :size="14" aria-hidden="true" />
+                Copy config
+              </button>
+              <span class="copy-status" role="status" aria-live="polite">{{ mcpConfigCopied ? 'Copied' : '' }}</span>
+            </div>
+          </div>
+          <pre class="api-config__code" tabindex="0"><code>{{ mcpClientConfig }}</code></pre>
+          <p v-if="mcpConfigCopyError" class="form-error" role="alert">{{ mcpConfigCopyError }}</p>
+        </div>
+
+        <div class="api-section api-tokens">
+          <h3 class="api-section__title">API tokens</h3>
+
+          <p v-if="!sessionUser" class="card__note">
+            Sign in above to create or revoke API tokens. Each token authenticates scripts and MCP clients against
+            the archive.
+          </p>
+
+          <template v-else>
+            <form class="token-form" @submit.prevent="createToken">
+              <label class="token-form__field">
+                <span class="label">Token name</span>
+                <input
+                  id="token-name"
+                  v-model="tokenName"
+                  class="field"
+                  type="text"
+                  name="token-name"
+                  placeholder="Claude desktop"
+                  maxlength="100"
+                  autocomplete="off"
+                  :disabled="tokenCreating"
+                  :aria-describedby="tokenCreateError ? 'token-create-error' : undefined"
+                />
+              </label>
+              <button
+                type="submit"
+                class="btn btn--primary token-form__submit"
+                :disabled="!tokenName.trim() || tokenCreating"
+              >
+                <KeyRound :size="15" aria-hidden="true" />
+                {{ tokenCreating ? 'Creating…' : 'Create token' }}
+              </button>
+            </form>
+            <p v-if="tokenCreateError" id="token-create-error" class="form-error" role="alert">
+              {{ tokenCreateError }}
+            </p>
+
+            <div v-if="newToken" class="token-once" role="group" aria-label="New API token">
+              <div class="token-once__head">
+                <p class="token-once__title">
+                  <KeyRound :size="14" aria-hidden="true" />
+                  New API token — copy it now
+                </p>
+                <p class="token-once__warning">This token is shown only once. Store it somewhere safe.</p>
+                <p class="token-once__meta">
+                  Created for <strong>{{ newToken.name }}</strong> · prefix
+                  <code class="code">{{ newToken.prefix }}…</code>
+                </p>
+              </div>
+              <code class="token-once__value">{{ newToken.token }}</code>
+              <div class="token-once__actions">
+                <div class="token-once__copy">
+                  <button type="button" class="btn btn--sm btn--primary" aria-label="Copy token" @click="copyNewToken">
+                    <Check v-if="newTokenCopied" :size="14" aria-hidden="true" />
+                    <Copy v-else :size="14" aria-hidden="true" />
+                    Copy token
+                  </button>
+                  <span class="copy-status" role="status" aria-live="polite">{{ newTokenCopied ? 'Copied' : '' }}</span>
+                </div>
+                <button type="button" class="btn btn--sm btn--ghost" @click="dismissNewToken">Dismiss</button>
+              </div>
+              <p v-if="newTokenCopyError" class="form-error" role="alert">{{ newTokenCopyError }}</p>
+            </div>
+
+            <div class="token-list">
+              <div v-if="tokensPending" class="token-list__loading" role="status" aria-live="polite">
+                <span class="sr-only">Loading API tokens…</span>
+                <span class="token-skeleton shimmer" aria-hidden="true" />
+                <span class="token-skeleton token-skeleton--short shimmer" aria-hidden="true" />
+              </div>
+              <p v-else-if="tokensError" class="form-error" role="alert">
+                {{ errorMessage(tokensError, 'Could not load API tokens.') }}
+              </p>
+              <p v-else-if="!tokens.length" class="token-list__empty">No API tokens yet.</p>
+              <ul v-else class="token-list__items">
+                <li v-for="token in tokens" :key="token.id" class="token-row">
+                  <div class="token-row__main">
+                    <div class="token-row__title">
+                      <span class="token-row__name">{{ token.name }}</span>
+                      <code class="token-row__prefix">{{ token.prefix }}…</code>
+                    </div>
+                    <div class="token-row__meta">
+                      <span>Created {{ formatTokenCreated(token.createdAt) }}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>Last used: {{ formatTokenLastUsed(token.lastUsedAt) }}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn btn--sm btn--ghost btn--danger token-row__revoke"
+                    :disabled="revokingId === token.id"
+                    :aria-label="revokingId === token.id ? `Revoking ${token.name}` : `Revoke ${token.name}`"
+                    @click="revokeToken(token)"
+                  >
+                    <Trash2 :size="14" aria-hidden="true" />
+                    {{ revokingId === token.id ? 'Revoking…' : 'Revoke' }}
+                  </button>
+                </li>
+              </ul>
+              <p v-if="tokenRevokeError" class="form-error" role="alert">{{ tokenRevokeError }}</p>
+            </div>
+          </template>
+        </div>
+      </section>
+
       <section class="panel card">
         <header class="card__head">
           <h2 class="card__title">Data management</h2>
@@ -246,21 +394,22 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Download, Link2, LogIn, LogOut, Trash2, Upload } from '@lucide/vue'
+import { Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
-import { errorMessage } from '~/services/api/http'
-import type { ImportResult } from '~/services/api/types'
+import { apiBase, errorMessage } from '~/services/api/http'
+import type { ApiToken, ApiTokenCreated, ImportResult } from '~/services/api/types'
 import {
   invalidateGoogleData,
   queryKeys,
+  useApiTokensQuery,
   useGoogleQuotaQuery,
   useGoogleStatusQuery,
   useSessionQuery,
   useStorageQuery,
 } from '~/services/api/queries'
-import { formatBytes } from '~/utils/catalog'
+import { formatBytes, shortDate } from '~/utils/catalog'
 
 const { theme } = useTheme()
 const queryClient = useQueryClient()
@@ -284,6 +433,48 @@ const google = computed(() => googleData.value ?? null)
 const quotaEnabled = computed(() => Boolean(sessionUser.value && google.value?.connected))
 const { data: quotaData } = useGoogleQuotaQuery(quotaEnabled)
 const quota = computed(() => quotaData.value ?? null)
+
+const apiUrl = computed(() => apiBase())
+const mcpUrl = computed(() => `${apiUrl.value}/mcp/`)
+const mcpClientConfig = computed(() =>
+  [
+    '{',
+    '  "mcpServers": {',
+    '    "animearchive": {',
+    `      "url": ${JSON.stringify(mcpUrl.value)},`,
+    '      "headers": { "Authorization": "Bearer <your-api-token>" }',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n'),
+)
+const mcpConfigCopied = ref(false)
+const mcpConfigCopyError = ref('')
+let mcpConfigCopiedTimer: ReturnType<typeof setTimeout> | null = null
+
+const tokensEnabled = computed(() => Boolean(sessionUser.value))
+const {
+  data: tokensData,
+  isPending: tokensPending,
+  error: tokensError,
+} = useApiTokensQuery(tokensEnabled)
+const tokens = computed<ApiToken[]>(() => tokensData.value ?? [])
+const tokenSummary = computed(() => {
+  if (!sessionUser.value) return 'Sign in first'
+  if (tokensPending.value) return 'Loading…'
+  if (tokensError.value) return 'Unavailable'
+  const count = tokens.value.length
+  return `${count} ${count === 1 ? 'token' : 'tokens'}`
+})
+const tokenName = ref('')
+const tokenCreating = ref(false)
+const tokenCreateError = ref('')
+const newToken = ref<ApiTokenCreated | null>(null)
+const newTokenCopied = ref(false)
+const newTokenCopyError = ref('')
+let newTokenCopiedTimer: ReturnType<typeof setTimeout> | null = null
+const revokingId = ref<string | null>(null)
+const tokenRevokeError = ref('')
 
 const googleError = ref('')
 const googleNotice = ref('')
@@ -391,6 +582,110 @@ const wipeArchive = async () => {
   }
 }
 
+const writeClipboard = async (text: string) => {
+  const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard
+  if (!clipboard || typeof clipboard.writeText !== 'function') {
+    throw new Error('Clipboard access is unavailable.')
+  }
+  await clipboard.writeText(text)
+}
+
+const copyMcpConfig = async () => {
+  mcpConfigCopyError.value = ''
+  try {
+    await writeClipboard(mcpClientConfig.value)
+    mcpConfigCopied.value = true
+    if (mcpConfigCopiedTimer) clearTimeout(mcpConfigCopiedTimer)
+    mcpConfigCopiedTimer = setTimeout(() => {
+      mcpConfigCopied.value = false
+      mcpConfigCopiedTimer = null
+    }, 2000)
+  } catch {
+    mcpConfigCopied.value = false
+    mcpConfigCopyError.value = 'Could not copy the config. Select the snippet and copy it manually.'
+  }
+}
+
+const resetNewTokenCopyState = () => {
+  if (newTokenCopiedTimer) {
+    clearTimeout(newTokenCopiedTimer)
+    newTokenCopiedTimer = null
+  }
+  newTokenCopied.value = false
+  newTokenCopyError.value = ''
+}
+
+const dismissNewToken = () => {
+  newToken.value = null
+  resetNewTokenCopyState()
+}
+
+const copyNewToken = async () => {
+  if (!newToken.value) return
+  newTokenCopyError.value = ''
+  try {
+    await writeClipboard(newToken.value.token)
+    newTokenCopied.value = true
+    if (newTokenCopiedTimer) clearTimeout(newTokenCopiedTimer)
+    newTokenCopiedTimer = setTimeout(() => {
+      newTokenCopied.value = false
+      newTokenCopiedTimer = null
+    }, 2000)
+  } catch {
+    newTokenCopied.value = false
+    newTokenCopyError.value = 'Could not copy the token. Select it and copy it manually.'
+  }
+}
+
+const createToken = async () => {
+  const name = tokenName.value.trim()
+  if (!name || tokenCreating.value) return
+  tokenCreateError.value = ''
+  tokenRevokeError.value = ''
+  tokenCreating.value = true
+  try {
+    const created = await api.createApiToken(name)
+    resetNewTokenCopyState()
+    newToken.value = created
+    tokenName.value = ''
+    await queryClient.invalidateQueries({ queryKey: queryKeys.apiTokens })
+  } catch (error) {
+    tokenCreateError.value = errorMessage(error, 'Could not create the API token.')
+  } finally {
+    tokenCreating.value = false
+  }
+}
+
+const revokeToken = async (token: ApiToken) => {
+  if (revokingId.value) return
+  tokenRevokeError.value = ''
+  revokingId.value = token.id
+  try {
+    await api.revokeApiToken(token.id)
+    if (newToken.value?.id === token.id) dismissNewToken()
+    await queryClient.invalidateQueries({ queryKey: queryKeys.apiTokens })
+  } catch (error) {
+    tokenRevokeError.value = errorMessage(error, 'Could not revoke the API token.')
+  } finally {
+    revokingId.value = null
+  }
+}
+
+const formatTokenCreated = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? 'Unknown' : shortDate(iso)
+}
+
+const formatTokenLastUsed = (iso?: string | null) => {
+  if (!iso) return 'Never'
+  return formatTokenCreated(iso)
+}
+
+onBeforeUnmount(() => {
+  if (mcpConfigCopiedTimer) clearTimeout(mcpConfigCopiedTimer)
+  if (newTokenCopiedTimer) clearTimeout(newTokenCopiedTimer)
+})
+
 const route = useRoute()
 const outcome = route.query.google
 if (outcome === 'connected') {
@@ -408,6 +703,11 @@ const signIn = async () => {
   try {
     const user = await api.appLogin(username.value.trim(), password.value)
     password.value = ''
+    dismissNewToken()
+    tokenName.value = ''
+    tokenCreateError.value = ''
+    tokenRevokeError.value = ''
+    queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
     queryClient.setQueryData(queryKeys.session, user)
     queryClient.removeQueries({ queryKey: queryKeys.google })
     await queryClient.invalidateQueries({ queryKey: queryKeys.google })
@@ -422,6 +722,11 @@ const signOut = async () => {
   await api.appLogout().catch(() => {})
   queryClient.setQueryData(queryKeys.session, null)
   queryClient.removeQueries({ queryKey: queryKeys.google })
+  queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+  dismissNewToken()
+  tokenName.value = ''
+  tokenCreateError.value = ''
+  tokenRevokeError.value = ''
   googleError.value = ''
 }
 
@@ -649,6 +954,270 @@ const disconnectGoogle = async () => {
 .danger-zone__row .field {
   flex: 1 1 auto;
   min-width: 0;
+}
+.api-endpoint-row {
+  align-items: baseline;
+  gap: 16px;
+}
+.api-url {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.api-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.api-config__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.api-config__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.api-config__code {
+  margin: 0;
+  padding: 12px;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--elevated);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  tab-size: 2;
+}
+.api-config__code code {
+  font-family: inherit;
+  white-space: pre;
+}
+.copy-status {
+  display: inline-block;
+  min-width: 44px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--positive);
+  white-space: nowrap;
+}
+.api-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.api-section__title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.token-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.token-form__field {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 220px;
+  gap: 4px;
+  min-width: 0;
+  max-width: 360px;
+}
+.token-form__field .field {
+  width: 100%;
+}
+.token-form__submit {
+  flex: 0 0 auto;
+}
+.token-once {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: var(--r-3);
+  background: var(--accent-soft);
+}
+.token-once__head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.token-once__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--text);
+}
+.token-once__warning {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-2);
+}
+.token-once__meta {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+.token-once__meta strong {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.token-once__value {
+  display: block;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.token-once__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.token-once__copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.token-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.token-list__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.token-skeleton {
+  display: block;
+  width: 100%;
+  max-width: 280px;
+  height: 14px;
+  border-radius: var(--r-pill);
+}
+.token-skeleton--short {
+  max-width: 180px;
+}
+.token-list__empty {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.token-list__items {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.token-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.token-row:first-child {
+  padding-top: 0;
+}
+.token-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.token-row__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+.token-row__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.token-row__name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.token-row__prefix {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.token-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.token-row__revoke {
+  flex: 0 0 auto;
+}
+@media (max-width: 599px) {
+  .api-endpoint-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+  .api-url {
+    text-align: left;
+  }
 }
 @media (max-width: 767px) {
   .settings__grid {
