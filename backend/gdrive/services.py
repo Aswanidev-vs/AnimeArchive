@@ -488,6 +488,56 @@ def ensure_screenshot_library_folder(connection, service=None) -> str:
     return folder_id
 
 
+def _escape_drive_query(value: str) -> str:
+    """Escape a literal for use inside a single-quoted Drive query string."""
+    return value.replace('\\', '\\\\').replace("'", "\\'")
+
+
+def ensure_series_folder(
+    connection, series_name, library_folder_id=None, service=None
+) -> str:
+    """Find or create ``ScreenshotLibrary/<series_name>``; return its Drive id.
+
+    Falls back to the library folder itself when there is no series name, so
+    callers always get a usable parent.
+    """
+    service = service or get_drive_service(connection)
+    library_id = library_folder_id or ensure_screenshot_library_folder(
+        connection, service=service
+    )
+    name = (series_name or '').strip()
+    if not name:
+        return library_id
+
+    # Two uploads for a brand-new series can race: both searches miss, then
+    # both create a folder and the series ends up split across two. Lock the
+    # connection row so the find-or-create runs one upload at a time.
+    with transaction.atomic():
+        GoogleDriveConnection.objects.select_for_update().get(pk=connection.pk)
+        try:
+            query = (
+                f"name = '{_escape_drive_query(name)}' and "
+                f"'{library_id}' in parents and "
+                f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
+            )
+            response = service.files().list(
+                q=query, fields='files(id,name)', pageSize=1
+            ).execute()
+            files = response.get('files', []) if isinstance(response, dict) else []
+            if files:
+                return files[0]['id']
+            return service.files().create(
+                body={
+                    'name': name,
+                    'mimeType': _FOLDER_MIME_TYPE,
+                    'parents': [library_id],
+                },
+                fields='id',
+            ).execute()['id']
+        except HttpError as exc:
+            raise map_http_error(exc) from exc
+
+
 def get_storage_quota(connection, service=None) -> dict:
     """Read Drive quota for `connection`, snapshot it, and return it as a dict.
 
@@ -605,9 +655,10 @@ def _fail_upload_record(record, code, message) -> None:
 
 
 def upload_screenshot(
-    connection, user, file_obj, filename, mime_type, description='', tags=''
+    connection, user, file_obj, filename, mime_type, description='', tags='',
+    series_name='',
 ) -> Screenshot:
-    """Upload one file into the connection's ScreenshotLibrary folder.
+    """Upload one file into ``ScreenshotLibrary/<series_name>``.
 
     An ``UploadRecord`` is created up front and resolved to completed/failed,
     so both successes and failures are auditable. Image dimensions are
@@ -627,7 +678,12 @@ def upload_screenshot(
     try:
         # Create the audit row before resolving the folder. Folder discovery
         # can call Drive and fail independently of the actual file upload.
-        folder_id = connection.drive_folder_id or ensure_screenshot_library_folder(connection)
+        # The library lookup verifies a saved id and re-discovers the folder
+        # if it was deleted in Drive, so the shortcut is never taken on trust.
+        library_id = ensure_screenshot_library_folder(connection)
+        folder_id = ensure_series_folder(
+            connection, series_name, library_folder_id=library_id
+        )
         check_upload_fits(connection, size or 0)
         width, height = _probe_image_dimensions(file_obj)
         try:
@@ -704,6 +760,27 @@ def upload_screenshot(
         pass
 
     return shot
+
+
+def delete_drive_file(screenshot) -> None:
+    """Delete a screenshot's file from Drive.
+
+    A file Drive already reports as gone (404) is treated as deleted — the
+    goal state holds either way. The local row is left alone so callers can
+    drop it in the same transaction as their own bookkeeping.
+    """
+    service = get_drive_service(screenshot.connection)
+    try:
+        service.files().delete(fileId=screenshot.google_file_id).execute()
+    except HttpError as exc:
+        if _http_error_status(exc) != 404:
+            raise map_http_error(exc) from exc
+
+
+def delete_screenshot(screenshot) -> None:
+    """Delete a screenshot's Drive file, then its local Screenshot row."""
+    delete_drive_file(screenshot)
+    screenshot.delete()
 
 
 def download_screenshot(screenshot):

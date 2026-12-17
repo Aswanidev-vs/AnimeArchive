@@ -54,7 +54,13 @@
       :selected="new Set()"
       @open="openViewer"
     />
-    <ImageViewer v-if="viewerOpen" :items="filteredShots" :start-id="viewerStart" @close="viewerOpen = false" />
+    <ImageViewer
+      v-if="viewerOpen"
+      :items="filteredShots"
+      :start-id="viewerStart"
+      @close="viewerOpen = false"
+      @deleted="onDeleted"
+    />
   </div>
 
   <div v-else-if="!loading" class="missing">
@@ -91,6 +97,11 @@ const filteredShots = computed(() =>
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
+}
+const onDeleted = (id: string) => {
+  shots.value = shots.value.filter((s) => s.id !== id)
+  if (anime.value) anime.value.screenshotCount = Math.max(0, anime.value.screenshotCount - 1)
+  if (!filteredShots.value.length) viewerOpen.value = false
 }
 
 onMounted(async () => {

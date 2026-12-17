@@ -80,7 +80,13 @@
       @confirm="confirmDelete"
     />
 
-    <ImageViewer v-if="viewerOpen" :items="shots" :start-id="viewerStart" @close="viewerOpen = false" />
+    <ImageViewer
+      v-if="viewerOpen"
+      :items="shots"
+      :start-id="viewerStart"
+      @close="viewerOpen = false"
+      @deleted="onDeleted"
+    />
   </div>
 </template>
 
@@ -148,6 +154,15 @@ const handleFav = async (id: string) => {
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
+}
+
+const onDeleted = (id: string) => {
+  shots.value = shots.value.filter((s) => s.id !== id)
+  if (selected.value.has(id)) {
+    selected.value.delete(id)
+    selected.value = new Set(selected.value)
+  }
+  if (!shots.value.length) viewerOpen.value = false
 }
 
 const removeSelected = async () => {

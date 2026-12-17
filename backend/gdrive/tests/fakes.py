@@ -421,6 +421,7 @@ class FakeFilesResource:
         self.create_calls = []
         self.list_calls = []
         self.get_calls = []
+        self.delete_calls = []
         self.get_media_calls = []
         self.create_error = None
         self._counter = 1
@@ -605,6 +606,12 @@ class FakeFilesResource:
         if body:
             entry.update({k: v for k, v in body.items() if k != 'id'})
         return FakeHttpRequest(self._public(entry))
+
+    def delete(self, fileId=None, **kwargs):
+        self.delete_calls.append({'fileId': fileId})
+        if self.files.pop(fileId, None) is None:
+            return FakeHttpRequest(error=make_http_error(404, 'notFound', 'File not found'))
+        return FakeHttpRequest({})
 
 
 class FakeAboutResource:

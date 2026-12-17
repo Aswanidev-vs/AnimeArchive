@@ -13,7 +13,7 @@
         <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
         <span class="viewer__counter">
-          {{ String(index + 1).padStart(2, '0') }} / {{ String(items.length).padStart(2, '0') }}
+          {{ String(index + 1).padStart(2, '0') }} / {{ String(visibleItems.length).padStart(2, '0') }}
         </span>
         <button class="viewer__close" type="button" aria-label="Close viewer" @click="emit('close')">
           <X :size="18" />
@@ -156,12 +156,45 @@
           Add to collection
         </button>
       </div>
+
+      <div class="panel__danger">
+        <button
+          v-if="!confirmingDelete"
+          ref="deleteTrigger"
+          class="btn btn--ghost btn--danger"
+          type="button"
+          :disabled="deleting"
+          @click="confirmingDelete = true"
+        >
+          <Trash2 :size="15" />
+          Delete cut
+        </button>
+        <template v-else>
+          <p class="panel__label">Delete this cut?</p>
+          <p class="danger__note">{{ deleteNote }}</p>
+          <div class="danger__actions">
+            <button
+              ref="cancelDelete"
+              class="btn btn--ghost"
+              type="button"
+              :disabled="deleting"
+              @click="confirmingDelete = false"
+            >
+              Cancel
+            </button>
+            <button class="btn btn--danger" type="button" :disabled="deleting" @click="deleteCurrent">
+              {{ deleting ? 'Deleting…' : 'Delete' }}
+            </button>
+          </div>
+        </template>
+        <p v-if="deleteError" class="danger__error" role="alert">{{ deleteError }}</p>
+      </div>
     </aside>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   X,
   ChevronLeft,
@@ -173,14 +206,16 @@ import {
   ChevronDown,
   Check,
   Images,
+  Trash2,
 } from '@lucide/vue'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
 import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = defineProps<{ items: Screenshot[]; startId: string }>()
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; deleted: [id: string] }>()
 
 const index = ref(props.items.findIndex((s) => s.id === props.startId))
 if (index.value < 0) index.value = 0
@@ -189,8 +224,60 @@ const zoom = ref(1)
 const root = ref<HTMLElement | null>(null)
 const { seriesName, seriesAlt, load } = useAnimeIndex()
 
-const current = computed(() => props.items[index.value] as Screenshot)
+// Ids deleted in this session: filtered out immediately so the booth never
+// shows a cut the owner just removed, even before the parent list catches up.
+const removed = ref<Set<string>>(new Set())
+const visibleItems = computed(() => props.items.filter((s) => !removed.value.has(s.id)))
+const current = computed(() => visibleItems.value[index.value] as Screenshot)
 const dims = computed(() => dimensions(current.value.width, current.value.height))
+
+watch(visibleItems, (list) => {
+  if (!list.length) {
+    emit('close')
+    return
+  }
+  if (index.value > list.length - 1) index.value = list.length - 1
+})
+
+const confirmingDelete = ref(false)
+const deleting = ref(false)
+const deleteError = ref('')
+const deleteTrigger = ref<HTMLButtonElement | null>(null)
+const cancelDelete = ref<HTMLButtonElement | null>(null)
+
+// A cut without a Drive location lives on the archive disk, so only mention
+// Google when there actually is a Drive file to remove.
+const storedInDrive = computed(() => current.value.storage === 'drive')
+const deleteNote = computed(() =>
+  storedInDrive.value
+    ? "It is removed from the archive for good — including the file in the uploader's Drive."
+    : 'It is removed from the archive for good — including its stored file.',
+)
+
+// Opening the confirmation removes the trigger button from the DOM, and
+// dismissing it brings the trigger back: move focus with it so keyboard users
+// are never dropped on the document body.
+watch(confirmingDelete, async (open) => {
+  await nextTick()
+  if (open) cancelDelete.value?.focus()
+  else deleteTrigger.value?.focus()
+})
+
+const deleteCurrent = async () => {
+  deleteError.value = ''
+  deleting.value = true
+  const id = current.value.id
+  try {
+    await api.deleteScreenshot(id)
+    removed.value = new Set([...removed.value, id])
+    confirmingDelete.value = false
+    emit('deleted', id)
+  } catch (error) {
+    deleteError.value = errorMessage(error, 'Could not delete this cut.')
+  } finally {
+    deleting.value = false
+  }
+}
 
 const collections = ref<Collection[]>([])
 const chosenCollection = ref('')
@@ -209,7 +296,7 @@ const prev = () => {
   }
 }
 const next = () => {
-  if (index.value < props.items.length - 1) {
+  if (index.value < visibleItems.value.length - 1) {
     index.value++
     zoom.value = 1
   }
@@ -240,9 +327,11 @@ const addToCollection = async () => {
 
 const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
-    emit('close')
+    if (confirmingDelete.value) confirmingDelete.value = false
+    else emit('close')
     return
   }
+  if (confirmingDelete.value) return
   // Typing in the collection filter must not drive the booth (f, +, arrows).
   const t = e.target as HTMLElement | null
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
@@ -618,5 +707,31 @@ onUnmounted(() => {
     min-width: 44px;
     height: 44px;
   }
+}
+
+.panel__danger {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+}
+.panel__danger .btn {
+  align-self: flex-start;
+}
+.danger__note {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--text-muted);
+}
+.danger__actions {
+  display: flex;
+  gap: 8px;
+}
+.danger__error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
 }
 </style>

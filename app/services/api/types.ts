@@ -46,6 +46,7 @@ export interface Screenshot {
   notes?: string
   description?: string
   timecode?: string
+  storage?: 'local' | 'drive'
   thumbUrl: string
   originalUrl: string
   favourite: boolean
