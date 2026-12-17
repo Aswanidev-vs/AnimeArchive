@@ -215,6 +215,10 @@ before they can be previewed or deleted again.
 ## Drive preview cache & backfill
 
 - New Drive uploads save a derived thumbnail locally automatically.
+- New Drive uploads also seed `drive-cache` with the converted original bytes
+  already in memory, so the uploader's first preview request is served from
+  local disk without calling Google Drive. Seeding is best-effort and respects
+  the cache TTL/size limits below.
 - Existing Drive-backed images created before this feature can be backfilled
   once (idempotent; skips records without a Drive row and reports failures):
 
