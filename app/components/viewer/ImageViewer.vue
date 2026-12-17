@@ -3,6 +3,7 @@
     v-if="current"
     ref="root"
     class="viewer"
+    :class="{ 'viewer--expanded': expanded }"
     role="dialog"
     aria-modal="true"
     aria-label="Image viewer"
@@ -10,7 +11,7 @@
     @keydown="onKey"
   >
     <div class="viewer__main">
-      <header class="viewer__bar">
+      <header v-if="!expanded" class="viewer__bar">
         <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
         <span class="viewer__counter">
@@ -48,9 +49,20 @@
         >
           <ChevronRight :size="20" />
         </button>
+        <button
+          v-if="expanded"
+          ref="expandedExit"
+          class="viewer__exit"
+          type="button"
+          aria-label="Exit expanded view"
+          title="Exit expanded view (Esc)"
+          @click="toggleFullscreen"
+        >
+          <Minimize :size="18" />
+        </button>
       </div>
 
-      <footer class="viewer__toolbar">
+      <footer v-if="!expanded" class="viewer__toolbar">
         <div class="tools">
           <button class="tool" type="button" aria-label="Zoom out" @click="zoomOut">
             <Minus :size="16" />
@@ -71,7 +83,14 @@
           >
             <Heart :size="16" :fill="current.favourite ? 'currentColor' : 'none'" />
           </button>
-          <button class="tool" type="button" aria-label="Toggle fullscreen" @click="toggleFullscreen">
+          <button
+            ref="fullscreenTrigger"
+            class="tool"
+            type="button"
+            aria-label="Expand image"
+            title="Expand image"
+            @click="toggleFullscreen"
+          >
             <Maximize :size="16" />
           </button>
         </div>
@@ -79,7 +98,7 @@
       </footer>
     </div>
 
-    <aside class="panel" aria-label="Moment details">
+    <aside v-if="!expanded" class="panel" aria-label="Moment details">
       <header class="panel__head">
         <span class="panel__code">{{ cutNo(current.id) }}</span>
         <span class="panel__ep">{{ episodeNo(current.episodeId) }}</span>
@@ -283,6 +302,7 @@ import {
   Plus,
   Heart,
   Maximize,
+  Minimize,
   ChevronDown,
   Check,
   Images,
@@ -573,9 +593,21 @@ const toggleFav = async () => {
   }
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
+const expanded = ref(false)
+const fullscreenTrigger = ref<HTMLButtonElement | null>(null)
+const expandedExit = ref<HTMLButtonElement | null>(null)
+const setExpanded = async (value: boolean) => {
+  expanded.value = value
+  await nextTick()
+  if (value) expandedExit.value?.focus()
+  else if (fullscreenTrigger.value) fullscreenTrigger.value.focus()
+  else root.value?.focus()
+}
+// In-app expanded view: fills the window with the image and hides the viewer
+// chrome instead of putting the whole browser into OS-level fullscreen.
 const toggleFullscreen = () => {
-  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()
-  else document.exitFullscreen?.()
+  if (confirmingDelete.value || deleting.value) return
+  void setExpanded(!expanded.value)
 }
 const pickCollection = (id: string) => {
   chosenCollection.value = id
@@ -593,6 +625,7 @@ const onKey = (e: KeyboardEvent) => {
   if (e.key === 'Escape') {
     if (deleting.value) return
     if (confirmingDelete.value) confirmingDelete.value = false
+    else if (expanded.value) void setExpanded(false)
     else emit('close')
     return
   }
@@ -750,6 +783,29 @@ onUnmounted(() => {
 }
 .viewer__nav--next {
   right: 12px;
+}
+.viewer__exit {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--gate-line);
+  border-radius: var(--r-pill);
+  background: var(--gate-bg);
+  color: var(--gate-text);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.viewer__exit:hover,
+.viewer__exit:focus-visible {
+  border-color: var(--gate-accent);
+  color: var(--gate-text);
 }
 .viewer__toolbar {
   display: flex;
@@ -1064,6 +1120,25 @@ onUnmounted(() => {
     min-width: 44px;
     height: 44px;
   }
+}
+
+/* In-app expanded view: the image fills the window; no browser fullscreen. */
+.viewer--expanded {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.viewer--expanded .viewer__main {
+  grid-template-rows: minmax(0, 1fr);
+}
+.viewer--expanded .viewer__stage {
+  padding: 0;
+}
+.viewer--expanded .viewer__img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  object-fit: contain;
 }
 
 .panel__danger {
