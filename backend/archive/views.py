@@ -449,7 +449,7 @@ class StorageInfoView(APIView):
             )
 
         accounts = list(
-            StorageAccount.objects.filter(provider=StorageAccount.LOCAL)
+            StorageAccount.objects.exclude(provider=StorageAccount.GDRIVE)
             .order_by('provider', 'account_label')
         )
         if not accounts:

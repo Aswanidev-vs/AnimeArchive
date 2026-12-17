@@ -50,6 +50,33 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(len(info['volumes']), 1)
         self.assertEqual(info['volumes'][0]['usedBytes'], 17345)
 
+    def test_storage_info_falls_back_to_non_drive_providers(self):
+        StorageAccount.objects.all().delete()
+        quota = 10 * 1024 ** 3
+        b2 = StorageAccount.objects.create(
+            owner=self.owner, provider=StorageAccount.B2,
+            account_label='Backblaze archive', connection_status=StorageAccount.CONNECTED,
+            quota_bytes=quota,
+        )
+        image = Image.objects.create(anime=self.anime, title='B2 frame', uploaded_by=self.owner)
+        ImageLocation.objects.create(
+            image=image, storage_account=b2, object_key='b2/a',
+            location_type=ImageLocation.ORIGINAL, size_bytes=1234,
+        )
+
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        info = res.json()
+        self.assertEqual(info['provider'], 'Backblaze B2')
+        self.assertTrue(info['connected'])
+        self.assertEqual(info['totalBytes'], quota)
+        self.assertEqual(info['usedBytes'], 1234)
+        self.assertEqual(info['volumes'], [{
+            'name': 'Backblaze archive',
+            'usedBytes': 1234,
+            'totalBytes': quota,
+        }])
+
     def test_storage_info_without_accounts_reports_disconnected(self):
         StorageAccount.objects.all().delete()
         res = self.client.get('/api/storage/')
