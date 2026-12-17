@@ -283,12 +283,36 @@ const focusTagInput = (id: string) => {
   el?.focus()
 }
 
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
+  const titles = new Set(
+    [
+      suggestion.title,
+      suggestion.english,
+      suggestion.romaji,
+      suggestion.native,
+      ...suggestion.synonyms,
+    ]
+      .map(normalizeSeriesTitle)
+      .filter(Boolean),
+  )
+  return animeList.value.find((anime) => {
+    if (titles.has(normalizeSeriesTitle(anime.title))) return true
+    return Boolean(anime.altTitle && titles.has(normalizeSeriesTitle(anime.altTitle)))
+  })
+}
+
 // Picking an existing series from the suggestions adopts its stored type;
 // typing a brand-new name keeps whatever the dropdown currently says.
 const syncTypeFromSeries = (item: UploadItem) => {
-  const name = (item.metadata.seriesName ?? '').trim().toLowerCase()
+  const name = normalizeSeriesTitle(item.metadata.seriesName)
   if (!name) return
-  const match = animeList.value.find((a) => a.title.toLowerCase() === name)
+  const match = animeList.value.find(
+    (a) =>
+      normalizeSeriesTitle(a.title) === name ||
+      Boolean(a.altTitle && normalizeSeriesTitle(a.altTitle) === name),
+  )
   if (match?.mediaType) item.metadata.mediaType = match.mediaType
 }
 
@@ -298,8 +322,10 @@ const onSeriesInput = (item: UploadItem, value: string) => {
 }
 
 const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => {
-  item.metadata.seriesName = suggestion.title
-  if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
+  const existing = archiveSeriesForSuggestion(suggestion)
+  item.metadata.seriesName = existing?.title ?? suggestion.title
+  if (existing?.mediaType) item.metadata.mediaType = existing.mediaType
+  else if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
 }
 
 const missingFields = (item: UploadItem): string[] => {
