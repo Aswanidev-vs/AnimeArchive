@@ -131,3 +131,110 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(info['totalBytes'], quota)
         self.assertEqual(len(info['volumes']), 1)
         self.assertEqual(info['volumes'][0]['totalBytes'], quota)
+
+    def test_storage_info_ignores_disconnected_drive_connection_and_uses_local_fallback(self):
+        quota = 15 * 1024 ** 3
+        stale_conn = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-stale',
+            google_email='stale-drive@example.com', is_connected=False,
+        )
+        DriveStorageSnapshot.objects.create(connection=stale_conn, limit_bytes=quota)
+        stale_account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE, account_label='stale-drive@example.com',
+            owner=self.owner,
+            credentials_reference=f'gdrive-connection:{stale_conn.pk}',
+            connection_status=StorageAccount.CONNECTED,
+            quota_bytes=99 * 1024 ** 3,
+        )
+        image = Image.objects.create(anime=self.anime, title='Stale frame', uploaded_by=self.owner)
+        ImageLocation.objects.create(
+            image=image, storage_account=stale_account,
+            object_key='drive/stale', location_type=ImageLocation.ORIGINAL, size_bytes=777,
+        )
+
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        info = res.json()
+        self.assertEqual(info['provider'], 'Local disk')
+        self.assertTrue(info['connected'])
+        self.assertEqual(info['totalBytes'], 50 * 1024 * 1024 * 1024)
+        self.assertEqual(info['usedBytes'], 0)
+        self.assertEqual(len(info['volumes']), 1)
+        self.assertEqual(info['volumes'][0]['name'], 'Local archive disk')
+        self.assertEqual(info['volumes'][0]['totalBytes'], 50 * 1024 * 1024 * 1024)
+
+    def test_storage_info_only_reports_connected_member_drive_when_others_disconnected(self):
+        miyu = User.objects.create_user(username='miyu')
+        quota = 15 * 1024 ** 3
+        haruki_conn = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-haruki-live',
+            google_email='haruki-drive@example.com', is_connected=True,
+        )
+        stale_conn = GoogleDriveConnection.objects.create(
+            user=miyu, google_account_id='g-miyu-stale',
+            google_email='miyu-drive@example.com', is_connected=False,
+        )
+        DriveStorageSnapshot.objects.create(connection=haruki_conn, limit_bytes=quota)
+        DriveStorageSnapshot.objects.create(connection=stale_conn, limit_bytes=100 * 1024 ** 3)
+
+        haruki_account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE, account_label='haruki-drive@example.com',
+            owner=self.owner,
+            credentials_reference=f'gdrive-connection:{haruki_conn.pk}',
+            connection_status=StorageAccount.CONNECTED,
+        )
+        stale_account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE, account_label='miyu-drive@example.com',
+            owner=miyu,
+            credentials_reference=f'gdrive-connection:{stale_conn.pk}',
+            connection_status=StorageAccount.CONNECTED,
+            quota_bytes=100 * 1024 ** 3,
+        )
+        image = Image.objects.create(anime=self.anime, title='Active frame', uploaded_by=self.owner)
+        ImageLocation.objects.create(
+            image=image, storage_account=haruki_account,
+            object_key='drive/live', location_type=ImageLocation.ORIGINAL, size_bytes=1000,
+        )
+        ImageLocation.objects.create(
+            image=image, storage_account=stale_account,
+            object_key='drive/stale', location_type=ImageLocation.ORIGINAL, size_bytes=2000,
+        )
+
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        info = res.json()
+        self.assertEqual(info['provider'], 'Google Drive')
+        self.assertTrue(info['connected'])
+        self.assertEqual(info['totalBytes'], quota)
+        self.assertEqual(info['usedBytes'], 1000)
+        self.assertEqual(
+            info['volumes'],
+            [{
+                'name': 'haruki-drive@example.com',
+                'usedBytes': 1000,
+                'totalBytes': quota,
+            }],
+        )
+
+    def test_storage_info_with_only_disconnected_drive_reports_not_connected(self):
+        StorageAccount.objects.all().delete()
+        stale_conn = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-only-stale',
+            google_email='stale-drive@example.com', is_connected=False,
+        )
+        StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE, account_label='stale-drive@example.com',
+            owner=self.owner,
+            credentials_reference=f'gdrive-connection:{stale_conn.pk}',
+            connection_status=StorageAccount.CONNECTED,
+            quota_bytes=99 * 1024 ** 3,
+        )
+
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        info = res.json()
+        self.assertEqual(info['provider'], 'Not connected')
+        self.assertIs(info['connected'], False)
+        self.assertEqual(info['totalBytes'], 0)
+        self.assertEqual(info['usedBytes'], 0)
+        self.assertEqual(info['volumes'], [])
