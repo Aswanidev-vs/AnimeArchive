@@ -6,6 +6,10 @@ A private, two-person anime screenshot archive. Preserve the moments,
 organise the memories, revisit the frames — with every member's screenshots
 stored in **their own Google Drive** and browsed through one shared gallery.
 
+Developer manual: [docs/index.html](docs/index.html) — a standalone landing and
+instruction site for the REST API and MCP access (also served from the
+repository's `docs/` folder on GitHub Pages).
+
 ## Stack
 
 - **Front end:** Nuxt 4 (Vue 3, TypeScript) in SPA mode, TanStack Vue Query
@@ -143,7 +147,7 @@ Never commit a filled `.env` — it is gitignored; `.env.example` is the templat
 | `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` | Front-end origins allowed to call the API (include both `localhost:3000` and `127.0.0.1:3000` locally) |
 | `CORS_ALLOW_CREDENTIALS` | Must be `true` so the SPA can carry the session cookie (the example template ships `false`; Compose's fallback is `true`, but a copied `.env` with `false` overrides it) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
-| `API_REQUIRE_AUTH` | `true` closes the archive API; Drive/OAuth endpoints always require auth |
+| `API_REQUIRE_AUTH` | `true` closes the archive API (archive endpoints require a session or bearer token); Drive/OAuth, token management and MCP endpoints always require auth. Compose passes this through from `.env` |
 | `ANIMEARCHIVE_SEED_DEMO` | `false` seeds only accounts/storage (Compose sets `false`; CLI defaults to demo on) |
 | `DRIVE_PREVIEW_URL_TTL_SECONDS` | Stable signed preview URL window (default 21600 = 6 h; tokens live 1–2× the window) |
 | `DRIVE_PREVIEW_CACHE_DIR` | Origin disk cache directory (default `MEDIA_ROOT/drive-cache`) |
@@ -313,6 +317,10 @@ docker compose exec api python manage.py prune_empty_anime
 
 ## API & MCP access
 
+The standalone developer manual at [docs/index.html](docs/index.html) covers
+the same setup with copyable snippets, an endpoint reference, the tool
+catalogue, protocol notes and JavaScript/Python recipes.
+
 Create a personal API token in **Settings → API & MCP** (the raw token is shown
 once) or from the CLI inside the API container:
 
@@ -392,6 +400,7 @@ backend/
   gdrive/                OAuth, Drive service, stable signed previews,
                          preview cache, unified gallery API, tests
   config/                Django settings + root URLs
-docs/                    GOOGLE_SETUP.md and design/architecture notes
+docs/                    index.html + assets/ (standalone API & MCP manual site),
+                         GOOGLE_SETUP.md and design/architecture notes
 docker-compose.yml
 ```
