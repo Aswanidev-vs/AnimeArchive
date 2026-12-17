@@ -187,6 +187,31 @@
           Single cuts are deleted from the viewer; a collection is deleted from its own page.
         </p>
 
+        <div class="rows">
+          <div class="row">
+            <span class="row__key">Import</span>
+            <span class="row__val">
+              Restore series, episodes, collections, tags and cut metadata from an AnimeArchive JSON export. Image bytes and Drive files are not included.
+            </span>
+          </div>
+        </div>
+        <div class="drive-actions">
+          <input
+            ref="importInput"
+            type="file"
+            accept="application/json,.json"
+            class="sr-only"
+            @change="onImportFile"
+          />
+          <button class="btn btn--primary" type="button" :disabled="importing" @click="openImportPicker">
+            <Upload :size="15" />
+            {{ importing ? 'Importing…' : 'Import archive' }}
+          </button>
+        </div>
+        <p class="card__note">
+          Existing series, episodes, tags and collections are kept and matched by name; imported cuts start with metadata only.
+        </p>
+
         <p v-if="dataNotice" class="form-note" role="status">{{ dataNotice }}</p>
         <p v-if="dataError" class="form-error" role="alert">{{ dataError }}</p>
 
@@ -223,9 +248,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Download, Link2, LogIn, LogOut, Trash2 } from '@lucide/vue'
+import { Download, Link2, LogIn, LogOut, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
+import type { ImportResult } from '~/services/api/types'
 import {
   invalidateGoogleData,
   queryKeys,
@@ -264,6 +290,8 @@ const googleNotice = ref('')
 const busy = ref(false)
 
 const exporting = ref(false)
+const importing = ref(false)
+const importInput = ref<HTMLInputElement | null>(null)
 const wiping = ref(false)
 const wipeConfirm = ref('')
 const dataNotice = ref('')
@@ -283,6 +311,59 @@ const exportArchive = async () => {
   } finally {
     exporting.value = false
   }
+}
+
+const importSummary = (result: ImportResult): string => {
+  const sections = [
+    { label: 'series', ...result.anime },
+    { label: 'episodes', ...result.episodes },
+    { label: 'collections', ...result.collections },
+    { label: 'tags', ...result.tags },
+    { label: 'cuts', ...result.images },
+  ]
+  const counts = sections.map((section) => `${section.created + section.updated} ${section.label}`)
+  const updated = sections.reduce((total, section) => total + section.updated, 0)
+  const summary = `Imported ${counts.join(', ')}.`
+  return updated > 0
+    ? `${summary} ${updated} existing ${updated === 1 ? 'record was' : 'records were'} updated.`
+    : summary
+}
+
+const importArchive = async (file: File) => {
+  dataNotice.value = ''
+  dataError.value = ''
+  importing.value = true
+  try {
+    const result = await api.importArchive(file)
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.anime }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
+    ])
+    dataNotice.value = importSummary(result)
+    if (result.warnings.length) {
+      const first = result.warnings[0]
+      dataError.value = `${result.warnings.length} ${result.warnings.length === 1 ? 'warning' : 'warnings'}: ${first}`
+    }
+  } catch (error) {
+    dataError.value = errorMessage(error, 'Could not import the archive.')
+  } finally {
+    importing.value = false
+  }
+}
+
+const openImportPicker = () => {
+  if (importing.value) return
+  importInput.value?.click()
+}
+
+const onImportFile = async (event: Event) => {
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0] ?? null
+  if (input) input.value = ''
+  if (!file || importing.value) return
+  await importArchive(file)
 }
 
 const wipeArchive = async () => {

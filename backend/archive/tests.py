@@ -1285,3 +1285,312 @@ class DataManagementTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
         self.assertEqual(res.json(), {'deleted': 4, 'failed': []})
         self.assertFalse(Image.objects.exists())
+
+
+class ArchiveImportTests(ArchiveBase):
+    """Settings > Data management: metadata-only archive import."""
+
+    def _export(self):
+        res = self.client.get('/api/export/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        return json.loads(b''.join(res.streaming_content).decode('utf-8'))
+
+    def _import_file(self, payload):
+        raw = json.dumps(payload).encode('utf-8')
+        upload = SimpleUploadedFile('export.json', raw, content_type='application/json')
+        return self.client.post('/api/import/', {'file': upload}, format='multipart')
+
+    def _import_raw(self, payload):
+        return self.client.post(
+            '/api/import/', data=json.dumps(payload), content_type='application/json',
+        )
+
+    def _delete_archive_contents(self):
+        Collection.objects.all().delete()
+        Image.objects.all().delete()
+        Episode.objects.all().delete()
+        Anime.objects.all().delete()
+        Tag.objects.all().delete()
+
+    def test_import_restores_exported_archive_without_image_bytes(self):
+        self.img_rain.notes = 'keep this note'
+        self.img_rain.timecode = '01:02'
+        self.img_rain.description = 'Rain description'
+        self.img_rain.save()
+        self.edo.cover_url = 'https://example.com/edo-cover.jpg'
+        self.edo.save()
+        original_created_at = self.img_rain.created_at
+        exported = self._export()
+
+        self._delete_archive_contents()
+        self.assertEqual(Image.objects.count(), 0)
+        self.assertEqual(ImageLocation.objects.count(), 0)
+
+        res = self._import_file(exported)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+
+        self.assertEqual(body['anime'], {'created': 3, 'updated': 0})
+        self.assertEqual(body['episodes'], {'created': 7, 'updated': 0})
+        self.assertEqual(body['tags'], {'created': 4, 'updated': 0})
+        self.assertEqual(body['collections'], {'created': 2, 'updated': 0})
+        self.assertEqual(body['images'], {'created': 4, 'updated': 0})
+        self.assertEqual(body['warnings'], [])
+
+        self.assertEqual(Anime.objects.count(), 3)
+        self.assertEqual(Episode.objects.count(), 7)
+        self.assertEqual(Tag.objects.count(), 4)
+        self.assertEqual(Collection.objects.count(), 2)
+        self.assertEqual(Image.objects.count(), 4)
+
+        edo = Anime.objects.get(title='Shadows of Edo')
+        self.assertEqual(edo.description, 'Rain-soaked streets.')
+        self.assertEqual(edo.alt_title, 'Edo no Kage')
+        self.assertEqual(edo.cover_url, 'https://example.com/edo-cover.jpg')
+        self.assertIs(edo.favourite, True)
+        self.assertEqual(edo.episodes.count(), 4)
+
+        rain = Image.objects.get(title='Rain on Stone')
+        self.assertEqual(rain.anime_id, edo.pk)
+        self.assertEqual(rain.episode.number, 1)
+        self.assertEqual(rain.scene_title, 'Opening')
+        self.assertEqual(rain.characters, ['Ren'])
+        self.assertEqual(rain.notes, 'keep this note')
+        self.assertEqual(rain.description, 'Rain description')
+        self.assertEqual(rain.timecode, '01:02')
+        self.assertIs(rain.favourite, True)
+        self.assertEqual((rain.width, rain.height), (1600, 1200))
+        self.assertEqual(rain.uploaded_by, self.owner)
+        self.assertEqual(set(rain.tags.values_list('name', flat=True)), {'rain', 'night'})
+        self.assertEqual(rain.created_at, original_created_at)
+        # Source URLs are intentionally not imported; placeholder state only.
+        self.assertEqual(rain.original_url, '')
+        self.assertEqual(rain.thumb_url, '')
+        self.assertFalse(rain.original)
+        self.assertFalse(rain.thumbnail)
+
+        shrine = Image.objects.get(title='Shrine Lantern')
+        self.assertEqual(shrine.uploaded_by, self.collab)
+
+        # Importing metadata never creates storage locations.
+        self.assertEqual(ImageLocation.objects.count(), 0)
+        self.assertTrue(all(
+            image.original_url == '' and image.thumb_url == ''
+            for image in Image.objects.all()
+        ))
+
+        cinematic = Collection.objects.get(name='Favourite Cinematic Cuts')
+        rain_new = Image.objects.get(title='Rain on Stone')
+        neon_new = Image.objects.get(title='Neon Alley')
+        self.assertEqual(
+            set(cinematic.entries.values_list('image_id', flat=True)),
+            {rain_new.pk, neon_new.pk},
+        )
+        collections = self.get_list('/api/collections/')
+        row = next(c for c in collections if c['name'] == 'Favourite Cinematic Cuts')
+        self.assertEqual(
+            set(row['screenshotIds']), {str(rain_new.pk), str(neon_new.pk)}
+        )
+
+    def test_reimporting_the_same_export_is_idempotent(self):
+        exported = self._export()
+        self._delete_archive_contents()
+
+        first = self._import_file(exported)
+        self.assertEqual(first.status_code, status.HTTP_200_OK, first.content)
+        totals = {
+            'anime': Anime.objects.count(),
+            'episodes': Episode.objects.count(),
+            'tags': Tag.objects.count(),
+            'collections': Collection.objects.count(),
+            'images': Image.objects.count(),
+            'members': CollectionImage.objects.count(),
+        }
+        self.assertTrue(all(value > 0 for value in totals.values()))
+
+        second = self._import_file(exported)
+        self.assertEqual(second.status_code, status.HTTP_200_OK, second.content)
+        body = second.json()
+        for section in ('anime', 'episodes', 'tags', 'collections', 'images'):
+            self.assertEqual(body[section]['created'], 0, (section, body))
+            self.assertEqual(body[section]['updated'], 0, (section, body))
+        self.assertEqual(body['warnings'], [])
+
+        self.assertEqual(Anime.objects.count(), totals['anime'])
+        self.assertEqual(Episode.objects.count(), totals['episodes'])
+        self.assertEqual(Tag.objects.count(), totals['tags'])
+        self.assertEqual(Collection.objects.count(), totals['collections'])
+        self.assertEqual(Image.objects.count(), totals['images'])
+        self.assertEqual(CollectionImage.objects.count(), totals['members'])
+
+    def test_raw_json_body_import_works(self):
+        payload = {
+            'anime': [{
+                'id': 'raw-a1',
+                'title': 'Raw Import Show',
+                'mediaType': 'movie',
+                'description': 'From a raw JSON request.',
+                'coverUrl': 'https://example.com/raw-cover.jpg',
+                'favourite': 'true',
+            }],
+        }
+        res = self._import_raw(payload)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['anime'], {'created': 1, 'updated': 0})
+        anime = Anime.objects.get(title='Raw Import Show')
+        self.assertEqual(anime.media_type, Anime.MOVIE)
+        self.assertEqual(anime.description, 'From a raw JSON request.')
+        self.assertEqual(anime.cover_url, 'https://example.com/raw-cover.jpg')
+        self.assertIs(anime.favourite, True)
+        self.assertEqual(Anime.objects.count(), 4)
+
+    def test_invalid_imports_return_400(self):
+        # Missing file in a multipart request.
+        res = self.client.post('/api/import/', {}, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('file', res.json())
+
+        # Invalid JSON inside an uploaded file.
+        bad_file = SimpleUploadedFile(
+            'broken.json', b'{not json', content_type='application/json'
+        )
+        res = self.client.post('/api/import/', {'file': bad_file}, format='multipart')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+        # Invalid raw JSON, non-object, non-list section, and no known sections.
+        cases = [
+            '{not json',
+            json.dumps([1, 2, 3]),
+            json.dumps({'anime': {'title': 'not a list'}}),
+            json.dumps({'foo': []}),
+            json.dumps({}),
+        ]
+        for raw in cases:
+            res = self.client.generic(
+                'POST', '/api/import/', data=raw, content_type='application/json'
+            )
+            self.assertEqual(
+                res.status_code, status.HTTP_400_BAD_REQUEST, (raw, res.content)
+            )
+        self.assertEqual(Anime.objects.count(), 3)
+        self.assertEqual(Image.objects.count(), 4)
+
+    def test_import_file_over_size_limit_is_rejected(self):
+        payload = {'anime': [{'id': 'big', 'title': 'Too Big'}]}
+        with override_settings(MAX_UPLOAD_SIZE_MB=0):
+            res = self._import_file(payload)
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('Maximum upload size', res.json()['file'])
+        self.assertFalse(Anime.objects.filter(title='Too Big').exists())
+
+    def test_unknown_references_warn_and_skip_only_bad_rows(self):
+        payload = {
+            'anime': [
+                'not-an-object',
+                {'id': 'a1', 'title': 'Fresh Series', 'mediaType': 'series'},
+            ],
+            'episodes': [
+                {
+                    'id': 'e-bad', 'animeId': 'missing-anime',
+                    'number': 1, 'title': 'Orphan Episode',
+                },
+                {
+                    'id': 'e1', 'animeId': 'a1',
+                    'number': 1, 'season': 1, 'title': 'Fresh Episode 1',
+                },
+            ],
+            'images': [
+                {'id': 'i-bad', 'animeId': 'missing-anime', 'title': 'Orphan Cut'},
+                {
+                    'id': 'i-bad-episode', 'animeId': 'a1',
+                    'episodeId': 'missing-episode',
+                    'title': 'Cut Without Episode', 'tags': ['fresh-tag'],
+                },
+                {
+                    'id': 'i1', 'animeId': 'a1', 'episodeId': 'e1',
+                    'title': 'Good Cut', 'sceneTitle': 'Scene',
+                    'characters': ['A'], 'tags': ['fresh-tag', ''],
+                    'favourite': True,
+                },
+            ],
+        }
+        res = self._import_raw(payload)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['anime']['created'], 1)
+        self.assertEqual(body['episodes']['created'], 1)
+        self.assertEqual(body['images']['created'], 2)
+        self.assertGreaterEqual(len(body['warnings']), 4)
+
+        fresh = Anime.objects.get(title='Fresh Series')
+        self.assertEqual(Episode.objects.filter(anime=fresh).count(), 1)
+        episode = Episode.objects.get(anime=fresh, season=1, number=1)
+        self.assertEqual(episode.title, 'Fresh Episode 1')
+        self.assertFalse(Episode.objects.filter(title='Orphan Episode').exists())
+        self.assertFalse(Image.objects.filter(title='Orphan Cut').exists())
+
+        no_episode = Image.objects.get(title='Cut Without Episode')
+        self.assertIsNone(no_episode.episode)
+        good = Image.objects.get(title='Good Cut')
+        self.assertEqual(good.episode_id, episode.pk)
+        self.assertEqual(set(good.tags.values_list('name', flat=True)), {'fresh-tag'})
+        self.assertTrue(Tag.objects.filter(name='fresh-tag').exists())
+        self.assertEqual(body['tags']['created'], 1)
+        self.assertEqual(Image.objects.count(), 6)
+
+    def test_merge_updates_existing_series_and_collection_without_removing_members(self):
+        exported = self._export()
+        edo_row = dict(next(
+            row for row in exported['anime'] if row['title'] == 'Shadows of Edo'
+        ))
+        edo_row['description'] = 'Updated series description.'
+        edo_row['coverUrl'] = 'https://example.com/updated-edo-cover.jpg'
+        edo_row['mediaType'] = 'series'
+
+        shrine_row = next(
+            row for row in exported['images'] if row['title'] == 'Shrine Lantern'
+        )
+        episode_row = next(
+            row for row in exported['episodes']
+            if row['id'] == shrine_row['episodeId']
+        )
+        cinematic_row = dict(next(
+            row for row in exported['collections']
+            if row['name'] == 'Favourite Cinematic Cuts'
+        ))
+        cinematic_row['description'] = 'Updated collection description.'
+        cinematic_row['coverUrl'] = 'https://example.com/collection-cover.jpg'
+        cinematic_row['screenshotIds'] = [shrine_row['id']]
+
+        payload = {
+            'anime': [edo_row],
+            'episodes': [episode_row],
+            'images': [shrine_row],
+            'collections': [cinematic_row],
+        }
+        res = self._import_raw(payload)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['warnings'], [])
+        self.assertEqual(body['anime'], {'created': 0, 'updated': 1})
+        self.assertEqual(body['collections']['created'], 0)
+        self.assertEqual(body['collections']['updated'], 1)
+        self.assertEqual(body['images'], {'created': 0, 'updated': 0})
+
+        self.assertEqual(Anime.objects.count(), 3)
+        self.edo.refresh_from_db()
+        self.assertEqual(self.edo.description, 'Updated series description.')
+        self.assertEqual(self.edo.cover_url, 'https://example.com/updated-edo-cover.jpg')
+
+        self.assertEqual(Collection.objects.count(), 2)
+        self.cinematic.refresh_from_db()
+        self.assertEqual(self.cinematic.description, 'Updated collection description.')
+        self.assertEqual(
+            self.cinematic.cover_url, 'https://example.com/collection-cover.jpg'
+        )
+        self.assertEqual(
+            set(self.cinematic.entries.values_list('image_id', flat=True)),
+            {self.img_rain.pk, self.img_neon.pk, self.img_shrine.pk},
+        )
+        self.assertEqual(Image.objects.count(), 4)

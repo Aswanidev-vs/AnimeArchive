@@ -142,6 +142,20 @@ export interface WipeResult {
   failed: DeleteFailure[]
 }
 
+export interface ImportSectionResult {
+  created: number
+  updated: number
+}
+
+export interface ImportResult {
+  anime: ImportSectionResult
+  episodes: ImportSectionResult
+  tags: ImportSectionResult
+  collections: ImportSectionResult
+  images: ImportSectionResult
+  warnings: string[]
+}
+
 export interface UploadMetadata {
   mediaType?: MediaType
   animeId?: string

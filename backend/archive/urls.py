@@ -6,6 +6,7 @@ from rest_framework.routers import DefaultRouter
 from archive.views import (
     AnimeViewSet,
     ArchiveExportView,
+    ArchiveImportView,
     CollectionViewSet,
     EpisodeViewSet,
     ImageViewSet,
@@ -26,4 +27,5 @@ urlpatterns = [
     path('search/', SearchView.as_view(), name='search'),
     path('storage/', StorageInfoView.as_view(), name='storage-info'),
     path('export/', ArchiveExportView.as_view(), name='archive-export'),
+    path('import/', ArchiveImportView.as_view(), name='archive-import'),
 ]

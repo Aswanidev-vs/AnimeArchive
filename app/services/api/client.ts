@@ -14,6 +14,7 @@ import type {
   DriveQuota,
   Episode,
   GoogleStatus,
+  ImportResult,
   Screenshot,
   ScreenshotFilters,
   SearchResult,
@@ -49,6 +50,7 @@ export interface ApiClient {
   googleDisconnect(): Promise<void>
   driveStorage(): Promise<DriveQuota>
   exportArchive(): Promise<void>
+  importArchive(file: File): Promise<ImportResult>
   bulkDeleteScreenshots(ids: string[]): Promise<BulkDeleteResult>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
@@ -314,6 +316,12 @@ export const api: ApiClient = {
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
+  },
+
+  async importArchive(file) {
+    const form = new FormData()
+    form.append('file', file, file.name)
+    return await request<ImportResult>('/import/', { method: 'POST', body: form })
   },
 
   async bulkDeleteScreenshots(ids) {
