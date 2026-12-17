@@ -199,7 +199,9 @@ before they can be previewed or deleted again.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
 - **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
 - **Settings** — app account sign-in, Google Drive connection status/quota,
-  storage usage, dark/light theme (Night Desk UI).
+  storage usage, dark/light theme (Night Desk UI), plus Data management:
+  archive JSON export, metadata-only import, bulk delete and confirmed
+  wipe-all tools.
 
 ### Security / privacy notes
 
@@ -248,18 +250,29 @@ docker compose exec api python manage.py backfill_anime_covers
 # refresh existing covers with --force
 ```
 
+- Deleting the last cut of an episode/series now removes the empty parent rows
+  automatically. Existing orphans left by older deletions can be cleaned once
+  (supports `--dry-run`):
+
+```bash
+docker compose exec api python manage.py prune_empty_anime
+```
+
 ## API overview
 
 **Archive**
 
 - `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
-  `POST /api/screenshots/<id>/toggle_favourite/`
+  `POST /api/screenshots/<id>/toggle_favourite/`;
+  `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/wipe/`
   (list filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`, `limit`)
 - `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
   `POST /api/collections/<id>/add_image/`, `POST /api/collections/<id>/remove_image/`
 - `GET /api/search/?q=`, `GET /api/storage/`
+- `GET /api/export/` (streamed metadata JSON), `POST /api/import/`
+  (multipart `file` or raw JSON; metadata-only, idempotent, transactional)
 
 **Auth / Google Drive**
 
