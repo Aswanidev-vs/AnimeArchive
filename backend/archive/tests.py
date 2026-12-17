@@ -172,8 +172,8 @@ class ScreenshotListTests(ArchiveBase):
         frame = self.get_list('/api/screenshots/')[0]
         expected_keys = {
             'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
-            'notes', 'description', 'timecode', 'thumbUrl', 'originalUrl', 'favourite',
-            'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+            'notes', 'description', 'timecode', 'storage', 'thumbUrl', 'originalUrl',
+            'favourite', 'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
         }
         self.assertLessEqual(expected_keys, set(frame))
         self.assertIsInstance(frame['id'], str)
@@ -359,6 +359,8 @@ class ScreenshotUploadTests(ArchiveBase):
         # episodeNumber=2 resolved to the real season-1 episode 2 reel.
         self.assertEqual(created['episodeId'], str(self.edo_eps[1].pk))
         self.assertTrue(created['thumbUrl'].startswith('http'))
+        # No Drive connection in this fixture: bytes live on the archive disk.
+        self.assertEqual(created['storage'], 'local')
 
         record = Image.objects.get(pk=created['id'])
         self.assertTrue(record.original and record.original.storage.exists(record.original.name))
@@ -568,6 +570,7 @@ class DriveBackedUploadTests(ArchiveBase):
         self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['originalUrl'])
         # Drive-backed thumbs preview the original (browser downscales).
         self.assertIn('/api/drive/files/drive-file-1/preview/?sig=', payload['thumbUrl'])
+        self.assertEqual(payload['storage'], 'drive')
 
         image = Image.objects.get(pk=payload['id'])
         providers = set(image.locations.values_list('storage_account__provider', flat=True))

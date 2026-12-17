@@ -172,7 +172,12 @@ const openViewer = (id: string) => {
   viewerOpen.value = true
 }
 const onDeleted = (id: string) => {
+  const removed = allScreenshots.value.find((s) => s.id === id)
   allScreenshots.value = allScreenshots.value.filter((s) => s.id !== id)
+  if (removed) {
+    const anime = allAnime.value.find((a) => a.id === removed.animeId)
+    if (anime) anime.screenshotCount = Math.max(0, anime.screenshotCount - 1)
+  }
   if (!allScreenshots.value.length) viewerOpen.value = false
 }
 const handleFav = async (id: string) => {

@@ -160,6 +160,7 @@
       <div class="panel__danger">
         <button
           v-if="!confirmingDelete"
+          ref="deleteTrigger"
           class="btn btn--ghost btn--danger"
           type="button"
           :disabled="deleting"
@@ -170,11 +171,15 @@
         </button>
         <template v-else>
           <p class="panel__label">Delete this cut?</p>
-          <p class="danger__note">
-            It is removed from the archive for good — including the file in the uploader's Drive.
-          </p>
+          <p class="danger__note">{{ deleteNote }}</p>
           <div class="danger__actions">
-            <button class="btn btn--ghost" type="button" :disabled="deleting" @click="confirmingDelete = false">
+            <button
+              ref="cancelDelete"
+              class="btn btn--ghost"
+              type="button"
+              :disabled="deleting"
+              @click="confirmingDelete = false"
+            >
               Cancel
             </button>
             <button class="btn btn--danger" type="button" :disabled="deleting" @click="deleteCurrent">
@@ -189,7 +194,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   X,
   ChevronLeft,
@@ -237,6 +242,26 @@ watch(visibleItems, (list) => {
 const confirmingDelete = ref(false)
 const deleting = ref(false)
 const deleteError = ref('')
+const deleteTrigger = ref<HTMLButtonElement | null>(null)
+const cancelDelete = ref<HTMLButtonElement | null>(null)
+
+// A cut without a Drive location lives on the archive disk, so only mention
+// Google when there actually is a Drive file to remove.
+const storedInDrive = computed(() => current.value.storage === 'drive')
+const deleteNote = computed(() =>
+  storedInDrive.value
+    ? "It is removed from the archive for good — including the file in the uploader's Drive."
+    : 'It is removed from the archive for good — including its stored file.',
+)
+
+// Opening the confirmation removes the trigger button from the DOM, and
+// dismissing it brings the trigger back: move focus with it so keyboard users
+// are never dropped on the document body.
+watch(confirmingDelete, async (open) => {
+  await nextTick()
+  if (open) cancelDelete.value?.focus()
+  else deleteTrigger.value?.focus()
+})
 
 const deleteCurrent = async () => {
   deleteError.value = ''

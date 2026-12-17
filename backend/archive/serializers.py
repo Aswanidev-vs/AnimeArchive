@@ -156,6 +156,7 @@ class ImageSerializer(serializers.ModelSerializer):
     notes = serializers.CharField(allow_blank=True)
     description = serializers.CharField(allow_blank=True)
     timecode = serializers.CharField(allow_blank=True)
+    storage = serializers.SerializerMethodField()
     thumbUrl = serializers.SerializerMethodField()
     originalUrl = serializers.SerializerMethodField()
     uploadedBy = serializers.SerializerMethodField()
@@ -166,9 +167,20 @@ class ImageSerializer(serializers.ModelSerializer):
         model = Image
         fields = [
             'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
-            'notes', 'description', 'timecode', 'thumbUrl', 'originalUrl', 'favourite',
-            'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+            'notes', 'description', 'timecode', 'storage', 'thumbUrl', 'originalUrl',
+            'favourite', 'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
         ]
+
+    def get_storage(self, obj):
+        """Where the bytes live: 'drive' when a Drive location backs the cut.
+
+        The UI needs this to describe deletion honestly — a local cut has no
+        Drive file to remove.
+        """
+        for location in obj.locations.all():
+            if location.storage_account.provider == StorageAccount.GDRIVE:
+                return 'drive'
+        return 'local'
 
     def get_id(self, obj):
         return str(obj.pk)
