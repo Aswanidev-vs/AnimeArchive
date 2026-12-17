@@ -56,18 +56,35 @@
       <NuxtLink to="/collections" class="btn btn--sm">Back to collections</NuxtLink>
     </div>
 
-    <AppModal :open="showEdit" kicker="Collection" title="Edit collection" @close="showEdit = false">
+    <AppModal :open="showEdit" kicker="Collection" title="Edit collection" @close="closeEdit">
       <label class="form-row">
         <span class="form-label">Name</span>
-        <input v-model="editName" class="field" />
+        <input v-model="editName" class="field" :disabled="saving" />
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="editDesc" class="field" rows="3" />
+        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
       </label>
+      <CollectionCoverField
+        :key="collection?.id ?? 'edit'"
+        v-model="editCover"
+        v-model:remove="editRemoveCover"
+        :existing-url="editCoverUrl"
+        :disabled="saving"
+      />
+      <p v-if="editError" class="form-error" role="alert">{{ editError }}</p>
       <template #actions>
-        <button type="button" class="btn btn--ghost" @click="showEdit = false">Cancel</button>
-        <button type="button" class="btn btn--primary" :disabled="!editName.trim() || saving" @click="saveEdit">Save</button>
+        <button type="button" class="btn btn--ghost" :disabled="saving" @click="closeEdit">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!editName.trim() || saving"
+          @click="saveEdit"
+        >
+          {{ saving ? 'Saving…' : 'Save' }}
+        </button>
       </template>
     </AppModal>
 
@@ -96,6 +113,7 @@ import { useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import { ArrowLeft, Pencil, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
 import {
   invalidateCollectionData,
   queryKeys,
@@ -103,7 +121,7 @@ import {
   useCollectionQuery,
   useScreenshotsQuery,
 } from '~/services/api/queries'
-import type { Collection, Screenshot } from '~/services/api/types'
+import type { Collection, CollectionUpdateInput, Screenshot } from '~/services/api/types'
 import GalleryGrid from '~/components/gallery/GalleryGrid.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
@@ -126,6 +144,10 @@ const viewerStart = ref('')
 const showEdit = ref(false)
 const editName = ref('')
 const editDesc = ref('')
+const editCoverUrl = ref('')
+const editCover = ref<File | null>(null)
+const editRemoveCover = ref(false)
+const editError = ref('')
 const saving = ref(false)
 const showDelete = ref(false)
 
@@ -169,23 +191,53 @@ const removeSelected = async () => {
   }
 }
 
+const resetEdit = () => {
+  editName.value = ''
+  editDesc.value = ''
+  editCoverUrl.value = ''
+  editCover.value = null
+  editRemoveCover.value = false
+  editError.value = ''
+}
+
 const startEdit = () => {
   if (!collection.value) return
   editName.value = collection.value.name
   editDesc.value = collection.value.description ?? ''
+  editCoverUrl.value = collection.value.coverUrl ?? ''
+  editCover.value = null
+  editRemoveCover.value = false
+  editError.value = ''
   showEdit.value = true
+}
+
+const closeEdit = () => {
+  if (saving.value) return
+  showEdit.value = false
+  resetEdit()
 }
 
 const saveEdit = async () => {
   if (!collection.value || !editName.value.trim() || saving.value) return
   saving.value = true
+  editError.value = ''
   try {
-    await api.updateCollection(collection.value.id, {
-      name: editName.value,
+    const payload: CollectionUpdateInput = {
+      name: editName.value.trim(),
       description: editDesc.value,
-    })
+      ...(editCover.value ? { cover: editCover.value } : {}),
+      ...(!editCover.value && editRemoveCover.value ? { removeCover: true } : {}),
+    }
+    const updated = await api.updateCollection(collection.value.id, payload)
+    if (!updated) {
+      editError.value = 'This shelf is no longer available. It may have been deleted.'
+      return
+    }
     showEdit.value = false
+    resetEdit()
     await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
+  } catch (error) {
+    editError.value = errorMessage(error, 'Could not save the collection.')
   } finally {
     saving.value = false
   }
@@ -268,5 +320,15 @@ const confirmDelete = async () => {
   font-weight: 500;
   line-height: 14px;
   color: var(--text-muted);
+}
+.form-error {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 16px;
 }
 </style>

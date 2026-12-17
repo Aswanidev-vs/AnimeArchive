@@ -22,6 +22,11 @@ def _thumb_key(instance: 'Image', filename: str) -> str:
     return f'thumbnails/{instance.anime_id}/{uuid.uuid4().hex}.jpg'
 
 
+def _collection_cover_key(instance: 'Collection', filename: str) -> str:
+    suffix = Path(filename).suffix.lower() or '.bin'
+    return f'collection-covers/{uuid.uuid4().hex}{suffix}'
+
+
 class Profile(models.Model):
     """Adds the archive-facing identity to Django's auth user.
 
@@ -204,6 +209,10 @@ class Collection(models.Model):
     cover_image = models.ForeignKey(
         Image, null=True, blank=True, on_delete=models.SET_NULL, related_name='covered_collections'
     )
+    cover_file = models.FileField(
+        upload_to=_collection_cover_key, blank=True, default=''
+    )
+    cover_drive_file_id = models.CharField(max_length=128, blank=True, default='')
     visibility = models.CharField(
         max_length=20, choices=VISIBILITY_CHOICES, default=SHARED
     )

@@ -20,6 +20,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from archive import covers
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
     default_uploader,
@@ -364,9 +365,18 @@ class CollectionViewSet(viewsets.ModelViewSet):
     def create(self, request, *args, **kwargs):
         serializer = CollectionWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        collection = serializer.save(owner=request.user or default_uploader())
+        cover = serializer.validated_data.pop('cover', None)
+        remove_cover = serializer.validated_data.pop('removeCover', False)
+        uploader = request.user or default_uploader()
+        with transaction.atomic():
+            collection = serializer.save(owner=uploader)
+            if cover is not None:
+                covers.apply_cover(collection, cover, uploader)
+            elif remove_cover:
+                covers.clear_cover(collection)
+            fresh = collection_queryset().get(pk=collection.pk)
         return Response(
-            CollectionSerializer(collection, context=self.get_serializer_context()).data,
+            CollectionSerializer(fresh, context=self.get_serializer_context()).data,
             status=status.HTTP_201_CREATED,
         )
 
@@ -377,10 +387,33 @@ class CollectionViewSet(viewsets.ModelViewSet):
         collection = self.get_object()
         serializer = CollectionWriteSerializer(data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        for field, value in serializer.validated_data.items():
-            setattr(collection, field, value)
-        collection.save()
-        return Response(CollectionSerializer(collection, context=self.get_serializer_context()).data)
+        data = dict(serializer.validated_data)
+        cover = data.pop('cover', None)
+        remove_cover = data.pop('removeCover', False)
+        uploader = request.user or default_uploader()
+        with transaction.atomic():
+            for field, value in data.items():
+                setattr(collection, field, value)
+            collection.save()
+            if cover is not None:
+                covers.apply_cover(collection, cover, uploader)
+            elif remove_cover:
+                covers.clear_cover(collection)
+            fresh = collection_queryset().get(pk=collection.pk)
+        return Response(
+            CollectionSerializer(fresh, context=self.get_serializer_context()).data
+        )
+
+    def perform_destroy(self, instance):
+        cover_file_name = instance.cover_file.name if instance.cover_file else ''
+        cover_storage = instance.cover_file.storage if instance.cover_file else None
+        cover_drive_file_id = instance.cover_drive_file_id or ''
+        instance.delete()
+        covers.cleanup_cover_assets(
+            local_name=cover_file_name,
+            drive_file_id=cover_drive_file_id,
+            storage=cover_storage,
+        )
 
     @action(detail=True, methods=['post'])
     def add_image(self, request, pk=None):
