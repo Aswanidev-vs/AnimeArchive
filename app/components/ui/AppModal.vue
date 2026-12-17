@@ -11,7 +11,7 @@
         @keydown.esc.stop="emit('close')"
         @keydown="trapTab"
       >
-        <div ref="panel" class="modal__panel">
+        <div ref="panel" class="modal__panel" :class="{ 'modal__panel--wide': wide }">
           <header class="modal__head">
             <div>
               <p v-if="kicker" class="page-kicker">{{ kicker }}</p>
@@ -37,7 +37,7 @@
 import { nextTick, onMounted, ref, useId, watch, onUnmounted } from 'vue'
 import { X } from '@lucide/vue'
 
-const props = defineProps<{ open: boolean; title: string; kicker?: string }>()
+const props = defineProps<{ open: boolean; title: string; kicker?: string; wide?: boolean }>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
 const titleId = useId()
@@ -101,6 +101,11 @@ onUnmounted(() => lock(false))
 .modal__panel {
   width: 100%;
   max-width: 440px;
+}
+.modal__panel--wide {
+  max-width: 920px;
+}
+.modal__panel {
   max-height: calc(100vh - 32px);
   overflow-y: auto;
   background: var(--surface);

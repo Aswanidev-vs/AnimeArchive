@@ -156,6 +156,7 @@ export const api: ApiClient = {
     else if (metadata.episodeNumber != null) {
       form.append('episodeNumber', String(metadata.episodeNumber))
     }
+    if (metadata.mediaType) form.append('mediaType', String(metadata.mediaType))
     if (metadata.season != null) form.append('season', String(metadata.season))
     if (metadata.timecode) form.append('timecode', String(metadata.timecode))
     for (const key of ['title', 'sceneTitle', 'notes', 'description'] as const) {

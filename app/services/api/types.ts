@@ -5,9 +5,12 @@ export interface User {
   role: 'owner' | 'collaborator'
 }
 
+export type MediaType = 'series' | 'movie' | 'ova' | 'ona'
+
 export interface Anime {
   id: string
   title: string
+  mediaType?: MediaType
   altTitle?: string
   description?: string
   coverUrl: string
@@ -115,6 +118,7 @@ export interface SearchResult {
 }
 
 export interface UploadMetadata {
+  mediaType?: MediaType
   animeId?: string
   seriesName?: string
   episodeId?: string

@@ -674,3 +674,24 @@ class DriveBackedUploadTests(ArchiveBase):
             DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
         self.assertFalse(Image.objects.filter(pk=image_id).exists())
 
+
+class MediaTypeUploadTests(ArchiveBase):
+    def test_new_series_uses_picked_media_type(self):
+        res = self.client.post(
+            '/api/screenshots/',
+            {
+                'original': make_png('film.png'),
+                'seriesName': 'A Film',
+                'mediaType': 'movie',
+                'episodeNumber': 1,
+            },
+            format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        anime = Anime.objects.get(title='A Film')
+        self.assertEqual(anime.media_type, Anime.MOVIE)
+
+        listing = self.client.get('/api/anime/')
+        by_title = {row['title']: row for row in listing.json()}
+        self.assertEqual(by_title['A Film']['mediaType'], 'movie')
+        self.assertEqual(by_title['Shadows of Edo']['mediaType'], 'series')
