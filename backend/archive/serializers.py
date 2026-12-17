@@ -350,6 +350,9 @@ class ImageUploadSerializer(serializers.Serializer):
     mediaType = serializers.ChoiceField(
         choices=Anime.MEDIA_TYPE_CHOICES, required=False, write_only=True,
     )
+    coverUrl = serializers.URLField(
+        source='cover_url', required=False, allow_blank=True, write_only=True, max_length=500,
+    )
     episodeId = serializers.PrimaryKeyRelatedField(
         source='episode', queryset=Episode.objects.all(), required=False, allow_null=True
     )
@@ -377,6 +380,7 @@ class ImageUploadSerializer(serializers.Serializer):
         anime = attrs.get('anime')
         media_type = attrs.pop('mediaType', None)
         series_name = (attrs.pop('seriesName', '') or '').strip()
+        cover_url = (attrs.pop('cover_url', '') or '').strip()
         season = attrs.pop('season', 1) or 1
         episode = attrs.get('episode')
         episode_number = attrs.pop('episodeNumber', None)
@@ -386,11 +390,23 @@ class ImageUploadSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     {'seriesName': 'Enter a series name.'}
                 )
-            anime = Anime.objects.filter(title__iexact=series_name).first() or Anime.objects.create(
-                title=series_name,
-                media_type=media_type or Anime.SERIES,
+            anime = (
+                Anime.objects.filter(title__iexact=series_name).first()
+                or Anime.objects.filter(alt_title__iexact=series_name).first()
             )
+            if anime is None:
+                anime = Anime.objects.create(
+                    title=series_name,
+                    media_type=media_type or Anime.SERIES,
+                    cover_url=cover_url,
+                )
+            elif cover_url and not anime.cover_url:
+                anime.cover_url = cover_url
+                anime.save(update_fields=['cover_url'])
             attrs['anime'] = anime
+        elif cover_url and not anime.cover_url:
+            anime.cover_url = cover_url
+            anime.save(update_fields=['cover_url'])
 
         if episode is not None and episode.anime_id != anime.pk:
             raise serializers.ValidationError(

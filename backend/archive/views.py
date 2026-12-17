@@ -7,6 +7,7 @@ page's tools and are the only additions beyond that contract.
 
 import json
 
+from django.conf import settings
 from django.db.models import Count, Q, Sum
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
@@ -17,6 +18,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import default_uploader, ingest_image, remove_image
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
 from archive.serializers import (
@@ -532,3 +534,72 @@ class ArchiveExportView(APIView):
             yield '\n  ]'
             yield ',\n' if index < len(sections) - 1 else '\n'
         yield '}\n'
+
+
+class ArchiveImportView(APIView):
+    """`POST /api/import/` — metadata-only, idempotent import of an export.
+
+    Accepts the JSON export as a multipart upload in the ``file`` field or as
+    a raw ``application/json`` body. Image bytes and image source URLs are
+    never imported (see ``archive.importer``); the whole import commits or
+    rolls back as one transaction.
+    """
+
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def post(self, request):
+        content_type = (request.content_type or '').split(';')[0].strip().lower()
+        is_multipart = content_type == 'multipart/form-data' or 'file' in request.FILES
+        max_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
+
+        if is_multipart:
+            error_key = 'file'
+            upload = request.FILES.get('file')
+            if upload is None:
+                return Response(
+                    {'file': 'Attach a JSON export file in the "file" field.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if upload.size > max_bytes:
+                return Response(
+                    {'file': f'Maximum upload size is {settings.MAX_UPLOAD_SIZE_MB} MB.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            try:
+                raw_bytes = upload.read()
+            except OSError:
+                return Response(
+                    {'file': 'The export file could not be read.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            error_key = 'detail'
+            raw_bytes = request.body
+            if len(raw_bytes) > max_bytes:
+                return Response(
+                    {'detail': f'Maximum upload size is {settings.MAX_UPLOAD_SIZE_MB} MB.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            text = raw_bytes.decode('utf-8-sig')
+        except UnicodeDecodeError:
+            return Response(
+                {error_key: 'The export must be UTF-8 JSON.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError:
+            return Response(
+                {error_key: 'The import content is not valid JSON.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            result = import_archive(
+                payload, user=request.user or default_uploader()
+            )
+        except ArchiveImportError as exc:
+            return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)

@@ -15,7 +15,7 @@ from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
 
-from archive.models import Image, Profile, Tag
+from archive.models import Anime, Episode, Image, Profile, Tag
 from gdrive import services as drive_services
 from gdrive.exceptions import GoogleReauthRequired
 from gdrive.models import Screenshot as DriveScreenshot
@@ -297,6 +297,9 @@ def remove_image(image: Image) -> None:
     for drive_shot in drive_shots:
         drive_services.delete_drive_file(drive_shot)
 
+    anime_id = image.anime_id
+    episode_id = image.episode_id
+
     with transaction.atomic():
         for drive_shot in drive_shots:
             drive_shot.delete()
@@ -304,3 +307,10 @@ def remove_image(image: Image) -> None:
             if field:
                 field.delete(save=False)
         image.delete()
+
+        # Uploading creates missing series/episodes implicitly, so once their
+        # last cut is gone those rows would otherwise linger as empty shells.
+        if episode_id is not None and not Image.objects.filter(episode_id=episode_id).exists():
+            Episode.objects.filter(pk=episode_id).delete()
+        if anime_id is not None and not Image.objects.filter(anime_id=anime_id).exists():
+            Anime.objects.filter(pk=anime_id).delete()

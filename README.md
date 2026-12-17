@@ -178,9 +178,13 @@ before they can be previewed or deleted again.
   collections.
 - **Gallery** — masonry/grid/compact views, series/tag/favourite filters,
   selection, viewer with keyboard navigation, zoom, favourite,
-  add-to-collection, delete cut, and neighbour prefetch.
+  add-to-collection, delete cut, neighbour prefetch, and an inline metadata
+  editor (title, scene title, tags, characters, timestamp, notes).
 - **Anime library** — series detail page with episode reels and per-series
-  counts; series types (Series / Movie / OVA / ONA).
+  counts; series types (Series / Movie / OVA / ONA). Series cover art comes
+  from AniList: selecting a suggestion stores its cover URL on the series, and
+  missing covers are backfilled/resolved from AniList (cards fall back to an
+  on-demand AniList lookup when `coverUrl` is empty).
 - **Collections** — create/edit/delete shelves, detail page with gallery and
   viewer, add from viewer, bulk remove from shelf.
 - **Favourites** and **Recently added** views.
@@ -196,7 +200,9 @@ before they can be previewed or deleted again.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
 - **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
 - **Settings** — app account sign-in, Google Drive connection status/quota,
-  storage usage, dark/light theme (Night Desk UI).
+  storage usage, dark/light theme (Night Desk UI), plus Data management:
+  archive JSON export, metadata-only import, bulk delete and confirmed
+  wipe-all tools.
 
 ### Security / privacy notes
 
@@ -237,19 +243,39 @@ cd backend && uv run python manage.py backfill_drive_thumbnails
   signed Drive preview (or external URL); missing local-only files return empty
   URLs instead of broken image links. Run `backfill_drive_thumbnails` on a new
   instance to generate its own local thumbnails for Drive-backed frames.
+- Existing series without cover art can be populated from AniList (idempotent;
+  skips series with no AniList match and reports failures):
+
+```bash
+docker compose exec api python manage.py backfill_anime_covers
+# refresh existing covers with --force
+```
+
+- Deleting the last cut of an episode/series now removes the empty parent rows
+  automatically. Existing orphans left by older deletions can be cleaned once
+  (supports `--dry-run`):
+
+```bash
+docker compose exec api python manage.py prune_empty_anime
+```
 
 ## API overview
 
 **Archive**
 
 - `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
-  `POST /api/screenshots/<id>/toggle_favourite/`
-  (list filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`, `limit`)
+  `POST /api/screenshots/<id>/toggle_favourite/`;
+  `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/wipe/`
+  (PATCH updates metadata: title, sceneTitle, characters, tags, notes,
+  timecode, favourite, animeId/episodeId; list filters: `animeId`, `episodeId`,
+  `favourite`, `tag`, `collectionId`, `q`, `limit`)
 - `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
   `POST /api/collections/<id>/add_image/`, `POST /api/collections/<id>/remove_image/`
 - `GET /api/search/?q=`, `GET /api/storage/`
+- `GET /api/export/` (streamed metadata JSON), `POST /api/import/`
+  (multipart `file` or raw JSON; metadata-only, idempotent, transactional)
 
 **Auth / Google Drive**
 
