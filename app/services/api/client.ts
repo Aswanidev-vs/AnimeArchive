@@ -9,6 +9,7 @@ import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } 
 import type {
   Anime,
   AppUser,
+  BulkDeleteResult,
   Collection,
   DriveQuota,
   Episode,
@@ -18,6 +19,7 @@ import type {
   SearchResult,
   StorageInfo,
   UploadItem,
+  WipeResult,
 } from './types'
 
 export interface ApiClient {
@@ -46,6 +48,9 @@ export interface ApiClient {
   googleLoginUrl(): Promise<string>
   googleDisconnect(): Promise<void>
   driveStorage(): Promise<DriveQuota>
+  exportArchive(): Promise<void>
+  bulkDeleteScreenshots(ids: string[]): Promise<BulkDeleteResult>
+  wipeArchive(confirm: string): Promise<WipeResult>
 }
 
 /** Django filters reject `undefined`, `null` and empty strings, so drop them. */
@@ -296,5 +301,31 @@ export const api: ApiClient = {
       remainingBytes: raw.remaining_bytes ?? null,
       isUnlimited: Boolean(raw.is_unlimited),
     }
+  },
+
+  async exportArchive() {
+    const blob = await request<Blob>('/export/', { responseType: 'blob' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `animearchive-export-${new Date().toISOString().slice(0, 10)}.json`
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    URL.revokeObjectURL(url)
+  },
+
+  async bulkDeleteScreenshots(ids) {
+    return await request<BulkDeleteResult>('/screenshots/bulk_delete/', {
+      method: 'POST',
+      body: { imageIds: ids },
+    })
+  },
+
+  async wipeArchive(confirm) {
+    return await request<WipeResult>('/screenshots/wipe/', {
+      method: 'POST',
+      body: { confirm },
+    })
   },
 }

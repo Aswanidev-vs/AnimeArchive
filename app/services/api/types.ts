@@ -126,6 +126,22 @@ export interface SearchResult {
   thumbUrl?: string
 }
 
+export interface DeleteFailure {
+  id: string
+  code: string
+  message: string
+}
+
+export interface BulkDeleteResult {
+  deleted: string[]
+  failed: DeleteFailure[]
+}
+
+export interface WipeResult {
+  deleted: number
+  failed: DeleteFailure[]
+}
+
 export interface UploadMetadata {
   mediaType?: MediaType
   animeId?: string

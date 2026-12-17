@@ -168,7 +168,53 @@
         <header class="card__head">
           <h2 class="card__title">Data management</h2>
         </header>
-        <p class="card__note">Export and deletion tools arrive with the backend integration.</p>
+
+        <div class="rows">
+          <div class="row">
+            <span class="row__key">Export</span>
+            <span class="row__val">
+              Series, episodes, collections, tags and every cut's metadata as one JSON file.
+            </span>
+          </div>
+        </div>
+        <div class="data-actions">
+          <button class="btn btn--primary" type="button" :disabled="exporting" @click="exportArchive">
+            <Download :size="15" />
+            {{ exporting ? 'Preparing…' : 'Export archive' }}
+          </button>
+        </div>
+        <p class="card__note">
+          Single cuts are deleted from the viewer; a collection is deleted from its own page.
+        </p>
+
+        <p v-if="dataNotice" class="form-note" role="status">{{ dataNotice }}</p>
+        <p v-if="dataError" class="form-error" role="alert">{{ dataError }}</p>
+
+        <div class="danger-zone">
+          <p class="danger-zone__title">Danger zone</p>
+          <p class="card__note">
+            Deleting every cut removes each frame from the archive — and any Drive files behind them.
+            This cannot be undone. Type <code class="code">DELETE ALL CUTS</code> to confirm.
+          </p>
+          <div class="danger-zone__row">
+            <input
+              v-model="wipeConfirm"
+              class="field"
+              placeholder="DELETE ALL CUTS"
+              aria-label="Type DELETE ALL CUTS to confirm deleting every cut"
+              autocomplete="off"
+            />
+            <button
+              class="btn btn--danger"
+              type="button"
+              :disabled="!wipeArmed || wiping"
+              @click="wipeArchive"
+            >
+              <Trash2 :size="15" />
+              {{ wiping ? 'Deleting…' : 'Delete all cuts' }}
+            </button>
+          </div>
+        </div>
       </section>
     </div>
   </div>
@@ -177,7 +223,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Link2, LogIn, LogOut } from '@lucide/vue'
+import { Download, Link2, LogIn, LogOut, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -216,6 +262,53 @@ const quota = computed(() => quotaData.value ?? null)
 const googleError = ref('')
 const googleNotice = ref('')
 const busy = ref(false)
+
+const exporting = ref(false)
+const wiping = ref(false)
+const wipeConfirm = ref('')
+const dataNotice = ref('')
+const dataError = ref('')
+const WIPE_PHRASE = 'DELETE ALL CUTS'
+const wipeArmed = computed(() => wipeConfirm.value.trim() === WIPE_PHRASE)
+
+const exportArchive = async () => {
+  dataNotice.value = ''
+  dataError.value = ''
+  exporting.value = true
+  try {
+    await api.exportArchive()
+    dataNotice.value = 'Export downloaded.'
+  } catch (error) {
+    dataError.value = errorMessage(error, 'Could not export the archive.')
+  } finally {
+    exporting.value = false
+  }
+}
+
+const wipeArchive = async () => {
+  if (!wipeArmed.value || wiping.value) return
+  dataNotice.value = ''
+  dataError.value = ''
+  wiping.value = true
+  try {
+    const result = await api.wipeArchive(wipeConfirm.value.trim())
+    wipeConfirm.value = ''
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
+    ])
+    dataNotice.value = `Deleted ${result.deleted} ${result.deleted === 1 ? 'cut' : 'cuts'}.`
+    if (result.failed.length) {
+      const first = result.failed[0]
+      dataError.value = `${result.failed.length} ${result.failed.length === 1 ? 'cut' : 'cuts'} could not be deleted: ${first?.message ?? 'unknown error'}`
+    }
+  } catch (error) {
+    dataError.value = errorMessage(error, 'Could not delete the archive.')
+  } finally {
+    wiping.value = false
+  }
+}
 
 const route = useRoute()
 const outcome = route.query.google
@@ -449,6 +542,36 @@ const disconnectGoogle = async () => {
   display: flex;
   gap: 8px;
   margin-top: 4px;
+}
+.data-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.danger-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.danger-zone__title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--danger);
+}
+.danger-zone__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.danger-zone__row .field {
+  flex: 1 1 auto;
+  height: 36px;
+  font-size: 12px;
 }
 @media (max-width: 767px) {
   .settings__grid {
