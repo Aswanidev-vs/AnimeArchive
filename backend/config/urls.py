@@ -13,6 +13,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('archive.urls')),
     path('api/', include('gdrive.urls')),
+    path('api/', include('api_access.urls')),
 ]
 
 # Uploaded frames live under MEDIA_ROOT and the SPA loads them straight
