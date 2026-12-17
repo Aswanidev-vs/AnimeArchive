@@ -95,6 +95,33 @@ export interface Collection {
   updatedAt: string
 }
 
+export interface CollectionCreateInput {
+  name: string
+  description?: string
+  coverUrl?: string
+  cover?: File | null
+}
+
+export interface CollectionUpdateInput {
+  name?: string
+  description?: string
+  coverUrl?: string
+  cover?: File | null
+  removeCover?: boolean
+}
+
+export interface ApiToken {
+  id: string
+  name: string
+  prefix: string
+  createdAt: string
+  lastUsedAt?: string | null
+}
+
+export interface ApiTokenCreated extends ApiToken {
+  token: string
+}
+
 export interface StorageInfo {
   provider: string
   connected: boolean

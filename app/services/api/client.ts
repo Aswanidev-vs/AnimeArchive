@@ -8,9 +8,13 @@
 import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
   Anime,
+  ApiToken,
+  ApiTokenCreated,
   AppUser,
   BulkDeleteResult,
   Collection,
+  CollectionCreateInput,
+  CollectionUpdateInput,
   DriveQuota,
   Episode,
   GoogleStatus,
@@ -36,8 +40,8 @@ export interface ApiClient {
   listEpisodes(animeId: string): Promise<Episode[]>
   listCollections(): Promise<Collection[]>
   getCollection(id: string): Promise<Collection | null>
-  createCollection(data: Omit<Collection, 'id' | 'createdAt' | 'updatedAt' | 'screenshotIds'>): Promise<Collection>
-  updateCollection(id: string, patch: Partial<Collection>): Promise<Collection | null>
+  createCollection(data: CollectionCreateInput): Promise<Collection>
+  updateCollection(id: string, patch: CollectionUpdateInput): Promise<Collection | null>
   deleteCollection(id: string): Promise<void>
   addToCollection(collectionId: string, screenshotId: string): Promise<void>
   removeFromCollection(collectionId: string, screenshotId: string): Promise<void>
@@ -46,6 +50,9 @@ export interface ApiClient {
   appSession(): Promise<AppUser | null>
   appLogin(username: string, password: string): Promise<AppUser>
   appLogout(): Promise<void>
+  listApiTokens(): Promise<ApiToken[]>
+  createApiToken(name: string): Promise<ApiTokenCreated>
+  revokeApiToken(id: string): Promise<void>
   googleStatus(): Promise<GoogleStatus>
   googleLoginUrl(): Promise<string>
   googleDisconnect(): Promise<void>
@@ -213,6 +220,14 @@ export const api: ApiClient = {
   },
 
   async createCollection(data) {
+    if (data.cover) {
+      const form = new FormData()
+      form.append('name', data.name)
+      form.append('description', data.description ?? '')
+      if (data.coverUrl !== undefined) form.append('coverUrl', data.coverUrl)
+      form.append('cover', data.cover, data.cover.name || 'cover')
+      return await request<Collection>('/collections/', { method: 'POST', body: form })
+    }
     return await request<Collection>('/collections/', {
       method: 'POST',
       body: {
@@ -224,10 +239,25 @@ export const api: ApiClient = {
   },
 
   async updateCollection(id, patch) {
+    if (patch.cover) {
+      const form = new FormData()
+      if (patch.name !== undefined) form.append('name', patch.name)
+      if (patch.description !== undefined) form.append('description', patch.description)
+      if (patch.coverUrl !== undefined) form.append('coverUrl', patch.coverUrl)
+      form.append('cover', patch.cover, patch.cover.name || 'cover')
+      try {
+        return await request<Collection>(`/collections/${id}/`, { method: 'PATCH', body: form })
+      } catch (error) {
+        if (isNotFound(error)) return null
+        throw error
+      }
+    }
+
     const body: Record<string, unknown> = {}
     if (patch.name !== undefined) body.name = patch.name
     if (patch.description !== undefined) body.description = patch.description
     if (patch.coverUrl !== undefined) body.coverUrl = patch.coverUrl
+    if (patch.removeCover) body.removeCover = true
 
     try {
       return await request<Collection>(`/collections/${id}/`, { method: 'PATCH', body })
@@ -284,6 +314,21 @@ export const api: ApiClient = {
 
   async appLogout() {
     await request('/auth/app-logout/', { method: 'POST' })
+  },
+
+  async listApiTokens() {
+    return await request<ApiToken[]>('/auth/api-tokens/')
+  },
+
+  async createApiToken(name) {
+    return await request<ApiTokenCreated>('/auth/api-tokens/', {
+      method: 'POST',
+      body: { name },
+    })
+  },
+
+  async revokeApiToken(id) {
+    await request(`/auth/api-tokens/${id}/`, { method: 'DELETE' })
   },
 
   async googleStatus() {
