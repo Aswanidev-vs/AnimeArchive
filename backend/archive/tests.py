@@ -7,6 +7,7 @@ MEDIA_ROOT so nothing pollutes the repo.
 """
 
 import io
+import json
 import os
 import shutil
 import tempfile
@@ -782,6 +783,29 @@ class DriveBackedUploadTests(ArchiveBase):
             ).exists()
         )
 
+    def test_bulk_delete_reports_a_failed_drive_cut_and_keeps_it(self):
+        from unittest import mock
+
+        from gdrive.tests.fakes import make_http_error
+
+        payload = self._drive_backed_upload()
+        image_id = payload['id']
+
+        deleted = []
+        fake_service = self._fake_drive_service(
+            deleted, error=make_http_error(500, 'backendError', 'Drive is down'))
+        with mock.patch('gdrive.services.get_drive_service', lambda conn: fake_service):
+            res = self.client.post(
+                '/api/screenshots/bulk_delete/', {'imageIds': [image_id]}, format='json')
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['deleted'], [])
+        self.assertEqual(len(body['failed']), 1)
+        self.assertEqual(body['failed'][0]['id'], image_id)
+        self.assertEqual(body['failed'][0]['code'], 'GOOGLE_API_ERROR')
+        self.assertTrue(Image.objects.filter(pk=image_id).exists())
+
 
 class MediaTypeUploadTests(ArchiveBase):
     def test_new_series_uses_picked_media_type(self):
@@ -803,3 +827,82 @@ class MediaTypeUploadTests(ArchiveBase):
         by_title = {row['title']: row for row in listing.json()}
         self.assertEqual(by_title['A Film']['mediaType'], 'movie')
         self.assertEqual(by_title['Shadows of Edo']['mediaType'], 'series')
+
+
+class DataManagementTests(ArchiveBase):
+    """Settings ? Data management: export, bulk delete, wipe-all."""
+
+    def test_export_streams_the_whole_archive_as_json(self):
+        res = self.client.get('/api/export/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res['Content-Type'], 'application/json')
+        self.assertIn('attachment; filename="animearchive-export-', res['Content-Disposition'])
+        self.assertTrue(res.streaming)
+
+        data = json.loads(b''.join(res.streaming_content).decode('utf-8'))
+        self.assertIn('exportedAt', data)
+        self.assertEqual(len(data['anime']), Anime.objects.count())
+        self.assertEqual(len(data['episodes']), Episode.objects.count())
+        self.assertEqual(len(data['tags']), Tag.objects.count())
+        self.assertEqual(len(data['collections']), Collection.objects.count())
+        self.assertEqual(len(data['images']), Image.objects.count())
+        self.assertIn('Rain on Stone', {row['title'] for row in data['images']})
+
+    def test_bulk_delete_removes_only_the_listed_cuts(self):
+        ids = [str(self.img_rain.pk), str(self.img_shrine.pk)]
+        res = self.client.post(
+            '/api/screenshots/bulk_delete/', {'imageIds': ids}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(sorted(body['deleted']), sorted(ids))
+        self.assertEqual(body['failed'], [])
+        self.assertFalse(Image.objects.filter(pk__in=ids).exists())
+        self.assertEqual(Image.objects.count(), 2)
+
+    def test_bulk_delete_reports_unknown_ids(self):
+        res = self.client.post(
+            '/api/screenshots/bulk_delete/',
+            {'imageIds': [str(self.img_rain.pk), '999999']},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        body = res.json()
+        self.assertEqual(body['deleted'], [str(self.img_rain.pk)])
+        self.assertEqual(body['failed'], [
+            {'id': '999999', 'code': 'NOT_FOUND', 'message': 'That cut no longer exists.'},
+        ])
+
+    def test_bulk_delete_requires_a_non_empty_list(self):
+        for payload in ({}, {'imageIds': []}, {'imageIds': 'not-a-list'}):
+            res = self.client.post('/api/screenshots/bulk_delete/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(Image.objects.count(), 4)
+
+    def test_bulk_delete_processes_duplicate_ids_once(self):
+        duplicate = str(self.img_rain.pk)
+        res = self.client.post(
+            '/api/screenshots/bulk_delete/',
+            {'imageIds': [duplicate, duplicate]},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'deleted': [duplicate], 'failed': []})
+        self.assertFalse(Image.objects.filter(pk=duplicate).exists())
+        self.assertEqual(Image.objects.count(), 3)
+
+    def test_wipe_rejects_a_non_string_confirmation(self):
+        res = self.client.post('/api/screenshots/wipe/', {'confirm': 123}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(Image.objects.count(), 4)
+
+    def test_wipe_requires_the_confirmation_phrase(self):
+        res = self.client.post('/api/screenshots/wipe/', {'confirm': 'yes'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(Image.objects.count(), 4)
+
+    def test_wipe_deletes_every_cut(self):
+        res = self.client.post(
+            '/api/screenshots/wipe/', {'confirm': 'DELETE ALL CUTS'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'deleted': 4, 'failed': []})
+        self.assertFalse(Image.objects.exists())
