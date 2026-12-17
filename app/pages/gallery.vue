@@ -8,10 +8,21 @@
       <template v-if="selected.size" #actions>
         <div class="selection">
           <span class="selection__count">{{ selected.size }} selected</span>
+          <button
+            class="btn btn--sm btn--ghost btn--danger"
+            type="button"
+            :disabled="bulkDeleting"
+            @click="confirmBulkDelete = true"
+          >
+            <Trash2 :size="14" />
+            Delete
+          </button>
           <button class="btn btn--sm btn--ghost" @click="clearSelection">Clear</button>
         </div>
       </template>
     </PageHeader>
+
+    <p v-if="bulkError" class="gallery__error" role="alert">{{ bulkError }}</p>
 
     <div class="gallery__toolbar">
       <FilterBar
@@ -40,21 +51,39 @@
       @close="viewerOpen = false"
       @deleted="onDeleted"
     />
+
+    <ConfirmationDialog
+      :open="confirmBulkDelete"
+      title="Delete selected cuts"
+      :description="`${selected.size} selected ${selected.size === 1 ? 'cut' : 'cuts'} will be removed from the archive — including any Drive files behind them. This cannot be undone.`"
+      confirm-label="Delete"
+      @cancel="confirmBulkDelete = false"
+      @confirm="runBulkDelete"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { Trash2 } from '@lucide/vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
-import { useAnimeQuery } from '~/services/api/queries'
+import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
+import { queryKeys, useAnimeQuery } from '~/services/api/queries'
+import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 
 const { items, loading, viewMode, selected, filters, toggleSelect, clearSelection, toggleFavourite } =
   useGallery()
+const queryClient = useQueryClient()
 const { data: animeData } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
 const tags = computed(() => Array.from(new Set(items.value.flatMap((s) => s.tags))))
 const viewerOpen = ref(false)
 const viewerStart = ref('')
+const confirmBulkDelete = ref(false)
+const bulkDeleting = ref(false)
+const bulkError = ref('')
 
 const onFilters = (f: any) => {
   filters.value = f
@@ -71,10 +100,35 @@ const onDeleted = (id: string) => {
     selected.value.delete(id)
     selected.value = new Set(selected.value)
   }
+  queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
 watch(items, (list) => {
   if (viewerOpen.value && !list.length) viewerOpen.value = false
 })
+
+const runBulkDelete = async () => {
+  const ids = [...selected.value]
+  if (!ids.length || bulkDeleting.value) return
+  bulkDeleting.value = true
+  bulkError.value = ''
+  try {
+    const result = await api.bulkDeleteScreenshots(ids)
+    const gone = new Set(result.deleted)
+    selected.value = new Set([...selected.value].filter((id) => !gone.has(id)))
+    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    if (result.failed.length) {
+      const first = result.failed[0]
+      bulkError.value = `${result.failed.length} selected ${result.failed.length === 1 ? 'cut' : 'cuts'} could not be deleted: ${first?.message ?? 'unknown error'}`
+    }
+  } catch (error) {
+    bulkError.value = errorMessage(error, 'Could not delete the selected cuts.')
+  } finally {
+    // Always close the dialog: an error shown behind the open modal (or a
+    // success leaving it stuck) would be invisible to the member.
+    confirmBulkDelete.value = false
+    bulkDeleting.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -98,5 +152,15 @@ watch(items, (list) => {
   font-size: 11px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+}
+.gallery__error {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 17px;
 }
 </style>

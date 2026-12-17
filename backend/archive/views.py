@@ -1,11 +1,16 @@
 """DRF endpoints implementing `ApiClient` from `app/services/api/client.ts`.
 
-Every route here has a corresponding method in the front end's interface; nothing
-is invented beyond that contract.
+Every route here has a corresponding method in the front end's interface;
+the data-management routes (bulk delete, wipe, export) back the Settings
+page's tools and are the only additions beyond that contract.
 """
 
+import json
+
 from django.db.models import Count, Q, Sum
+from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -24,8 +29,12 @@ from archive.serializers import (
     ImageUploadSerializer,
     TagSerializer,
 )
+from gdrive.exceptions import GoogleAPIError, GoogleReauthRequired
 from gdrive.models import GoogleDriveConnection
 from storage.models import ImageLocation, StorageAccount
+
+# Typed phrase the wipe endpoint requires before deleting the whole archive.
+WIPE_CONFIRMATION_PHRASE = 'DELETE ALL CUTS'
 
 
 def _truthy(value: str | None) -> bool | None:
@@ -151,6 +160,70 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.favourite = not image.favourite
         image.save(update_fields=['favourite'])
         return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
+
+    def _delete_many(self, images):
+        """Delete each image via `remove_image`, collecting per-cut failures.
+
+        A Drive failure on one cut must not stop the rest: the failing cut's
+        row survives (remove_image leaves it intact) and is reported back.
+        """
+        deleted, failed = [], []
+        for image in images:
+            image_id = str(image.pk)
+            try:
+                remove_image(image)
+            except (GoogleAPIError, GoogleReauthRequired) as exc:
+                failed.append({
+                    'id': image_id,
+                    'code': getattr(exc, 'code', 'GOOGLE_ERROR'),
+                    'message': getattr(exc, 'message', str(exc)),
+                })
+                continue
+            deleted.append(image_id)
+        return deleted, failed
+
+    @action(detail=False, methods=['post'], url_path='bulk_delete')
+    def bulk_delete(self, request):
+        """`POST /api/screenshots/bulk_delete/` — delete a list of cuts."""
+        raw_ids = request.data.get('imageIds')
+        if not isinstance(raw_ids, list) or not raw_ids:
+            return Response(
+                {'imageIds': 'Provide a non-empty list of screenshot ids.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Deduplicate while keeping order: the same cut listed twice must be
+        # processed (and reported) once, not deleted twice.
+        wanted = list(dict.fromkeys(str(item) for item in raw_ids))
+        images = {str(image.pk): image
+                  for image in image_queryset().filter(pk__in=[i for i in wanted if i.isdigit()])}
+
+        deleted, failed = self._delete_many(
+            [images[i] for i in wanted if i in images]
+        )
+        for missing in (i for i in wanted if i not in images):
+            failed.append({
+                'id': missing,
+                'code': 'NOT_FOUND',
+                'message': 'That cut no longer exists.',
+            })
+        return Response({'deleted': deleted, 'failed': failed})
+
+    @action(detail=False, methods=['post'], url_path='wipe')
+    def wipe(self, request):
+        """`POST /api/screenshots/wipe/` — delete every cut in the archive.
+
+        Destructive and irreversible (Drive files included), so it requires
+        the confirmation phrase to be typed verbatim.
+        """
+        supplied = request.data.get('confirm')
+        if not isinstance(supplied, str) or supplied.strip() != WIPE_CONFIRMATION_PHRASE:
+            return Response(
+                {'confirm': f'Type "{WIPE_CONFIRMATION_PHRASE}" to confirm.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        deleted, failed = self._delete_many(list(image_queryset()))
+        return Response({'deleted': len(deleted), 'failed': failed})
 
 
 class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
@@ -417,3 +490,45 @@ class StorageInfoView(APIView):
                 'volumes': volumes,
             }
         )
+
+class ArchiveExportView(APIView):
+    """`GET /api/export/` � the archive's metadata as a downloadable JSON file.
+
+    Streamed item by item rather than assembled in memory, so a large archive
+    does not have to fit in a worker. Metadata only: no bytes, no provider
+    credentials; ids stay internal so the file is a snapshot, not a restore
+    point.
+    """
+
+    def get(self, request):
+        stamp = timezone.now()
+        response = StreamingHttpResponse(
+            self._stream(request, stamp),
+            content_type='application/json',
+        )
+        response['Content-Disposition'] = (
+            f'attachment; filename="animearchive-export-{stamp:%Y%m%d-%H%M}.json"'
+        )
+        return response
+
+    def _stream(self, request, stamp):
+        context = {'request': request}
+        sections = (
+            ('anime', AnimeSerializer, anime_queryset()),
+            ('episodes', EpisodeSerializer, episode_queryset()),
+            ('tags', TagSerializer, Tag.objects.all()),
+            ('collections', CollectionSerializer, collection_queryset()),
+            ('images', ImageSerializer, image_queryset()),
+        )
+        yield '{\n'
+        yield f'  "exportedAt": {json.dumps(stamp.isoformat())},\n'
+        for index, (name, serializer_class, queryset) in enumerate(sections):
+            yield f'  {json.dumps(name)}: ['
+            first = True
+            for obj in queryset.iterator(chunk_size=200):
+                item = serializer_class(obj, context=context).data
+                yield ('\n    ' if first else ',\n    ') + json.dumps(item, default=str)
+                first = False
+            yield '\n  ]'
+            yield ',\n' if index < len(sections) - 1 else '\n'
+        yield '}\n'
