@@ -190,14 +190,15 @@
         </span>
         <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
         <button
-          v-if="pendingCount"
+          v-if="uploading || pendingCount"
           type="button"
           class="btn btn--primary"
           :disabled="uploading || invalidCount > 0"
+          :aria-busy="uploading"
           @click="startUpload"
         >
           <Upload :size="16" />
-          {{ uploading ? 'Uploading' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
+          {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
         </button>
         <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
       </template>
