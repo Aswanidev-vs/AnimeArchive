@@ -182,6 +182,7 @@ onUnmounted(() => {
 
 <style scoped>
 .filters {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -331,12 +332,28 @@ onUnmounted(() => {
   }
   .seg__btn {
     width: 44px;
-    height: 38px;
+    height: 44px;
+  }
+  .dd__item {
+    min-height: 44px;
   }
 }
 @media (max-width: 767px) {
   .seg {
     margin-left: 0;
+  }
+}
+/* Narrow screens: a 220px menu hung off a trigger near the right edge would
+   run past the viewport, so anchor it to the full filter bar instead. */
+@media (max-width: 599px) {
+  .dd {
+    position: static;
+  }
+  .dd__menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: none;
   }
 }
 </style>

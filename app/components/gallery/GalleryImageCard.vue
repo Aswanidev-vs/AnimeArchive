@@ -189,6 +189,7 @@ const frameStyle = computed(() => {
   color: var(--gate-text);
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition:
     opacity var(--dur-2) var(--ease),
     background-color var(--dur-2) var(--ease),
@@ -200,10 +201,12 @@ const frameStyle = computed(() => {
 .plate__fav[aria-pressed='true'] {
   color: var(--gate-accent);
   opacity: 1;
+  pointer-events: auto;
 }
 .plate:hover .plate__fav,
 .plate__fav:focus-visible {
   opacity: 1;
+  pointer-events: auto;
 }
 .plate__select {
   position: absolute;
@@ -218,6 +221,7 @@ const frameStyle = computed(() => {
   background: var(--gate-bg);
   border: 1px solid var(--gate-line);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--dur-2) var(--ease);
 }
 .plate__select input {
@@ -230,6 +234,7 @@ const frameStyle = computed(() => {
 .plate.is-selected .plate__select,
 .plate__select:focus-within {
   opacity: 1;
+  pointer-events: auto;
 }
 .plate__overlay {
   position: absolute;
@@ -353,6 +358,7 @@ const frameStyle = computed(() => {
   .plate__fav,
   .plate__select {
     opacity: 1;
+    pointer-events: auto;
   }
   .plate__fav {
     width: 44px;

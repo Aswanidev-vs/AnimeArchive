@@ -68,6 +68,7 @@ defineProps<{ collection: Collection }>()
   line-height: 22px;
   font-weight: 600;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 .shelf__desc {
   font-size: 12px;

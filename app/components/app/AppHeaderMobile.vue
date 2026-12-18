@@ -7,6 +7,9 @@
       <img src="/logo.png" alt="" class="mheader__mark" />
       <span class="mheader__title">AnimeArchive</span>
     </NuxtLink>
+    <button class="mheader__btn mheader__btn--end" type="button" aria-label="Search" @click="openSearch">
+      <Search :size="18" />
+    </button>
     <ThemeSwitcher />
   </header>
 
@@ -26,11 +29,15 @@
 
 <script setup lang="ts">
 import { nextTick, onUnmounted, ref, watch } from 'vue'
-import { Menu, X } from '@lucide/vue'
+import { Menu, Search, X } from '@lucide/vue'
 
 const open = ref(false)
 const closeBtn = ref<HTMLButtonElement | null>(null)
 let opener: HTMLElement | null = null
+
+const openSearch = () => {
+  window.dispatchEvent(new CustomEvent('aa:open-search'))
+}
 
 const close = () => {
   open.value = false
@@ -87,6 +94,9 @@ onUnmounted(() => {
   background: var(--elevated);
   color: var(--text);
 }
+.mheader__btn--end {
+  margin-left: 0;
+}
 .mheader__brand {
   display: flex;
   align-items: center;
@@ -130,8 +140,8 @@ onUnmounted(() => {
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid var(--line);
   border-radius: var(--r-3);
   background: var(--surface);

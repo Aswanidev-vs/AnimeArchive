@@ -170,9 +170,12 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  height: calc(100vh - 28px - 64px);
+  /* Sticks below the 64px app header; 92px = header + the 28px shell inset
+     that the floating window keeps, so a short page never gains scroll. */
+  height: calc(100vh - 92px);
+  height: calc(100dvh - 92px);
   position: sticky;
-  top: 0;
+  top: 64px;
   overflow-y: auto;
   padding: 18px 12px 16px;
   background: var(--surface);
@@ -417,5 +420,19 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   /* Center the + in the circle; expanded keeps the left-aligned text column */
   justify-content: center;
   border-radius: var(--r-pill);
+}
+
+/* Touch: every row is a tap target, so they all grow to 44px. The collapsed
+   rail is already 44px and keeps its own sizing by specificity. */
+@media (hover: none) {
+  .sidebar__collapse,
+  .nav-link,
+  .shelf-link,
+  .settings-link {
+    height: 44px;
+  }
+  .sidebar__upload {
+    height: 44px;
+  }
 }
 </style>

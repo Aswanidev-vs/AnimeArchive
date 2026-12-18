@@ -83,8 +83,14 @@ export function errorMessage(error: unknown, fallback = 'The archive request fai
   const data = (error as { data?: unknown } | null)?.data
   if (typeof data === 'string' && data.trim()) return data
   if (data && typeof data === 'object') {
+    const body = data as Record<string, unknown>
+    // Structured errors carry a code next to the prose; the prose is the message.
+    for (const key of ['message', 'detail']) {
+      const value = body[key]
+      if (typeof value === 'string' && value.trim()) return value
+    }
     const parts: string[] = []
-    for (const value of Object.values(data as Record<string, unknown>)) {
+    for (const value of Object.values(body)) {
       if (Array.isArray(value)) parts.push(value.join(' '))
       else if (typeof value === 'string') parts.push(value)
     }

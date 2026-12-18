@@ -107,6 +107,7 @@ onUnmounted(() => lock(false))
 }
 .modal__panel {
   max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -153,6 +154,8 @@ onUnmounted(() => lock(false))
 }
 .modal__foot {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 0 20px 20px;
