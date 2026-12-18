@@ -55,7 +55,7 @@
         <h2 class="section-title">Latest cuts</h2>
         <NuxtLink to="/recent" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div class="pills" role="group" aria-label="Filter cuts">
+      <div ref="pillsEl" class="pills" role="group" aria-label="Filter cuts">
         <button
           type="button"
           class="pill"
@@ -127,7 +127,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart } from '@lucide/vue'
 import { api } from '~/services/api/client'
@@ -181,6 +181,37 @@ const handleFav = async (id: string) => {
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
+
+// Mouse wheels only emit vertical deltas, so the hidden-scrollbar pill strip
+// would be unreachable without a trackpad. Translate vertical wheel movement
+// over the strip into horizontal scrolling, while letting the page scroll
+// normally when the strip is already at either end.
+const pillsEl = ref<HTMLElement | null>(null)
+let pillsNode: HTMLElement | null = null
+const onPillsWheel = (e: WheelEvent) => {
+  const el = pillsEl.value
+  if (!el || e.ctrlKey) return
+  const maxScroll = el.scrollWidth - el.clientWidth
+  if (maxScroll <= 0) return
+  // Horizontal gestures (trackpad) already scroll natively via overflow-x.
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1
+  const delta = e.deltaY * unit
+  if (!delta) return
+  const atStart = el.scrollLeft <= 0
+  const atEnd = el.scrollLeft >= maxScroll - 1
+  if ((delta < 0 && atStart) || (delta > 0 && atEnd)) return
+  e.preventDefault()
+  el.scrollLeft = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta))
+}
+onMounted(() => {
+  pillsNode = pillsEl.value
+  pillsNode?.addEventListener('wheel', onPillsWheel, { passive: false })
+})
+onUnmounted(() => {
+  pillsNode?.removeEventListener('wheel', onPillsWheel)
+  pillsNode = null
+})
 </script>
 
 <style scoped>
