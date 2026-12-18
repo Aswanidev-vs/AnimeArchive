@@ -434,24 +434,51 @@ const clearAll = () => {
   modalOpen.value = false
 }
 
+// Several uploads in flight at once: each request is an AVIF encode plus a
+// storage write on the API, so a small pool keeps the queue moving without
+// flooding the server.
+const UPLOAD_CONCURRENCY = 3
+
+const uploadOne = async (item: UploadItem) => {
+  item.status = 'uploading'
+  try {
+    await api.upload(item)
+    item.progress = 100
+    item.status = 'done'
+    successCount.value++
+  } catch (error) {
+    item.status = 'error'
+    item.error = error instanceof Error ? error.message : 'Upload failed'
+  }
+}
+
 const startUpload = async () => {
+  if (uploading.value) return
+  const work = queue.value
+    .filter((item) => item.status === 'queued')
+    .map((item) => {
+      commitTags(item)
+      return item
+    })
+    .filter((item) => !missingFields(item).length)
+  if (!work.length) return
+
   uploading.value = true
   successCount.value = 0
-  for (const item of queue.value) {
-    if (item.status !== 'queued') continue
-    commitTags(item)
-    if (missingFields(item).length) continue
-    item.status = 'uploading'
-    try {
-      await api.upload(item)
-      item.progress = 100
-      item.status = 'done'
-      successCount.value++
-    } catch (error) {
-      item.status = 'error'
-      item.error = error instanceof Error ? error.message : 'Upload failed'
+
+  // Bounded worker pool: each worker pulls the next queued cut until the list
+  // drains, so uploads overlap instead of waiting one after another.
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < work.length) {
+      const item = work[cursor]
+      cursor += 1
+      if (item) await uploadOne(item)
     }
   }
+  await Promise.all(
+    Array.from({ length: Math.min(UPLOAD_CONCURRENCY, work.length) }, () => worker()),
+  )
   uploading.value = false
   // A newly typed series must show up in the dropdown and gallery queries.
   if (successCount.value) {

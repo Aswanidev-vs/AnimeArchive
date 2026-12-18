@@ -97,6 +97,15 @@ DATABASES = {
     )
 }
 
+# SQLite lets only one writer through at a time, and by default a second
+# writer raises "database is locked" instead of waiting. Parallel uploads
+# (several requests in flight at once) therefore need a busy timeout plus
+# immediate transactions, which begin with the write lock and honour that
+# wait. Neon/PostgreSQL needs none of this.
+if DATABASES['default']['ENGINE'] == 'django.db.backends.sqlite3':
+    DATABASES['default'].setdefault('OPTIONS', {})
+    DATABASES['default']['OPTIONS'].update({'timeout': 20, 'transaction_mode': 'IMMEDIATE'})
+
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
