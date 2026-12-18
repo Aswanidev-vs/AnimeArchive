@@ -71,7 +71,10 @@ Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
    file downloaded once from Google is reused across views by both members
    (and removed when the cut is deleted).
 4. Deleting a cut removes its Drive file (when Drive-backed), local files,
-   preview cache, and archive rows.
+   preview cache, and archive rows — plus its now-empty
+   `ScreenshotLibrary/<Series Name>/` folder when it was the last file in it.
+   Removing or replacing a collection cover likewise removes the
+   `Collection Covers` folder once it is empty.
 
 ## Quick start (Docker)
 
@@ -273,6 +276,13 @@ docker compose exec api python manage.py backfill_anime_covers
 
 ```bash
 docker compose exec api python manage.py prune_empty_anime
+```
+
+- Empty series / `Collection Covers` folders left in members' Drives by older
+  deletes can be cleaned once (supports `--dry-run`):
+
+```bash
+docker compose exec api python manage.py prune_empty_drive_folders
 ```
 
 ## API overview

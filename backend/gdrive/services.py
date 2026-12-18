@@ -753,6 +753,130 @@ def ensure_series_folder(
             raise map_http_error(exc) from exc
 
 
+def _library_folder_id_for_cleanup(connection, service) -> str:
+    """Library folder id for housekeeping, without creating a missing folder."""
+    if connection.drive_folder_id:
+        return connection.drive_folder_id
+    try:
+        response = service.files().list(
+            q=(
+                f"name = '{_FOLDER_NAME}' and "
+                f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
+            ),
+            fields='files(id,name)', pageSize=1,
+        ).execute()
+    except HttpError as exc:
+        raise map_http_error(exc) from exc
+    files = response.get('files', []) if isinstance(response, dict) else []
+    return files[0].get('id', '') if files else ''
+
+
+def _folder_children(service, folder_id) -> list:
+    response = service.files().list(
+        q=f"'{folder_id}' in parents and trashed = false",
+        fields='files(id)', pageSize=1,
+    ).execute()
+    return response.get('files', []) if isinstance(response, dict) else []
+
+
+def cleanup_empty_series_folder(connection, series_name, service=None) -> bool:
+    """Delete ``ScreenshotLibrary/<series_name>`` once it has no children.
+
+    Best-effort housekeeping after a file delete or cover removal: any Drive
+    failure is logged and swallowed so the archive operation still succeeds.
+    Only empty folders are deleted; the library root itself stays in place.
+    """
+    name = (series_name or '').strip()
+    if not name:
+        return False
+    try:
+        service = service or get_drive_service(connection)
+        library_id = _library_folder_id_for_cleanup(connection, service)
+        if not library_id:
+            return False
+        response = service.files().list(
+            q=(
+                f"name = '{_escape_drive_query(name)}' and "
+                f"'{library_id}' in parents and "
+                f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
+            ),
+            fields='files(id,name)', pageSize=10,
+        ).execute()
+        folders = response.get('files', []) if isinstance(response, dict) else []
+        deleted = False
+        for folder in folders:
+            folder_id = folder.get('id') if isinstance(folder, dict) else None
+            if not folder_id:
+                continue
+            if _folder_children(service, folder_id):
+                continue
+            try:
+                service.files().delete(fileId=folder_id).execute()
+                deleted = True
+            except HttpError as exc:
+                if _http_error_status(exc) != 404:
+                    raise
+        return deleted
+    except Exception:
+        logger.warning(
+            'Could not clean up empty Drive folder for %r.', name, exc_info=True
+        )
+        return False
+
+
+def prune_empty_series_folders(connection, service=None, *, dry_run=False) -> list[str]:
+    """Delete every empty subfolder under the member's ScreenshotLibrary."""
+    service = service or get_drive_service(connection)
+    library_id = _library_folder_id_for_cleanup(connection, service)
+    if not library_id:
+        return []
+
+    folders = []
+    page_token = None
+    while True:
+        kwargs = {
+            'q': (
+                f"'{library_id}' in parents and "
+                f"mimeType = '{_FOLDER_MIME_TYPE}' and trashed = false"
+            ),
+            'fields': 'nextPageToken,files(id,name)',
+            'pageSize': 100,
+        }
+        if page_token:
+            kwargs['pageToken'] = page_token
+        try:
+            response = service.files().list(**kwargs).execute()
+        except HttpError as exc:
+            raise map_http_error(exc) from exc
+        if not isinstance(response, dict):
+            response = {}
+        folders.extend(
+            entry for entry in (response.get('files') or [])
+            if isinstance(entry, dict) and entry.get('id')
+        )
+        page_token = response.get('nextPageToken')
+        if not page_token:
+            break
+
+    removed = []
+    for folder in folders:
+        folder_id = folder['id']
+        try:
+            children = _folder_children(service, folder_id)
+        except HttpError as exc:
+            raise map_http_error(exc) from exc
+        if children:
+            continue
+        if not dry_run:
+            try:
+                service.files().delete(fileId=folder_id).execute()
+            except HttpError as exc:
+                if _http_error_status(exc) != 404:
+                    raise map_http_error(exc) from exc
+        removed.append(folder.get('name') or folder_id)
+    return removed
+
+
 def get_storage_quota(connection, service=None) -> dict:
     """Read Drive quota for `connection`, snapshot it, and return it as a dict.
 
@@ -985,12 +1109,14 @@ def upload_screenshot(
     return shot
 
 
-def delete_drive_file(screenshot) -> None:
+def delete_drive_file(screenshot, *, folder_name='') -> None:
     """Delete a screenshot's file from Drive.
 
     A file Drive already reports as gone (404) is treated as deleted — the
     goal state holds either way. The local row is left alone so callers can
-    drop it in the same transaction as their own bookkeeping.
+    drop it in the same transaction as their own bookkeeping. When
+    ``folder_name`` is supplied, its now-empty ``ScreenshotLibrary``
+    subfolder is removed afterwards (best-effort).
     """
     service = get_drive_service(screenshot.connection)
     try:
@@ -999,11 +1125,15 @@ def delete_drive_file(screenshot) -> None:
         if _http_error_status(exc) != 404:
             raise map_http_error(exc) from exc
     delete_cached_drive_file(screenshot.google_file_id)
+    if folder_name:
+        cleanup_empty_series_folder(
+            screenshot.connection, folder_name, service=service
+        )
 
 
-def delete_screenshot(screenshot) -> None:
+def delete_screenshot(screenshot, *, folder_name='') -> None:
     """Delete a screenshot's Drive file, then its local Screenshot row."""
-    delete_drive_file(screenshot)
+    delete_drive_file(screenshot, folder_name=folder_name)
     screenshot.delete()
 
 
