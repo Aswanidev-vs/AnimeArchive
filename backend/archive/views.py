@@ -25,6 +25,7 @@ from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
     default_uploader,
     ingest_image,
+    lock_series_name,
     prune_empty_parents,
     remove_image,
 )
@@ -168,6 +169,7 @@ class ImageViewSet(viewsets.ModelViewSet):
                 series_name = series_name_raw.strip()
                 if not series_name:
                     raise ValidationError({'seriesName': 'Enter a series name.'})
+                lock_series_name(series_name)
                 target_anime = (
                     Anime.objects.filter(title__iexact=series_name).first()
                     or Anime.objects.filter(alt_title__iexact=series_name).first()

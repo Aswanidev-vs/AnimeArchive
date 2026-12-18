@@ -904,6 +904,37 @@ class ScreenshotWriteTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
 
 
+class SeriesLockTests(ArchiveBase):
+    def test_lock_series_name_uses_postgres_advisory_lock(self):
+        from unittest import mock
+
+        from archive import ingest
+
+        cursor = mock.MagicMock()
+        cursor.__enter__.return_value = cursor
+        with mock.patch.object(ingest, 'connection') as conn:
+            conn.vendor = 'postgresql'
+            conn.cursor.return_value = cursor
+            ingest.lock_series_name('  Shadows OF Edo ')
+        cursor.execute.assert_called_once_with(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            ['shadows of edo'],
+        )
+
+    def test_lock_series_name_is_noop_without_a_name_or_on_sqlite(self):
+        from unittest import mock
+
+        from archive import ingest
+
+        with mock.patch.object(ingest, 'connection') as conn:
+            conn.vendor = 'postgresql'
+            ingest.lock_series_name('   ')
+            conn.cursor.assert_not_called()
+            conn.vendor = 'sqlite'
+            ingest.lock_series_name('Shadows of Edo')
+            conn.cursor.assert_not_called()
+
+
 class ScreenshotUploadTests(ArchiveBase):
     def test_upload_happy_path(self):
         before = Image.objects.count()

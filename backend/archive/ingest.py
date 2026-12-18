@@ -10,7 +10,7 @@ from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import connection, transaction
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
@@ -271,6 +271,23 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
 
     return image
+
+
+def lock_series_name(series_name: str) -> None:
+    """Serialize series creation for the same name across concurrent uploads.
+
+    Must be called inside ``transaction.atomic()``. Postgres takes a
+    transaction-scoped advisory lock keyed by the normalized name; SQLite's
+    IMMEDIATE transaction mode already serializes writers inside the block.
+    """
+    key = series_name.strip().casefold()
+    if not key or connection.vendor != 'postgresql':
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            [key],
+        )
 
 
 def prune_empty_parents(anime_id, episode_id) -> None:

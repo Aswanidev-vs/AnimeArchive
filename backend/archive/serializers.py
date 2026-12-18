@@ -9,8 +9,10 @@ import json
 
 from django.contrib.auth.models import User
 from django.conf import settings
+from django.db import transaction
 from rest_framework import serializers
 
+from archive.ingest import lock_series_name
 from archive.models import Anime, Collection, Episode, Image, Tag
 from gdrive.services import build_drive_preview_path
 from storage.models import ImageLocation, StorageAccount
@@ -413,42 +415,44 @@ class ImageUploadSerializer(serializers.Serializer):
         episode = attrs.get('episode')
         episode_number = attrs.pop('episodeNumber', None)
 
-        if anime is None:
-            if not series_name:
-                raise serializers.ValidationError(
-                    {'seriesName': 'Enter a series name.'}
-                )
-            anime = (
-                Anime.objects.filter(title__iexact=series_name).first()
-                or Anime.objects.filter(alt_title__iexact=series_name).first()
-            )
+        with transaction.atomic():
             if anime is None:
-                anime = Anime.objects.create(
-                    title=series_name,
-                    media_type=media_type or Anime.SERIES,
-                    cover_url=cover_url,
+                if not series_name:
+                    raise serializers.ValidationError(
+                        {'seriesName': 'Enter a series name.'}
+                    )
+                lock_series_name(series_name)
+                anime = (
+                    Anime.objects.filter(title__iexact=series_name).first()
+                    or Anime.objects.filter(alt_title__iexact=series_name).first()
                 )
+                if anime is None:
+                    anime = Anime.objects.create(
+                        title=series_name,
+                        media_type=media_type or Anime.SERIES,
+                        cover_url=cover_url,
+                    )
+                elif cover_url and not anime.cover_url:
+                    anime.cover_url = cover_url
+                    anime.save(update_fields=['cover_url'])
+                attrs['anime'] = anime
             elif cover_url and not anime.cover_url:
                 anime.cover_url = cover_url
                 anime.save(update_fields=['cover_url'])
-            attrs['anime'] = anime
-        elif cover_url and not anime.cover_url:
-            anime.cover_url = cover_url
-            anime.save(update_fields=['cover_url'])
 
-        if episode is not None and episode.anime_id != anime.pk:
-            raise serializers.ValidationError(
-                {'episodeId': 'That episode belongs to a different series.'}
-            )
+            if episode is not None and episode.anime_id != anime.pk:
+                raise serializers.ValidationError(
+                    {'episodeId': 'That episode belongs to a different series.'}
+                )
 
-        if episode is None and episode_number is not None:
-            # A typed season/episode pair creates the reel if it is new, so the
-            # form never has to be preceded by manual episode setup.
-            episode, _ = Episode.objects.get_or_create(
-                anime=anime,
-                season=season,
-                number=episode_number,
-            )
-            attrs['episode'] = episode
+            if episode is None and episode_number is not None:
+                # A typed season/episode pair creates the reel if it is new, so the
+                # form never has to be preceded by manual episode setup.
+                episode, _ = Episode.objects.get_or_create(
+                    anime=anime,
+                    season=season,
+                    number=episode_number,
+                )
+                attrs['episode'] = episode
 
         return attrs
