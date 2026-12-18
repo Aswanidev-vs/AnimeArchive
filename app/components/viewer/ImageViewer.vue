@@ -255,11 +255,30 @@
             <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" />
           </label>
         </div>
-        <label class="edit-field">
+        <div class="edit-field">
           <span class="edit-label">Tags</span>
-          <input v-model="editForm.tags" class="field" placeholder="rain, night" />
-          <span class="edit-hint">Separate tags with commas.</span>
-        </label>
+          <div class="tags-input" @click="focusEditTagInput">
+            <span v-for="tag in editForm.tags" :key="tag" class="tag-capsule">
+              {{ tag }}
+              <button
+                type="button"
+                class="tag-capsule__x"
+                :aria-label="`Remove tag ${tag}`"
+                @click.stop="removeEditTag(tag)"
+              >×</button>
+            </span>
+            <input
+              :id="`edit-tag-input-${editTargetId}`"
+              v-model="editTagDraft"
+              class="tags-input__field"
+              placeholder="rain, night"
+              aria-label="Add a tag"
+              @keydown="onEditTagKeydown"
+              @blur="commitEditTag"
+            />
+          </div>
+          <span class="edit-hint">Press Enter or comma after each tag — each becomes a capsule.</span>
+        </div>
         <div class="edit-row">
           <label class="edit-field">
             <span class="edit-label">Timestamp</span>
@@ -405,6 +424,7 @@ const editing = ref(false)
 const saving = ref(false)
 const editError = ref('')
 const editTargetId = ref('')
+const editTagDraft = ref('')
 const editForm = reactive({
   title: '',
   seriesName: '',
@@ -414,10 +434,44 @@ const editForm = reactive({
   coverUrl: undefined as string | undefined,
   sceneTitle: '',
   timecode: '',
-  tags: '',
+  tags: [] as string[],
   characters: '',
   notes: '',
 })
+
+const commitEditTag = () => {
+  const draft = editTagDraft.value.trim()
+  if (!draft) return
+  const tags = [...editForm.tags]
+  for (const raw of draft.split(',')) {
+    const name = raw.trim()
+    if (!name) continue
+    if (tags.some((existing) => existing.toLowerCase() === name.toLowerCase())) continue
+    tags.push(name)
+  }
+  editForm.tags = tags
+  editTagDraft.value = ''
+}
+
+const onEditTagKeydown = (event: KeyboardEvent) => {
+  if (event.key === ',' || event.key === 'Enter') {
+    event.preventDefault()
+    commitEditTag()
+    return
+  }
+  if (event.key === 'Backspace' && !editTagDraft.value) {
+    if (editForm.tags.length) editForm.tags = editForm.tags.slice(0, -1)
+  }
+}
+
+const removeEditTag = (name: string) => {
+  editForm.tags = editForm.tags.filter((tag) => tag !== name)
+}
+
+const focusEditTagInput = () => {
+  const el = document.getElementById(`edit-tag-input-${editTargetId.value}`) as HTMLInputElement | null
+  el?.focus()
+}
 
 const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
 
@@ -486,7 +540,8 @@ const openEdit = () => {
   editForm.coverUrl = undefined
   editForm.sceneTitle = current.value.sceneTitle ?? ''
   editForm.timecode = current.value.timecode ?? ''
-  editForm.tags = (current.value.tags ?? []).join(', ')
+  editForm.tags = [...(current.value.tags ?? [])]
+  editTagDraft.value = ''
   editForm.characters = (current.value.characters ?? []).join(', ')
   editForm.notes = current.value.notes ?? ''
   editing.value = true
@@ -535,7 +590,7 @@ const saveEdit = async () => {
       coverUrl: editForm.coverUrl,
       sceneTitle: editForm.sceneTitle.trim(),
       timecode: editForm.timecode.trim(),
-      tags: splitMetadataList(editForm.tags),
+      tags: splitMetadataList([...editForm.tags, editTagDraft.value].join(',')),
       characters: splitMetadataList(editForm.characters),
       notes: editForm.notes.trim(),
     })
@@ -1165,5 +1220,72 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 17px;
   color: var(--danger);
+}
+.tags-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background: var(--elevated);
+  cursor: text;
+  transition:
+    border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+.tags-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.tags-input__field {
+  flex: 1 1 90px;
+  min-width: 90px;
+  height: 26px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  padding: 0;
+}
+.tags-input__field::placeholder {
+  color: var(--text-muted);
+}
+.tag-capsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.tag-capsule__x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tag-capsule__x:hover,
+.tag-capsule__x:focus-visible {
+  color: var(--text);
+  background: var(--line-strong);
 }
 </style>
