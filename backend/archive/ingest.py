@@ -198,6 +198,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         upload_status=Image.UPLOAD_READY,
     )
 
+    drive_shot = None
     if connection is None:
         image.original.save(stored_name, ContentFile(payload), save=False)
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
@@ -237,38 +238,57 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             tags=','.join(tag_names),
             series_name=image.anime.title,
         )
-        # Seed the preview cache with the exact uploaded bytes so the first
-        # preview request does not need to fetch the file back from Drive.
-        # Caching is best-effort and must never fail a landed Drive upload.
+        # The Drive file has landed; everything from here until the caller's
+        # transaction commits must either finish or remove those bytes again,
+        # or a failed upload would leave an orphan file in the member's Drive.
         try:
-            drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
-        except Exception:
-            pass
-        # A small derived thumbnail stays on local disk so gallery cards never
-        # download the full Drive original; Drive remains the source of truth.
-        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
-        image.save()
+            # Seed the preview cache with the exact uploaded bytes so the first
+            # preview request does not need to fetch the file back from Drive.
+            # Caching is best-effort and must never fail a landed Drive upload.
+            try:
+                drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+            except Exception:
+                pass
+            # A small derived thumbnail stays on local disk so gallery cards never
+            # download the full Drive original; Drive remains the source of truth.
+            image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+            image.save()
 
-        account = _drive_account(connection, uploader)
-        ImageLocation.objects.create(
-            image=image,
-            storage_account=account,
-            object_key=drive_shot.google_file_id,
-            location_type=ImageLocation.ORIGINAL,
-            verification_status=ImageLocation.VERIFIED,
-            size_bytes=image.file_size,
-        )
-        if image.thumbnail:
+            account = _drive_account(connection, uploader)
             ImageLocation.objects.create(
                 image=image,
-                storage_account=local_account(),
-                object_key=image.thumbnail.name,
-                location_type=ImageLocation.THUMBNAIL,
+                storage_account=account,
+                object_key=drive_shot.google_file_id,
+                location_type=ImageLocation.ORIGINAL,
                 verification_status=ImageLocation.VERIFIED,
-                size_bytes=image.thumbnail.size,
+                size_bytes=image.file_size,
             )
+            if image.thumbnail:
+                ImageLocation.objects.create(
+                    image=image,
+                    storage_account=local_account(),
+                    object_key=image.thumbnail.name,
+                    location_type=ImageLocation.THUMBNAIL,
+                    verification_status=ImageLocation.VERIFIED,
+                    size_bytes=image.thumbnail.size,
+                )
+        except Exception:
+            try:
+                drive_services.delete_drive_file(drive_shot)
+            except Exception:
+                pass
+            raise
 
-    image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+    try:
+        image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+    except Exception:
+        # A landed Drive upload must not outlive a rolled-back archive row.
+        if drive_shot is not None:
+            try:
+                drive_services.delete_drive_file(drive_shot)
+            except Exception:
+                pass
+        raise
 
     return image
 

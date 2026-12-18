@@ -132,16 +132,20 @@ class ImageViewSet(viewsets.ModelViewSet):
         return ImageSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer = ImageUploadSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        uploaded = ingest_image(
-            validated_data=dict(serializer.validated_data),
-            uploader=request.user or default_uploader(),
-        )
-        return Response(
-            ImageSerializer(uploaded, context=self.get_serializer_context()).data,
-            status=status.HTTP_201_CREATED,
-        )
+        # Validation may create the series/episode; ingest may then fail (bad
+        # bytes, reauth, quota, Drive outage). One transaction means a failed
+        # upload leaves no empty series/episode shells behind.
+        with transaction.atomic():
+            serializer = ImageUploadSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            uploaded = ingest_image(
+                validated_data=dict(serializer.validated_data),
+                uploader=request.user or default_uploader(),
+            )
+            data = ImageSerializer(
+                uploaded, context=self.get_serializer_context()
+            ).data
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, *args, **kwargs):
         image = self.get_object()
