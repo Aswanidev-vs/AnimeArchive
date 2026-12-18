@@ -362,11 +362,93 @@ class SeriesFolderAndDeleteTests(GDriveTestCase):
 
     def test_delete_screenshot_tolerates_missing_drive_file(self):
         screenshot = self._upload(series_name='Shadows of Edo')
+        folder_id = self._folder_by_name('Shadows of Edo')[0]['id']
         self.fake.files_resource.files.pop(screenshot.google_file_id)
 
-        services.delete_screenshot(screenshot)
+        services.delete_screenshot(screenshot, folder_name='Shadows of Edo')
 
         self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
+        self.assertNotIn(folder_id, self.fake.files_resource.files)
+
+    def _folder_by_name(self, name):
+        return [
+            entry for entry in self.fake.files_resource.files.values()
+            if entry.get('name') == name
+            and entry.get('mimeType') == 'application/vnd.google-apps.folder'
+        ]
+
+    def test_delete_removes_empty_series_folder_only_after_last_file(self):
+        first = self._upload(series_name='Shadows of Edo')
+        second = self._upload(series_name='Shadows of Edo')
+        folder_id = self._folder_by_name('Shadows of Edo')[0]['id']
+
+        services.delete_screenshot(first, folder_name='Shadows of Edo')
+        self.assertIn(folder_id, self.fake.files_resource.files)
+
+        services.delete_screenshot(second, folder_name='Shadows of Edo')
+        self.assertNotIn(folder_id, self.fake.files_resource.files)
+        self.assertIn('folder-haru', self.fake.files_resource.files)
+
+    def test_delete_removes_empty_collection_covers_folder(self):
+        screenshot = self._upload(series_name='Collection Covers')
+        folder_id = self._folder_by_name('Collection Covers')[0]['id']
+
+        services.delete_screenshot(screenshot, folder_name='Collection Covers')
+
+        self.assertNotIn(folder_id, self.fake.files_resource.files)
+        self.assertIn('folder-haru', self.fake.files_resource.files)
+
+    def test_folder_cleanup_failure_does_not_fail_delete(self):
+        screenshot = self._upload(series_name='Shadows of Edo')
+        folder_id = self._folder_by_name('Shadows of Edo')[0]['id']
+
+        with mock.patch.object(
+            self.fake.files_resource, 'list',
+            side_effect=RuntimeError('drive list down'),
+        ):
+            services.delete_screenshot(screenshot, folder_name='Shadows of Edo')
+
+        self.assertFalse(Screenshot.objects.filter(pk=screenshot.pk).exists())
+        self.assertNotIn(screenshot.google_file_id, self.fake.files_resource.files)
+        self.assertIn(folder_id, self.fake.files_resource.files)
+
+    def test_prune_empty_drive_folders_command(self):
+        import io
+
+        from django.core.management import call_command
+
+        library = self.fake.files_resource
+        for folder_id, name in (
+            ('folder-pokemon', 'Pokémon: Ultimate Journeys'),
+            ('folder-covers', 'Collection Covers'),
+            ('folder-keep', 'Keep Me'),
+        ):
+            library.register_folder(folder_id, name=name)
+            library.files[folder_id]['parents'] = ['folder-haru']
+        library.register_file(
+            file_id='file-keep', name='frame.png', parents=['folder-keep'],
+        )
+
+        removed = services.prune_empty_series_folders(self.conn, dry_run=True)
+        self.assertCountEqual(
+            removed, ['Pokémon: Ultimate Journeys', 'Collection Covers']
+        )
+        self.assertIn('folder-pokemon', library.files)
+        self.assertIn('folder-covers', library.files)
+
+        out = io.StringIO()
+        call_command('prune_empty_drive_folders', '--dry-run', stdout=out)
+        self.assertIn('Dry run: would remove 2 empty folder(s).', out.getvalue())
+        self.assertIn('folder-pokemon', library.files)
+
+        out = io.StringIO()
+        call_command('prune_empty_drive_folders', stdout=out)
+        self.assertIn('Removed 2 empty folder(s).', out.getvalue())
+        self.assertNotIn('folder-pokemon', library.files)
+        self.assertNotIn('folder-covers', library.files)
+        self.assertIn('folder-keep', library.files)
+        self.assertIn('file-keep', library.files)
+        self.assertIn('folder-haru', library.files)
 
 
 class PreviewSigningAndCacheTests(GDriveTestCase):

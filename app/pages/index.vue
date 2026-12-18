@@ -55,7 +55,13 @@
         <h2 class="section-title">Latest cuts</h2>
         <NuxtLink to="/recent" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div class="pills" role="group" aria-label="Filter cuts">
+      <div
+        ref="pillsEl"
+        class="pills"
+        :class="{ 'is-dragging': pillsDragging }"
+        role="group"
+        aria-label="Filter cuts"
+      >
         <button
           type="button"
           class="pill"
@@ -127,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart } from '@lucide/vue'
 import { api } from '~/services/api/client'
@@ -181,6 +187,121 @@ const handleFav = async (id: string) => {
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
+
+// Mouse wheels only emit vertical deltas, so the hidden-scrollbar pill strip
+// would be unreachable without a trackpad. Translate vertical wheel movement
+// over the strip into horizontal scrolling, while letting the page scroll
+// normally when the strip is already at either end.
+const pillsEl = ref<HTMLElement | null>(null)
+const pillsDragging = ref(false)
+let pillsNode: HTMLElement | null = null
+let pillsDragPointerId: number | null = null
+let pillsDragStartX = 0
+let pillsDragStartScroll = 0
+let pillsDragMoved = false
+let suppressPillsClick = false
+const PILLS_DRAG_THRESHOLD = 5
+
+const onPillsWheel = (e: WheelEvent) => {
+  const el = pillsEl.value
+  if (!el || e.ctrlKey) return
+  const maxScroll = el.scrollWidth - el.clientWidth
+  if (maxScroll <= 0) return
+  // Horizontal gestures (trackpad) already scroll natively via overflow-x.
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return
+  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1
+  const delta = e.deltaY * unit
+  if (!delta) return
+  const atStart = el.scrollLeft <= 0
+  const atEnd = el.scrollLeft >= maxScroll - 1
+  if ((delta < 0 && atStart) || (delta > 0 && atEnd)) return
+  e.preventDefault()
+  el.scrollLeft = Math.max(0, Math.min(maxScroll, el.scrollLeft + delta))
+}
+
+const onPillsPointerMove = (e: PointerEvent) => {
+  if (e.pointerId !== pillsDragPointerId) return
+  const el = pillsEl.value
+  if (!el) return
+  const dx = e.clientX - pillsDragStartX
+  if (!pillsDragMoved) {
+    if (Math.abs(dx) < PILLS_DRAG_THRESHOLD) return
+    pillsDragMoved = true
+    pillsDragging.value = true
+    try {
+      el.setPointerCapture(e.pointerId)
+    } catch {
+      /* pointer may already be gone */
+    }
+  }
+  e.preventDefault()
+  const maxScroll = el.scrollWidth - el.clientWidth
+  el.scrollLeft = Math.max(0, Math.min(maxScroll, pillsDragStartScroll - dx))
+}
+
+const endPillsDrag = (e: PointerEvent) => {
+  if (e.pointerId !== pillsDragPointerId) return
+  const el = pillsEl.value
+  if (pillsDragMoved) {
+    suppressPillsClick = true
+    window.setTimeout(() => {
+      suppressPillsClick = false
+    }, 0)
+    try {
+      el?.releasePointerCapture(pillsDragPointerId)
+    } catch {
+      /* pointer capture may already be released */
+    }
+  }
+  pillsDragPointerId = null
+  pillsDragMoved = false
+  pillsDragging.value = false
+  window.removeEventListener('pointermove', onPillsPointerMove)
+  window.removeEventListener('pointerup', endPillsDrag)
+  window.removeEventListener('pointercancel', endPillsDrag)
+}
+
+const onPillsPointerDown = (e: PointerEvent) => {
+  const el = pillsEl.value
+  if (!el || e.pointerType === 'touch' || e.button !== 0) return
+  if (el.scrollWidth <= el.clientWidth) return
+  pillsDragPointerId = e.pointerId
+  pillsDragStartX = e.clientX
+  pillsDragStartScroll = el.scrollLeft
+  pillsDragMoved = false
+  window.addEventListener('pointermove', onPillsPointerMove)
+  window.addEventListener('pointerup', endPillsDrag)
+  window.addEventListener('pointercancel', endPillsDrag)
+}
+
+const onPillsClickCapture = (e: MouseEvent) => {
+  if (!suppressPillsClick) return
+  suppressPillsClick = false
+  e.preventDefault()
+  e.stopPropagation()
+}
+
+onMounted(() => {
+  pillsNode = pillsEl.value
+  if (!pillsNode) return
+  pillsNode.addEventListener('wheel', onPillsWheel, { passive: false })
+  pillsNode.addEventListener('pointerdown', onPillsPointerDown)
+  pillsNode.addEventListener('click', onPillsClickCapture, true)
+})
+onUnmounted(() => {
+  if (pillsNode) {
+    pillsNode.removeEventListener('wheel', onPillsWheel)
+    pillsNode.removeEventListener('pointerdown', onPillsPointerDown)
+    pillsNode.removeEventListener('click', onPillsClickCapture, true)
+  }
+  window.removeEventListener('pointermove', onPillsPointerMove)
+  window.removeEventListener('pointerup', endPillsDrag)
+  window.removeEventListener('pointercancel', endPillsDrag)
+  pillsNode = null
+  pillsDragPointerId = null
+  pillsDragMoved = false
+  pillsDragging.value = false
+})
 </script>
 
 <style scoped>
@@ -340,9 +461,17 @@ const handleFav = async (id: string) => {
   padding-bottom: 6px;
   margin-bottom: 16px;
   scrollbar-width: none;
+  cursor: grab;
+  user-select: none;
 }
 .pills::-webkit-scrollbar {
   display: none;
+}
+.pills.is-dragging {
+  cursor: grabbing;
+}
+.pills.is-dragging .pill {
+  cursor: grabbing;
 }
 .pill {
   display: inline-flex;

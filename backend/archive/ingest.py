@@ -10,7 +10,7 @@ from pathlib import Path
 
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import connection, transaction
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
@@ -198,6 +198,8 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         upload_status=Image.UPLOAD_READY,
     )
 
+    drive_shot = None
+    drive_folder_name = ''
     if connection is None:
         image.original.save(stored_name, ContentFile(payload), save=False)
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
@@ -225,6 +227,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         # the archive row keeps only metadata plus locations pointing at the
         # Drive file ids. Upload before saving the row so a Drive failure
         # leaves no phantom frame.
+        drive_folder_name = image.anime.title
         drive_shot = drive_services.upload_screenshot(
             connection,
             uploader,
@@ -235,42 +238,82 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
                 validated_data.get('description') or validated_data.get('notes') or ''
             ),
             tags=','.join(tag_names),
-            series_name=image.anime.title,
+            series_name=drive_folder_name,
         )
-        # Seed the preview cache with the exact uploaded bytes so the first
-        # preview request does not need to fetch the file back from Drive.
-        # Caching is best-effort and must never fail a landed Drive upload.
+        # The Drive file has landed; everything from here until the caller's
+        # transaction commits must either finish or remove those bytes again,
+        # or a failed upload would leave an orphan file in the member's Drive.
         try:
-            drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
-        except Exception:
-            pass
-        # A small derived thumbnail stays on local disk so gallery cards never
-        # download the full Drive original; Drive remains the source of truth.
-        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
-        image.save()
+            # Seed the preview cache with the exact uploaded bytes so the first
+            # preview request does not need to fetch the file back from Drive.
+            # Caching is best-effort and must never fail a landed Drive upload.
+            try:
+                drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+            except Exception:
+                pass
+            # A small derived thumbnail stays on local disk so gallery cards never
+            # download the full Drive original; Drive remains the source of truth.
+            image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+            image.save()
 
-        account = _drive_account(connection, uploader)
-        ImageLocation.objects.create(
-            image=image,
-            storage_account=account,
-            object_key=drive_shot.google_file_id,
-            location_type=ImageLocation.ORIGINAL,
-            verification_status=ImageLocation.VERIFIED,
-            size_bytes=image.file_size,
-        )
-        if image.thumbnail:
+            account = _drive_account(connection, uploader)
             ImageLocation.objects.create(
                 image=image,
-                storage_account=local_account(),
-                object_key=image.thumbnail.name,
-                location_type=ImageLocation.THUMBNAIL,
+                storage_account=account,
+                object_key=drive_shot.google_file_id,
+                location_type=ImageLocation.ORIGINAL,
                 verification_status=ImageLocation.VERIFIED,
-                size_bytes=image.thumbnail.size,
+                size_bytes=image.file_size,
             )
+            if image.thumbnail:
+                ImageLocation.objects.create(
+                    image=image,
+                    storage_account=local_account(),
+                    object_key=image.thumbnail.name,
+                    location_type=ImageLocation.THUMBNAIL,
+                    verification_status=ImageLocation.VERIFIED,
+                    size_bytes=image.thumbnail.size,
+                )
+        except Exception:
+            try:
+                drive_services.delete_drive_file(
+                    drive_shot, folder_name=drive_folder_name
+                )
+            except Exception:
+                pass
+            raise
 
-    image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+    try:
+        image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+    except Exception:
+        # A landed Drive upload must not outlive a rolled-back archive row.
+        if drive_shot is not None:
+            try:
+                drive_services.delete_drive_file(
+                    drive_shot, folder_name=drive_folder_name
+                )
+            except Exception:
+                pass
+        raise
 
     return image
+
+
+def lock_series_name(series_name: str) -> None:
+    """Serialize series creation for the same name across concurrent uploads.
+
+    Must be called inside ``transaction.atomic()``. Postgres takes a
+    transaction-scoped advisory lock keyed by the normalized name; SQLite's
+    IMMEDIATE transaction mode already serializes writers inside the block.
+    """
+    key = series_name.strip().casefold()
+    if not key or connection.vendor != 'postgresql':
+        return
+    with connection.cursor() as cursor:
+        cursor.execute(
+            'SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))',
+            [key],
+        )
 
 
 def prune_empty_parents(anime_id, episode_id) -> None:
@@ -290,6 +333,7 @@ def remove_image(image: Image) -> None:
     404. The local files and all rows (gdrive Screenshot, locations, tags,
     collection entries, the archive frame) go together in one transaction.
     """
+    series_name = image.anime.title if image.anime_id else ''
     drive_shots = []
     for location in image.locations.select_related('storage_account'):
         if location.storage_account.provider != StorageAccount.GDRIVE:
@@ -303,7 +347,9 @@ def remove_image(image: Image) -> None:
             drive_shots.append(drive_shot)
 
     for drive_shot in drive_shots:
-        drive_services.delete_drive_file(drive_shot)
+        # Removing the last file from ScreenshotLibrary/<series> should also
+        # remove that now-empty folder from the member's Drive.
+        drive_services.delete_drive_file(drive_shot, folder_name=series_name)
 
     anime_id = image.anime_id
     episode_id = image.episode_id
