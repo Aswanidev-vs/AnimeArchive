@@ -204,6 +204,7 @@ class FailedUploadCleanupTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_500_INTERNAL_SERVER_ERROR, res.content)
         delete_file.assert_called_once()
         self.assertEqual(delete_file.call_args.args[0].google_file_id, 'drive-ghost-1')
+        self.assertEqual(delete_file.call_args.kwargs.get('folder_name'), 'Ghost Show')
         self.assertFalse(Anime.objects.filter(title='Ghost Show').exists())
         self.assertFalse(Episode.objects.filter(anime__title='Ghost Show').exists())
         self.assertFalse(Image.objects.filter(title='Ghost Frame').exists())

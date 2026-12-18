@@ -199,6 +199,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     )
 
     drive_shot = None
+    drive_folder_name = ''
     if connection is None:
         image.original.save(stored_name, ContentFile(payload), save=False)
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
@@ -226,6 +227,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         # the archive row keeps only metadata plus locations pointing at the
         # Drive file ids. Upload before saving the row so a Drive failure
         # leaves no phantom frame.
+        drive_folder_name = image.anime.title
         drive_shot = drive_services.upload_screenshot(
             connection,
             uploader,
@@ -236,7 +238,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
                 validated_data.get('description') or validated_data.get('notes') or ''
             ),
             tags=','.join(tag_names),
-            series_name=image.anime.title,
+            series_name=drive_folder_name,
         )
         # The Drive file has landed; everything from here until the caller's
         # transaction commits must either finish or remove those bytes again,
@@ -274,7 +276,9 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
                 )
         except Exception:
             try:
-                drive_services.delete_drive_file(drive_shot)
+                drive_services.delete_drive_file(
+                    drive_shot, folder_name=drive_folder_name
+                )
             except Exception:
                 pass
             raise
@@ -285,7 +289,9 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         # A landed Drive upload must not outlive a rolled-back archive row.
         if drive_shot is not None:
             try:
-                drive_services.delete_drive_file(drive_shot)
+                drive_services.delete_drive_file(
+                    drive_shot, folder_name=drive_folder_name
+                )
             except Exception:
                 pass
         raise
@@ -327,6 +333,7 @@ def remove_image(image: Image) -> None:
     404. The local files and all rows (gdrive Screenshot, locations, tags,
     collection entries, the archive frame) go together in one transaction.
     """
+    series_name = image.anime.title if image.anime_id else ''
     drive_shots = []
     for location in image.locations.select_related('storage_account'):
         if location.storage_account.provider != StorageAccount.GDRIVE:
@@ -340,7 +347,9 @@ def remove_image(image: Image) -> None:
             drive_shots.append(drive_shot)
 
     for drive_shot in drive_shots:
-        drive_services.delete_drive_file(drive_shot)
+        # Removing the last file from ScreenshotLibrary/<series> should also
+        # remove that now-empty folder from the member's Drive.
+        drive_services.delete_drive_file(drive_shot, folder_name=series_name)
 
     anime_id = image.anime_id
     episode_id = image.episode_id

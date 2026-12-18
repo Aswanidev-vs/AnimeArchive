@@ -696,6 +696,9 @@ class CollectionCoverTests(ArchiveBase):
         delete_shot.assert_called_once()
         shot = delete_shot.call_args[0][0]
         self.assertEqual(shot.google_file_id, 'cover-drive-del')
+        self.assertEqual(
+            delete_shot.call_args.kwargs.get('folder_name'), 'Collection Covers'
+        )
         self.assertFalse(Collection.objects.filter(pk=created['id']).exists())
 
     def test_delete_collection_survives_drive_cleanup_failure(self):
@@ -746,6 +749,9 @@ class CollectionCoverTests(ArchiveBase):
         delete_shot.assert_called_once()
         shot = delete_shot.call_args[0][0]
         self.assertEqual(shot.google_file_id, 'cover-drive-old')
+        self.assertEqual(
+            delete_shot.call_args.kwargs.get('folder_name'), 'Collection Covers'
+        )
 
 
 class SearchTests(ArchiveBase):
@@ -1364,6 +1370,22 @@ class DriveBackedUploadTests(ArchiveBase):
             DriveScreenshot.objects.filter(google_file_id='drive-del-1').exists())
         self.assertFalse(Image.objects.filter(pk=image_id).exists())
         self.assertFalse(ImageLocation.objects.filter(image_id=image_id).exists())
+
+    def test_delete_passes_series_folder_for_empty_folder_cleanup(self):
+        from unittest import mock
+
+        payload = self._drive_backed_upload()
+        with mock.patch('gdrive.services.delete_drive_file') as delete_file:
+            res = self.client.delete(f"/api/screenshots/{payload['id']}/")
+
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        delete_file.assert_called_once()
+        shot = delete_file.call_args.args[0]
+        self.assertEqual(shot.google_file_id, 'drive-del-1')
+        self.assertEqual(
+            delete_file.call_args.kwargs.get('folder_name'), self.edo.title
+        )
+        self.assertFalse(Image.objects.filter(pk=payload['id']).exists())
 
     def test_delete_tolerates_a_file_already_gone_from_drive(self):
         from unittest import mock

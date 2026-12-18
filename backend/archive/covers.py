@@ -105,7 +105,9 @@ def cleanup_cover_assets(*, local_name='', drive_file_id='', storage=None) -> No
                 .first()
             )
             if shot is not None:
-                drive_services.delete_screenshot(shot)
+                drive_services.delete_screenshot(
+                    shot, folder_name=COVER_SERIES_NAME
+                )
             else:
                 drive_services.delete_cached_drive_file(drive_file_id)
         except Exception:
