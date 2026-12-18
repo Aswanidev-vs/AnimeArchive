@@ -733,6 +733,7 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr) 340px;
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
+  height: 100dvh;
   background: var(--booth);
 }
 .viewer__main {
@@ -1152,11 +1153,20 @@ onUnmounted(() => {
   background: var(--text-muted);
 }
 
-@media (max-width: 767px) {
+/* Tablet and below: the fixed 340px panel would leave too little stage, so
+   the panel moves under the stage instead of beside it. */
+@media (max-width: 1023px) {
   .viewer {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) 40vh;
   }
+  .panel {
+    border-left: none;
+    border-top: 1px solid var(--line);
+    padding: 16px;
+  }
+}
+@media (max-width: 767px) {
   .viewer__main {
     grid-template-rows: 48px minmax(0, 1fr) 48px;
   }
@@ -1165,11 +1175,6 @@ onUnmounted(() => {
   }
   .viewer__hint {
     display: none;
-  }
-  .panel {
-    border-left: none;
-    border-top: 1px solid var(--line);
-    padding: 16px;
   }
   .tool {
     min-width: 44px;

@@ -18,7 +18,8 @@ import time
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth.forms import PasswordChangeForm
 from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
@@ -178,6 +179,76 @@ class AppLogoutView(APIView):
 
     def post(self, request):
         logout(request)
+        return Response({'ok': True})
+
+
+# `PasswordChangeForm` speaks Django field names; the SPA speaks camelCase.
+PASSWORD_CHANGE_FIELD_KEYS = {
+    'old_password': 'currentPassword',
+    'new_password1': 'newPassword',
+    'new_password2': 'confirmPassword',
+    '__all__': 'nonFieldErrors',
+}
+
+
+def _password_change_field(data, key):
+    """Read one password field as text; missing or null counts as empty."""
+    value = data.get(key)
+    if value is None:
+        return ''
+    return value if isinstance(value, str) else str(value)
+
+
+def _password_change_errors(form):
+    """Flatten `form.errors` into camelCase keys plus a headline message.
+
+    Django attaches both the mismatch and the password-validator failures to
+    ``new_password2``, so front-end callers read those under ``confirmPassword``.
+    """
+    errors = {}
+    headline = ''
+    for field_name, messages in form.errors.items():
+        texts = [str(message) for message in messages]
+        errors[PASSWORD_CHANGE_FIELD_KEYS.get(field_name, field_name)] = texts
+        if not headline:
+            headline = next((text for text in texts if text), '')
+    return errors, headline or 'Could not change the password.'
+
+
+class AppChangePasswordView(APIView):
+    """`POST auth/app-change-password/` — change the signed-in member's password.
+
+    Validation runs through Django's own `PasswordChangeForm`, so the current
+    password, the confirmation, and `AUTH_PASSWORD_VALIDATORS` behave exactly
+    as they do in the admin. The session hash is refreshed afterwards so the
+    caller stays signed in with their new credentials.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        data = request.data if hasattr(request.data, 'get') else {}
+        form = PasswordChangeForm(
+            user=request.user,
+            data={
+                'old_password': _password_change_field(data, 'currentPassword'),
+                'new_password1': _password_change_field(data, 'newPassword'),
+                'new_password2': _password_change_field(data, 'confirmPassword'),
+            },
+        )
+        if not form.is_valid():
+            errors, headline = _password_change_errors(form)
+            return Response(
+                {
+                    'code': 'PASSWORD_CHANGE_FAILED',
+                    'message': headline,
+                    'errors': errors,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = form.save()
+        update_session_auth_hash(request, user)
         return Response({'ok': True})
 
 

@@ -50,6 +50,7 @@ export interface ApiClient {
   appSession(): Promise<AppUser | null>
   appLogin(username: string, password: string): Promise<AppUser>
   appLogout(): Promise<void>
+  appChangePassword(currentPassword: string, newPassword: string, confirmPassword: string): Promise<void>
   listApiTokens(): Promise<ApiToken[]>
   createApiToken(name: string): Promise<ApiTokenCreated>
   revokeApiToken(id: string): Promise<void>
@@ -314,6 +315,13 @@ export const api: ApiClient = {
 
   async appLogout() {
     await request('/auth/app-logout/', { method: 'POST' })
+  },
+
+  async appChangePassword(currentPassword, newPassword, confirmPassword) {
+    await request('/auth/app-change-password/', {
+      method: 'POST',
+      body: { currentPassword, newPassword, confirmPassword },
+    })
   },
 
   async listApiTokens() {

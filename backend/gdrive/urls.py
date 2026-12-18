@@ -3,6 +3,7 @@
 from django.urls import path
 
 from gdrive.views import (
+    AppChangePasswordView,
     AppLoginView,
     AppLogoutView,
     AppSessionView,
@@ -24,6 +25,11 @@ urlpatterns = [
     path('auth/app-login/', AppLoginView.as_view(), name='app-login'),
     path('auth/app-session/', AppSessionView.as_view(), name='app-session'),
     path('auth/app-logout/', AppLogoutView.as_view(), name='app-logout'),
+    path(
+        'auth/app-change-password/',
+        AppChangePasswordView.as_view(),
+        name='app-change-password',
+    ),
     path('auth/google/login/', GoogleLoginView.as_view(), name='google-login'),
     path('auth/google/callback/', GoogleCallbackView.as_view(), name='google-callback'),
     path('auth/google/status/', GoogleStatusView.as_view(), name='google-status'),

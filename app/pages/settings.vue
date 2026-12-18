@@ -25,7 +25,13 @@
           </label>
           <label class="signin__field">
             <span class="label">Password</span>
-            <input v-model="password" type="password" class="field" autocomplete="current-password" required />
+            <PasswordField
+              id="signin-password"
+              v-model="password"
+              name="password"
+              autocomplete="current-password"
+              required
+            />
           </label>
           <p v-if="authError" class="form-error" role="alert">{{ authError }}</p>
           <button type="submit" class="btn btn--primary signin__submit" :disabled="busy">
@@ -52,6 +58,61 @@
             </span>
           </div>
         </div>
+
+        <form v-if="sessionUser" class="password-form api-section" @submit.prevent="changePassword">
+          <h3 class="api-section__title">Change password</h3>
+          <label class="password-form__field">
+            <span class="label">Current password</span>
+            <PasswordField
+              id="password-current"
+              v-model="currentPassword"
+              name="current-password"
+              autocomplete="current-password"
+              :disabled="passwordSaving"
+              :aria-invalid="passwordFieldErrors.currentPassword"
+              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              required
+            />
+          </label>
+          <label class="password-form__field">
+            <span class="label">New password</span>
+            <PasswordField
+              id="password-new"
+              v-model="newPassword"
+              name="new-password"
+              autocomplete="new-password"
+              :disabled="passwordSaving"
+              :aria-invalid="passwordFieldErrors.newPassword"
+              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              required
+            />
+          </label>
+          <label class="password-form__field">
+            <span class="label">Confirm new password</span>
+            <PasswordField
+              id="password-confirm"
+              v-model="confirmPassword"
+              name="confirm-password"
+              autocomplete="new-password"
+              :disabled="passwordSaving"
+              :aria-invalid="passwordFieldErrors.confirmPassword"
+              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              required
+            />
+          </label>
+          <p v-if="passwordNotice" class="form-note" role="status">{{ passwordNotice }}</p>
+          <p v-if="passwordError" id="password-change-error" class="form-error" role="alert">
+            {{ passwordError }}
+          </p>
+          <button
+            type="submit"
+            class="btn btn--primary password-form__submit"
+            :disabled="passwordSaving || !passwordFilled"
+          >
+            <KeyRound :size="15" aria-hidden="true" />
+            {{ passwordSaving ? 'Updating…' : 'Change password' }}
+          </button>
+        </form>
       </section>
 
       <section class="panel card">
@@ -427,6 +488,17 @@ const username = ref('')
 const password = ref('')
 const authError = ref('')
 
+const currentPassword = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const passwordSaving = ref(false)
+const passwordNotice = ref('')
+const passwordError = ref('')
+const passwordFieldErrors = ref({ currentPassword: false, newPassword: false, confirmPassword: false })
+const passwordFilled = computed(() =>
+  Boolean(currentPassword.value && newPassword.value && confirmPassword.value),
+)
+
 const googleEnabled = computed(() => Boolean(sessionUser.value))
 const { data: googleData } = useGoogleStatusQuery(googleEnabled)
 const google = computed(() => googleData.value ?? null)
@@ -718,6 +790,16 @@ const signIn = async () => {
   }
 }
 
+const clearPasswordError = () => {
+  passwordError.value = ''
+  passwordFieldErrors.value = { currentPassword: false, newPassword: false, confirmPassword: false }
+}
+
+const firstMessage = (value: unknown): string => {
+  if (Array.isArray(value)) return value.filter((entry) => typeof entry === 'string').join(' ')
+  return typeof value === 'string' ? value : ''
+}
+
 const signOut = async () => {
   await api.appLogout().catch(() => {})
   queryClient.setQueryData(queryKeys.session, null)
@@ -728,6 +810,51 @@ const signOut = async () => {
   tokenCreateError.value = ''
   tokenRevokeError.value = ''
   googleError.value = ''
+  currentPassword.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+  passwordNotice.value = ''
+  clearPasswordError()
+}
+
+const changePassword = async () => {
+  if (passwordSaving.value || !passwordFilled.value) return
+  passwordNotice.value = ''
+  clearPasswordError()
+  if (newPassword.value !== confirmPassword.value) {
+    passwordError.value = 'New passwords do not match.'
+    passwordFieldErrors.value.confirmPassword = true
+    return
+  }
+  passwordSaving.value = true
+  try {
+    await api.appChangePassword(currentPassword.value, newPassword.value, confirmPassword.value)
+    currentPassword.value = ''
+    newPassword.value = ''
+    confirmPassword.value = ''
+    passwordNotice.value = 'Password updated.'
+  } catch (error) {
+    const data = (error as { data?: unknown } | null)?.data as
+      | { message?: unknown; errors?: Record<string, unknown> }
+      | undefined
+    const errors: Record<string, unknown> =
+      data?.errors && typeof data.errors === 'object' ? data.errors : {}
+    passwordFieldErrors.value = {
+      currentPassword: Boolean(firstMessage(errors.currentPassword).trim()),
+      newPassword: Boolean(firstMessage(errors.newPassword).trim()),
+      confirmPassword: Boolean(firstMessage(errors.confirmPassword).trim()),
+    }
+    const apiMessage = typeof data?.message === 'string' && data.message.trim() ? data.message : ''
+    const fieldMessage = [
+      firstMessage(errors.nonFieldErrors),
+      firstMessage(errors.currentPassword),
+      firstMessage(errors.newPassword),
+      firstMessage(errors.confirmPassword),
+    ].find((message) => message.trim())
+    passwordError.value = apiMessage || fieldMessage || errorMessage(error, 'Could not change the password.')
+  } finally {
+    passwordSaving.value = false
+  }
 }
 
 const connectGoogle = async () => {
@@ -813,12 +940,15 @@ const disconnectGoogle = async () => {
   color: var(--text-muted);
 }
 .row__val {
+  min-width: 0;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .row__val--inline {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 .storage__head {
@@ -912,6 +1042,14 @@ const disconnectGoogle = async () => {
   width: 100%;
 }
 .signin__submit {
+  align-self: flex-start;
+}
+.password-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.password-form__submit {
   align-self: flex-start;
 }
 .form-error {

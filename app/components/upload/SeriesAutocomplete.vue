@@ -1,5 +1,5 @@
 <template>
-  <div class="series-field">
+  <div ref="fieldEl" class="series-field">
     <label class="series-field__label" :for="inputId">
       Series Name <span class="req">*</span>
     </label>
@@ -29,7 +29,7 @@
       <Search v-else :size="14" class="series-field__icon" aria-hidden="true" />
     </div>
 
-    <div v-if="panelVisible" class="series-menu">
+    <div v-if="panelVisible" class="series-menu" :class="{ 'series-menu--up': menuUp }">
       <ul
         v-if="results.length"
         :id="listboxId"
@@ -79,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { LoaderCircle, Search } from '@lucide/vue'
 import {
   getCachedSeries,
@@ -110,6 +110,26 @@ const results = ref<AnimeSeriesSuggestion[]>([])
 const loading = ref(false)
 const error = ref('')
 const activeIndex = ref(-1)
+const fieldEl = ref<HTMLElement | null>(null)
+const menuUp = ref(false)
+// Roughly the height the panel needs before it starts scrolling.
+const MENU_MIN_SPACE = 200
+
+// The panel lives inside the modal body, a scrollport that would clip a menu
+// hung below the input near the bottom of the form — flip it above instead.
+const placeMenu = () => {
+  const el = fieldEl.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  const scrollport = el.closest<HTMLElement>('.modal__panel')
+  const top = scrollport ? scrollport.getBoundingClientRect().top : 0
+  const bottom = scrollport
+    ? scrollport.getBoundingClientRect().bottom
+    : window.innerHeight
+  const below = bottom - rect.bottom
+  const above = rect.top - top
+  menuUp.value = below < MENU_MIN_SPACE && above > below
+}
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | null = null
@@ -117,6 +137,9 @@ let requestSeq = 0
 
 const query = computed(() => props.modelValue.trim())
 const panelVisible = computed(() => open.value && query.value.length > 0)
+watch(panelVisible, (visible) => {
+  if (visible) void nextTick(placeMenu)
+})
 const activeOptionId = computed(() =>
   activeIndex.value >= 0 && activeIndex.value < results.value.length
     ? optionId(activeIndex.value)
@@ -385,6 +408,10 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-field);
   background: var(--surface);
   box-shadow: var(--shadow-lg);
+}
+.series-menu--up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 .series-menu__list {
   margin: 0;

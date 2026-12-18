@@ -6,15 +6,17 @@
         <AppSidebar class="app-window__sidebar" />
         <main class="app-window__content">
           <AppHeaderMobile />
-          <div v-if="apiDownMessage" class="api-banner" role="alert">
-            <TriangleAlert :size="16" class="api-banner__icon" />
-            <p class="api-banner__text">{{ apiDownMessage }}</p>
-            <button type="button" class="btn btn--sm api-banner__reload" @click="reload">
-              <RefreshCw :size="14" />
-              Reload
-            </button>
+          <div class="app-window__page">
+            <div v-if="apiDownMessage" class="api-banner" role="alert">
+              <TriangleAlert :size="16" class="api-banner__icon" />
+              <p class="api-banner__text">{{ apiDownMessage }}</p>
+              <button type="button" class="btn btn--sm api-banner__reload" @click="reload">
+                <RefreshCw :size="14" />
+                Reload
+              </button>
+            </div>
+            <slot />
           </div>
-          <slot />
         </main>
       </div>
     </div>
@@ -53,7 +55,9 @@ const reload = () => window.location.reload()
   display: flex;
   flex-direction: column;
   min-height: calc(100vh - 28px);
-  overflow: hidden;
+  /* clip (not hidden): keeps the rounded corners without becoming a scrollport,
+     which would neutralise the sticky header and sidebar inside it. */
+  overflow: clip;
   border: 1px solid var(--line);
   border-radius: var(--radius-window);
   background: var(--surface);
@@ -66,17 +70,19 @@ const reload = () => window.location.reload()
   flex: 1;
   min-height: 0;
 }
-.app-shell.is-collapsed .app-window__body {
-  grid-template-columns: 72px minmax(0, 1fr);
-}
 
 .app-window__sidebar {
   display: none;
   min-width: 0;
 }
 
+/* The mobile header is full-bleed, so horizontal padding lives on the page
+   wrapper inside it rather than on the scroll column itself. */
 .app-window__content {
   min-width: 0;
+  padding: 0;
+}
+.app-window__page {
   padding: 24px 28px 56px;
 }
 
@@ -110,6 +116,18 @@ const reload = () => window.location.reload()
   .app-window__sidebar {
     display: block;
   }
+  /* Collapsed rail only applies where the sidebar exists: on phones the
+     stored collapsed state must never reserve a first grid track. */
+  .app-shell.is-collapsed .app-window__body {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+}
+
+/* Tablet: the 208px rail plus 28px gutters leaves too little for content. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .app-window__page {
+    padding: 24px 20px 48px;
+  }
 }
 
 @media (max-width: 767px) {
@@ -125,8 +143,8 @@ const reload = () => window.location.reload()
   .app-window__body {
     grid-template-columns: minmax(0, 1fr);
   }
-  .app-window__content {
-    padding: 14px 14px 92px;
+  .app-window__page {
+    padding: 14px 14px calc(92px + env(safe-area-inset-bottom));
   }
 }
 </style>

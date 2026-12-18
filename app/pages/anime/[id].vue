@@ -239,11 +239,14 @@ const openViewer = (id: string) => {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
 }
-@media (max-width: 767px) {
+/* Tablet: a 200px cover beside the lead leaves too narrow a text column. */
+@media (max-width: 1023px) {
   .detail__hero {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
+}
+@media (max-width: 767px) {
   .detail__cover {
     max-width: 160px;
   }

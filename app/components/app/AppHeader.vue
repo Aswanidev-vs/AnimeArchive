@@ -94,6 +94,8 @@ const openSearch = () => {
   align-items: center;
   gap: 10px;
   width: 100%;
+  /* Let the field shrink first so the right-hand controls never get pushed out. */
+  min-width: 0;
   max-width: 390px;
   height: 38px;
   padding: 0 10px 0 14px;
@@ -144,5 +146,18 @@ const openSearch = () => {
 }
 .avatar + .avatar {
   margin-left: -8px;
+}
+
+/* Tablet: the shortcut badge costs more than the label can spare. */
+@media (max-width: 1023px) {
+  .appheader {
+    gap: 14px;
+  }
+  .brand {
+    width: auto;
+  }
+  .search-trigger .kbd {
+    display: none;
+  }
 }
 </style>

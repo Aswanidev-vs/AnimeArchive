@@ -49,7 +49,7 @@ const isActive = (to: string) =>
   align-items: center;
   justify-content: center;
   gap: 2px;
-  min-width: 48px;
+  min-width: 44px;
   min-height: 44px;
   padding: 4px 8px;
   border-radius: var(--r-2);
@@ -58,6 +58,9 @@ const isActive = (to: string) =>
   line-height: 13px;
   color: var(--text-muted);
   transition: color var(--dur-1) var(--ease);
+}
+.mnav__item span {
+  white-space: nowrap;
 }
 .mnav__item.is-active {
   color: var(--accent);
@@ -70,6 +73,18 @@ const isActive = (to: string) =>
   height: 2px;
   border-radius: var(--r-pill);
   background: var(--accent);
+}
+/* Five nowrap labels have to share a 320px screen: tighten the gutters. */
+@media (max-width: 429px) {
+  .mnav {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .mnav__item {
+    padding: 4px 3px;
+    font-size: 10px;
+    line-height: 12px;
+  }
 }
 @media (min-width: 768px) {
   .mnav {
