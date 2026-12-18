@@ -425,6 +425,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
 /* Touch: every row is a tap target, so they all grow to 44px. The collapsed
    rail is already 44px and keeps its own sizing by specificity. */
 @media (hover: none) {
+  .sidebar__collapse,
   .nav-link,
   .shelf-link,
   .settings-link {

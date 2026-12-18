@@ -92,4 +92,9 @@ const onToggleMouseDown = (event: MouseEvent) => event.preventDefault()
   opacity: 0.45;
   cursor: not-allowed;
 }
+@media (hover: none) {
+  .password-field__toggle {
+    width: 44px;
+  }
+}
 </style>

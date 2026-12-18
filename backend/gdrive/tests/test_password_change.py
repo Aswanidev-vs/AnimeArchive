@@ -129,6 +129,22 @@ class AppChangePasswordTests(GDriveTestCase):
         self.assertIn('currentPassword', payload['errors'])
         self.assert_password_unchanged()
 
+    def test_list_values_are_rejected_not_coerced(self):
+        # Coercing with str() would make identical lists "match" and store
+        # their repr as the password; non-strings must fail validation.
+        repeated = ['a-very-long-unusual-98765']
+        response = self.change(
+            currentPassword=CURRENT_PASSWORD,
+            newPassword=repeated,
+            confirmPassword=repeated,
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        payload = response.json()
+        self.assertEqual(payload['code'], 'PASSWORD_CHANGE_FAILED')
+        self.assertIn('newPassword', payload['errors'])
+        self.assertIn('confirmPassword', payload['errors'])
+        self.assert_password_unchanged()
+
     def test_success_changes_password_and_keeps_session(self):
         response = self.change(
             currentPassword=CURRENT_PASSWORD,

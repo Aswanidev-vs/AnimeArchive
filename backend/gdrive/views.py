@@ -192,11 +192,13 @@ PASSWORD_CHANGE_FIELD_KEYS = {
 
 
 def _password_change_field(data, key):
-    """Read one password field as text; missing or null counts as empty."""
+    """Read one password field as text; non-string values count as empty.
+
+    Coercing a list with ``str()`` would let it satisfy both the confirmation
+    match and the validators while storing its repr as the password.
+    """
     value = data.get(key)
-    if value is None:
-        return ''
-    return value if isinstance(value, str) else str(value)
+    return value if isinstance(value, str) else ''
 
 
 def _password_change_errors(form):

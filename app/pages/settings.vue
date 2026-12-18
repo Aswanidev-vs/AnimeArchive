@@ -70,7 +70,7 @@
               autocomplete="current-password"
               :disabled="passwordSaving"
               :aria-invalid="passwordFieldErrors.currentPassword"
-              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              :aria-describedby="passwordError && passwordFieldErrors.currentPassword ? 'password-change-error' : undefined"
               required
             />
           </label>
@@ -83,7 +83,7 @@
               autocomplete="new-password"
               :disabled="passwordSaving"
               :aria-invalid="passwordFieldErrors.newPassword"
-              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              :aria-describedby="passwordError && passwordFieldErrors.newPassword ? 'password-change-error' : undefined"
               required
             />
           </label>
@@ -96,7 +96,7 @@
               autocomplete="new-password"
               :disabled="passwordSaving"
               :aria-invalid="passwordFieldErrors.confirmPassword"
-              :aria-describedby="passwordError ? 'password-change-error' : undefined"
+              :aria-describedby="passwordError && passwordFieldErrors.confirmPassword ? 'password-change-error' : undefined"
               required
             />
           </label>

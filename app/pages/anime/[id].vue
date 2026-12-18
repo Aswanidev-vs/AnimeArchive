@@ -245,8 +245,6 @@ const openViewer = (id: string) => {
     grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
-}
-@media (max-width: 767px) {
   .detail__cover {
     max-width: 160px;
   }
