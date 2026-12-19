@@ -589,7 +589,7 @@ onUnmounted(() => {
 }
 @media (hover: none) {
   .pill {
-    height: 40px;
+    height: 44px;
   }
 }
 
@@ -612,9 +612,11 @@ onUnmounted(() => {
   border-radius: var(--radius-panel);
 }
 /* The grids measure their own column, not the viewport: the rail changes how
-   much room a page gets, so the tiers match GalleryGrid (1 under 420px, 2 from
-   420, 3 from 560, 4 from 1000) and never change count at the 768 or 1024
-   shell boundaries. */
+   much room a page gets, so the tiers stay stable across the 768 and 1024
+   shell boundaries. Series boards match the Anime library grid (2 columns on
+   phones, then 3 and 4); collections hold one column longer because their
+   cards carry prose and actions, and home shows at most three collections so
+   that grid stops at three columns instead of leaving an empty fourth track. */
 .grid-shell {
   container-type: inline-size;
 }
@@ -624,23 +626,28 @@ onUnmounted(() => {
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
+.series-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 12px;
+}
 @container (min-width: 420px) {
-  .series-grid,
   .collection-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
 }
 @container (min-width: 560px) {
-  .series-grid,
+  .series-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px 20px;
+  }
   .collection-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 16px;
   }
 }
 @container (min-width: 1000px) {
-  .series-grid,
-  .collection-grid {
+  .series-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

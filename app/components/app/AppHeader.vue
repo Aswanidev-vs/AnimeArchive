@@ -165,4 +165,13 @@ const openSearch = () => {
     display: none;
   }
 }
+/* Touch: the brand link and search field are tap targets too. */
+@media (hover: none) {
+  .brand {
+    min-height: 44px;
+  }
+  .search-trigger {
+    min-height: 44px;
+  }
+}
 </style>

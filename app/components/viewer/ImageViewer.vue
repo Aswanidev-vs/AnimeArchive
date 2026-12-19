@@ -746,6 +746,7 @@ onUnmounted(() => {
 }
 .viewer__main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px minmax(0, 1fr) 52px;
   min-width: 0;
   min-height: 0;
@@ -762,10 +763,13 @@ onUnmounted(() => {
   font-variant-numeric: tabular-nums;
 }
 .viewer__code {
+  flex-shrink: 0;
   color: var(--booth-text);
   letter-spacing: 0.04em;
+  white-space: nowrap;
 }
 .viewer__series {
+  min-width: 0;
   font-family: var(--font-sans);
   font-size: 12px;
   color: var(--booth-muted);
@@ -774,8 +778,10 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 .viewer__counter {
+  flex-shrink: 0;
   margin-left: auto;
   color: var(--booth-muted);
+  white-space: nowrap;
 }
 .viewer__close {
   display: grid;
