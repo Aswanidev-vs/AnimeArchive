@@ -12,7 +12,15 @@
         <span class="filter__value">{{ selectedAnimeLabel }}</span>
         <ChevronDown :size="14" class="filter__chev" :class="{ 'is-open': openDd === 'anime' }" />
       </button>
-      <div v-if="openDd === 'anime'" class="dd__menu" role="listbox" aria-label="Filter by series">
+      <div
+        v-if="openDd === 'anime'"
+        ref="menuEl"
+        class="dd__menu"
+        :class="{ 'is-up': menuUp }"
+        :style="menuMaxHeight !== null ? { maxHeight: `${menuMaxHeight}px` } : undefined"
+        role="listbox"
+        aria-label="Filter by series"
+      >
         <button
           class="dd__item"
           role="option"
@@ -50,7 +58,15 @@
         <span class="filter__value">{{ local.tag || 'All' }}</span>
         <ChevronDown :size="14" class="filter__chev" :class="{ 'is-open': openDd === 'tag' }" />
       </button>
-      <div v-if="openDd === 'tag'" class="dd__menu" role="listbox" aria-label="Filter by tag">
+      <div
+        v-if="openDd === 'tag'"
+        ref="menuEl"
+        class="dd__menu"
+        :class="{ 'is-up': menuUp }"
+        :style="menuMaxHeight !== null ? { maxHeight: `${menuMaxHeight}px` } : undefined"
+        role="listbox"
+        aria-label="Filter by tag"
+      >
         <button
           class="dd__item"
           role="option"
@@ -109,7 +125,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ChevronDown, Heart, Columns3, LayoutGrid, Rows3 } from '@lucide/vue'
 import type { Anime } from '~/services/api/types'
 
@@ -119,6 +135,45 @@ const emit = defineEmits<{ 'update:filters': [f: any]; 'update:mode': [m: string
 const local = reactive({ animeId: '', tag: '', favourite: false })
 const openDd = ref<string | null>(null)
 const root = ref<HTMLElement | null>(null)
+const menuEl = ref<HTMLElement | null>(null)
+const menuUp = ref(false)
+const menuMaxHeight = ref<number | null>(null)
+const MENU_MAX_HEIGHT = 300
+const MENU_GAP = 4
+const MENU_MIN_SPACE = 200
+const VIEWPORT_MARGIN = 8
+
+// The menu is anchored to its dropdown on tablets/desktop and to the whole
+// filter bar on phones; either way, cap it to the room left in the viewport so
+// short landscape screens do not cut the list off below the fold.
+const placeMenu = () => {
+  const menu = menuEl.value
+  if (!menu) return
+  const anchor =
+    menu.offsetParent instanceof HTMLElement ? menu.offsetParent : root.value
+  if (!anchor) return
+  const rect = anchor.getBoundingClientRect()
+  const below = window.innerHeight - rect.bottom - MENU_GAP - VIEWPORT_MARGIN
+  const above = rect.top - MENU_GAP - VIEWPORT_MARGIN
+  const openUp = below < MENU_MIN_SPACE && above > below
+  menuUp.value = openUp
+  menuMaxHeight.value = Math.max(
+    0,
+    Math.floor(Math.min(MENU_MAX_HEIGHT, openUp ? above : below)),
+  )
+}
+const onViewportResize = () => {
+  if (openDd.value) placeMenu()
+}
+watch(openDd, async (open) => {
+  if (!open) {
+    menuUp.value = false
+    menuMaxHeight.value = null
+    return
+  }
+  await nextTick()
+  placeMenu()
+})
 
 const modes = [
   { value: 'masonry', label: 'Panels', icon: Columns3 },
@@ -173,10 +228,12 @@ const onDocKey = (e: KeyboardEvent) => {
 onMounted(() => {
   document.addEventListener('click', onDocClick)
   document.addEventListener('keydown', onDocKey)
+  window.addEventListener('resize', onViewportResize)
 })
 onUnmounted(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('resize', onViewportResize)
 })
 </script>
 
@@ -259,6 +316,10 @@ onUnmounted(() => {
   border-radius: var(--radius-panel);
   box-shadow: var(--shadow-lg);
   animation: fade-in var(--dur-2) var(--ease);
+}
+.dd__menu.is-up {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 .dd__item {
   display: flex;

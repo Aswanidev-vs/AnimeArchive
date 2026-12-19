@@ -166,6 +166,7 @@ onUnmounted(() => {
   gap: 8px;
   flex: 1;
   min-width: 0;
+  min-height: 44px;
 }
 .mheader__mark {
   width: 22px;

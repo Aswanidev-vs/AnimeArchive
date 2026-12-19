@@ -400,5 +400,23 @@ const frameStyle = computed(() => {
   .plate--compact .plate__code {
     display: none;
   }
+  /* Touch cards can be only 80–115px tall in two/three-column 16:9 grids:
+     the always-visible 44px controls own the top edge, so keep only the title
+     at the bottom instead of stacking series/episode text under the buttons. */
+  .plate--masonry .plate__overlay,
+  .plate--compact .plate__overlay {
+    padding: 16px 8px 6px;
+  }
+  .plate--masonry .plate__overlay-series,
+  .plate--masonry .plate__overlay-ep,
+  .plate--compact .plate__overlay-series,
+  .plate--compact .plate__overlay-ep {
+    display: none;
+  }
+  .plate--masonry .plate__overlay-title,
+  .plate--compact .plate__overlay-title {
+    font-size: 14px;
+    line-height: 18px;
+  }
 }
 </style>
