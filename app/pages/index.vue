@@ -13,6 +13,21 @@
       </template>
     </PageHeader>
 
+    <!-- Any failed query makes the tallies lie, so report it once and retry all -->
+    <section v-if="failed" class="state-panel" aria-live="polite">
+      <EmptyState
+        tone="error"
+        title="The vault did not answer"
+        description="The archive API could not be reached, so the counts below would be wrong. Your cuts are safe — try again in a moment."
+      >
+        <button type="button" class="btn btn--sm" @click="retryAll">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </section>
+
+    <template v-else>
     <!-- Featured cut: the frame is full-bleed, its caption sits in the scrim -->
     <section v-if="featured" class="hero" :aria-label="`Featured cut: ${featured.title || 'Untitled'}`">
       <img v-if="featured.thumbUrl" :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" fetchpriority="high" />
@@ -69,7 +84,8 @@
           :aria-pressed="filter.kind === 'all'"
           @click="filter = { kind: 'all' }"
         >
-          All cuts <span>{{ allScreenshots.length }}</span>
+          <span class="pill__label">All cuts</span>
+          <span class="pill__count">{{ allScreenshots.length }}</span>
         </button>
         <button
           type="button"
@@ -78,7 +94,9 @@
           :aria-pressed="filter.kind === 'favourites'"
           @click="filter = { kind: 'favourites' }"
         >
-          <Heart :size="13" /> Favourites <span>{{ favCount }}</span>
+          <Heart :size="13" />
+          <span class="pill__label">Favourites</span>
+          <span class="pill__count">{{ favCount }}</span>
         </button>
         <button
           v-for="a in allAnime"
@@ -89,7 +107,8 @@
           :aria-pressed="filter.kind === 'series' && filter.id === a.id"
           @click="filter = { kind: 'series', id: a.id }"
         >
-          {{ a.title }} <span>{{ a.screenshotCount }}</span>
+          <span class="pill__label">{{ a.title }}</span>
+          <span class="pill__count">{{ a.screenshotCount }}</span>
         </button>
       </div>
 
@@ -98,6 +117,7 @@
         :loading="screenshotsPending"
         mode="masonry"
         :selected="emptySelection"
+        :selectable="false"
         @open="openViewer"
         @toggle-favourite="handleFav"
       />
@@ -108,9 +128,14 @@
         <h2 class="section-title">Series boards</h2>
         <NuxtLink to="/anime" class="section-link">Browse library <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div class="series-grid">
+      <div v-if="favAnime.length" class="series-grid">
         <AnimeCard v-for="a in favAnime" :key="a.id" :anime="a" />
       </div>
+      <p v-else class="block__note">
+        No series starred yet —
+        <NuxtLink to="/anime" class="section-link">browse the library</NuxtLink>
+        to see every board.
+      </p>
     </section>
 
     <section class="block">
@@ -118,10 +143,16 @@
         <h2 class="section-title">Collections</h2>
         <NuxtLink to="/collections" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div class="collection-grid">
+      <div v-if="recentCollections.length" class="collection-grid">
         <CollectionCard v-for="c in recentCollections" :key="c.id" :collection="c" />
       </div>
+      <p v-else class="block__note">
+        No shelves yet —
+        <NuxtLink to="/collections" class="section-link">start a collection</NuxtLink>
+        to group cuts by mood.
+      </p>
     </section>
+    </template>
 
     <ImageViewer
       v-if="viewerOpen"
@@ -135,17 +166,34 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart } from '@lucide/vue'
+import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart, RefreshCw } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { queryKeys, useAnimeQuery, useCollectionsQuery, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { cutNo, episodeNo } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
+import EmptyState from '~/components/gallery/EmptyState.vue'
 
 const queryClient = useQueryClient()
-const { data: screenshotsData, isPending: screenshotsPending } = useScreenshotsQuery()
-const { data: animeData } = useAnimeQuery()
-const { data: collectionsData } = useCollectionsQuery()
+const {
+  data: screenshotsData,
+  isPending: screenshotsPending,
+  isError: screenshotsError,
+  refetch: refetchScreenshots,
+} = useScreenshotsQuery()
+const { data: animeData, isError: animeError, refetch: refetchAnime } = useAnimeQuery()
+const {
+  data: collectionsData,
+  isError: collectionsError,
+  refetch: refetchCollections,
+} = useCollectionsQuery()
+// One failed query makes the tallies lie, so the whole summary reports it once.
+const failed = computed(
+  () => screenshotsError.value || animeError.value || collectionsError.value,
+)
+const retryAll = async () => {
+  await Promise.all([refetchScreenshots(), refetchAnime(), refetchCollections()])
+}
 const allScreenshots = computed<Screenshot[]>(() => screenshotsData.value ?? [])
 const allAnime = computed(() => animeData.value ?? [])
 const allCollections = computed<Collection[]>(() => collectionsData.value ?? [])
@@ -370,6 +418,7 @@ onUnmounted(() => {
   text-transform: uppercase;
   color: var(--gate-accent);
   margin-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 .hero__title {
   font-family: var(--font-display);
@@ -378,6 +427,7 @@ onUnmounted(() => {
   font-weight: 700;
   letter-spacing: -0.03em;
   color: var(--gate-text);
+  overflow-wrap: anywhere;
 }
 .hero__note {
   margin-top: 8px;
@@ -442,15 +492,16 @@ onUnmounted(() => {
 .stat__label {
   font-size: 12px;
   font-weight: 600;
+  line-height: 16px;
   color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .stat__note {
   grid-column: 2;
   font-size: 11px;
+  line-height: 15px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 /* Filter pills */
@@ -458,7 +509,7 @@ onUnmounted(() => {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding-bottom: 6px;
+  padding: 3px 3px 6px;
   margin-bottom: 16px;
   scrollbar-width: none;
   cursor: grab;
@@ -477,7 +528,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  flex-shrink: 0;
   height: 34px;
+  max-width: 78vw;
   padding: 0 13px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -492,7 +545,14 @@ onUnmounted(() => {
     border-color var(--dur-1) var(--ease),
     color var(--dur-1) var(--ease);
 }
-.pill span {
+/* A series title can be a whole sentence; the strip keeps a visible next pill
+   instead of letting one pill span the phone. */
+.pill__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pill__count {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
@@ -507,13 +567,32 @@ onUnmounted(() => {
   border-color: var(--accent-fill);
   color: var(--accent-ink);
 }
-.pill.is-active span {
+.pill.is-active .pill__count {
   color: rgba(255, 255, 255, 0.78);
+}
+@media (hover: none) {
+  .pill {
+    height: 40px;
+  }
 }
 
 .block {
   display: flex;
   flex-direction: column;
+}
+.block__note {
+  padding: 22px 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.state-panel {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
 }
 .series-grid {
   display: grid;

@@ -50,7 +50,25 @@
       </div>
     </template>
 
-    <div v-else-if="!loading" class="missing">
+    <div v-else-if="loading" class="detail-loading">
+      <LoadingSkeleton aspect-ratio="5 / 1" />
+      <LoadingSkeleton aspect-ratio="4 / 3" />
+    </div>
+
+    <div v-else-if="collectionFailed" class="missing">
+      <EmptyState
+        tone="error"
+        title="Couldn’t load this shelf"
+        description="The archive API did not answer, so the shelf could not be read."
+      >
+        <button type="button" class="btn btn--sm" @click="refetch()">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </div>
+
+    <div v-else class="missing">
       <h2 class="missing__title">Shelf not found</h2>
       <p class="missing__text">This collection may have been deleted.</p>
       <NuxtLink to="/collections" class="btn btn--sm">Back to collections</NuxtLink>
@@ -109,9 +127,9 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, Pencil, Trash2 } from '@lucide/vue'
+import { ArrowLeft, Pencil, Trash2, RefreshCw } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -126,13 +144,19 @@ import GalleryGrid from '~/components/gallery/GalleryGrid.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
+import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
 const collectionId = String(route.params.id)
 
-const { data: collectionData, isPending: collectionPending } = useCollectionQuery(collectionId)
+const {
+  data: collectionData,
+  isPending: collectionPending,
+  isError: collectionFailed,
+  refetch,
+} = useCollectionQuery(collectionId)
 const { data: shotsData, isPending: shotsPending } = useScreenshotsQuery({ collectionId })
 const collection = computed<Collection | null>(() => collectionData.value ?? null)
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
@@ -267,24 +291,53 @@ const confirmDelete = async () => {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
+  margin-left: -6px;
+  padding: 6px;
+  border-radius: var(--r-2);
   font-size: 12px;
   font-weight: 500;
   color: var(--text-muted);
-  transition: color var(--dur-1) var(--ease);
+  transition:
+    color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease);
 }
 .back-link:hover {
   color: var(--accent);
+  background: var(--elevated);
 }
 .selection {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 .selection__count {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.detail-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+}
+/* User-written shelf names and descriptions flow through PageHeader. */
+.collection-detail :deep(.page-sub) {
+  overflow-wrap: anywhere;
+}
+@media (hover: none) {
+  .back-link {
+    min-height: 44px;
+  }
+  .page-actions .btn {
+    height: 44px;
+  }
 }
 .empty-shelf {
   border: 1px dashed var(--line);

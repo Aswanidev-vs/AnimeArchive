@@ -21,6 +21,8 @@
           :to="item.to"
           class="nav-link"
           :class="{ 'is-active': isActive(item.to) }"
+          :aria-current="isActive(item.to) ? 'page' : undefined"
+          :aria-label="isCollapsed ? item.label : undefined"
           :title="isCollapsed ? item.label : undefined"
         >
           <component :is="item.icon" :size="18" />
@@ -36,6 +38,8 @@
           :to="item.to"
           class="nav-link"
           :class="{ 'is-active': isActive(item.to) }"
+          :aria-current="isActive(item.to) ? 'page' : undefined"
+          :aria-label="isCollapsed ? item.label : undefined"
           :title="isCollapsed ? item.label : undefined"
         >
           <component :is="item.icon" :size="18" />
@@ -177,6 +181,9 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   position: sticky;
   top: 64px;
   overflow-y: auto;
+  /* The rail is one column: never let a focus ring or a long label widen it. */
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 18px 12px 16px;
   background: var(--surface);
   border-right: 1px solid var(--line);
@@ -186,7 +193,9 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   display: none;
 }
 .sidebar.is-collapsed {
-  padding: 18px 12px 16px;
+  /* 8px gutters leave room for a 44px rail button's 4px focus ring inside the
+     72px column, so the ring never clips against the rail edge. */
+  padding: 18px 8px 16px;
   /* Keep the collapse control on the same 4px rhythm as the icon rows below. */
   gap: 4px;
 }
@@ -283,6 +292,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   text-overflow: ellipsis;
 }
 .nav-link__count {
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -322,6 +332,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   text-overflow: ellipsis;
 }
 .shelf-link__count {
+  flex-shrink: 0;
   font-family: var(--font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -407,7 +418,8 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
 
 .sidebar__upload {
   width: 100%;
-  height: 42px;
+  /* Same 40px row height as the nav links it sits under. */
+  height: 40px;
   /* Match the nav text column: same padding, icon size and left alignment as .nav-link */
   padding: 0 12px;
   justify-content: flex-start;

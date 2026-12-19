@@ -83,6 +83,8 @@
   --z-drawer: 40;
   --z-viewer: 50;
   --z-modal: 60;
+  /* The palette outranks dialogs so Ctrl K still opens above an open modal */
+  --z-palette: 70;
 
   color-scheme: dark;
 }

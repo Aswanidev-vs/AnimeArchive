@@ -89,7 +89,14 @@ defineProps<{ collection: Collection }>()
 }
 .shelf__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-top: 8px;
+}
+/* Card actions are slot content from the page, so they carry its scope id. */
+@media (hover: none) {
+  .shelf__actions :deep(.btn) {
+    height: 44px;
+  }
 }
 </style>

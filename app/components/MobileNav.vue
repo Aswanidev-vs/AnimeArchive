@@ -6,6 +6,7 @@
       :to="item.to"
       class="mnav__item"
       :class="{ 'is-active': isActive(item.to) }"
+      :aria-current="isActive(item.to) ? 'page' : undefined"
     >
       <component :is="item.icon" :size="20" />
       <span>{{ item.label }}</span>
@@ -37,7 +38,8 @@ const isActive = (to: string) =>
   right: 0;
   display: flex;
   justify-content: space-around;
-  padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  padding: 6px max(4px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom))
+    max(4px, env(safe-area-inset-left));
   background: var(--surface);
   border-top: 1px solid var(--line);
   z-index: var(--z-nav);
@@ -77,8 +79,8 @@ const isActive = (to: string) =>
 /* Five nowrap labels have to share a 320px screen: tighten the gutters. */
 @media (max-width: 429px) {
   .mnav {
-    padding-left: 0;
-    padding-right: 0;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
   .mnav__item {
     padding: 4px 3px;

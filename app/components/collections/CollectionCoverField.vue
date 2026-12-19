@@ -29,7 +29,7 @@
         type="button"
         class="btn cover-field__btn"
         :disabled="disabled"
-        :aria-describedby="hintId"
+        :aria-describedby="error ? `${errorId} ${hintId}` : hintId"
         @click="pickFile"
       >
         <Upload :size="16" />
@@ -196,6 +196,8 @@ const onRemove = () => {
 .cover-field__preview {
   position: relative;
   width: 100%;
+  /* Keeps 3:2 while the modal scrolls inside a short landscape viewport. */
+  max-width: min(100%, 66vh);
   aspect-ratio: 3 / 2;
   overflow: hidden;
   border: 1px solid var(--line);

@@ -373,13 +373,13 @@
         </div>
       </section>
 
-      <section class="panel card">
+      <section class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Data management</h2>
         </header>
 
         <div class="rows">
-          <div class="row">
+          <div class="row row--stack">
             <span class="row__key">Export</span>
             <span class="row__val">
               Series, episodes, collections, tags and every cut's metadata as one JSON file.
@@ -397,7 +397,7 @@
         </p>
 
         <div class="rows">
-          <div class="row">
+          <div class="row row--stack">
             <span class="row__key">Import</span>
             <span class="row__val">
               Restore series, episodes, collections, tags and cut metadata from an AnimeArchive JSON export. Image bytes and Drive files are not included.
@@ -903,7 +903,8 @@ const disconnectGoogle = async () => {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
@@ -948,13 +949,25 @@ const disconnectGoogle = async () => {
 .row__val--inline {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 10px;
+}
+/* Prose rows: the value is a sentence, so it sits on its own line under the
+   key instead of being squeezed into a right-hand column. */
+.row--stack {
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.row--stack .row__val {
+  flex: 1 1 100%;
 }
 .storage__head {
   display: flex;
   align-items: baseline;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
   margin-bottom: 8px;
 }
 .storage__used {
@@ -1002,7 +1015,8 @@ const disconnectGoogle = async () => {
 .volume__head {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 2px 8px;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--text-muted);
@@ -1031,6 +1045,7 @@ const disconnectGoogle = async () => {
 .signin__members {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .signin__field {
@@ -1356,10 +1371,30 @@ const disconnectGoogle = async () => {
   .api-url {
     text-align: left;
   }
+  /* The token field's 220px basis plus the button cannot share a phone row. */
+  .token-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .token-form__field {
+    flex: 0 0 auto;
+    max-width: none;
+  }
 }
-@media (max-width: 767px) {
+/* The rail plus 28px gutters leaves ~250px per column at tablet widths, so the
+   two-column grid only earns its place once the content column is wide. */
+@media (max-width: 1023px) {
   .settings__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (hover: none) {
+  .btn {
+    min-height: 44px;
+  }
+  input.field,
+  select.field {
+    height: 44px;
   }
 }
 </style>

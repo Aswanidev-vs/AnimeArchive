@@ -18,6 +18,8 @@ export function useGallery() {
   })
   const items = computed<Screenshot[]>(() => query.data.value ?? [])
   const loading = computed(() => query.isPending.value)
+  const isError = computed(() => query.isError.value)
+  const refetch = () => query.refetch()
 
   const toggleSelect = (id: string) => {
     if (selected.value.has(id)) selected.value.delete(id)
@@ -33,5 +35,16 @@ export function useGallery() {
     return updated
   }
 
-  return { items, loading, viewMode, selected, filters, toggleSelect, clearSelection, toggleFavourite }
+  return {
+    items,
+    loading,
+    isError,
+    refetch,
+    viewMode,
+    selected,
+    filters,
+    toggleSelect,
+    clearSelection,
+    toggleFavourite,
+  }
 }

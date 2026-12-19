@@ -32,7 +32,7 @@
           :class="{ 'is-active': local.animeId === a.id }"
           @click="pickAnime(a.id)"
         >
-          {{ a.title }}
+          <span class="dd__label">{{ a.title }}</span>
           <span class="dd__count">{{ a.screenshotCount }}</span>
         </button>
       </div>
@@ -70,7 +70,7 @@
           :class="{ 'is-active': local.tag === t }"
           @click="pickTag(t)"
         >
-          {{ t }}
+          <span class="dd__label">{{ t }}</span>
         </button>
       </div>
     </div>
@@ -248,9 +248,10 @@ onUnmounted(() => {
   position: absolute;
   top: calc(100% + 4px);
   left: 0;
-  z-index: 30;
+  z-index: calc(var(--z-drawer) - 1);
   min-width: 220px;
-  max-height: 300px;
+  max-width: min(320px, calc(100vw - 28px));
+  max-height: min(300px, 55vh);
   overflow-y: auto;
   padding: 4px;
   background: var(--raised);
@@ -265,6 +266,7 @@ onUnmounted(() => {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
+  min-width: 0;
   padding: 6px 8px;
   border: none;
   border-radius: var(--r-2);
@@ -273,6 +275,10 @@ onUnmounted(() => {
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+}
+.dd__label {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .dd__item:hover {
   background: var(--elevated);
@@ -345,7 +351,7 @@ onUnmounted(() => {
 }
 /* Narrow screens: a 220px menu hung off a trigger near the right edge would
    run past the viewport, so anchor it to the full filter bar instead. */
-@media (max-width: 599px) {
+@media (max-width: 767px) {
   .dd {
     position: static;
   }

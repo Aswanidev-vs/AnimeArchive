@@ -33,13 +33,19 @@
           <ChevronLeft :size="20" />
         </button>
         <img
-          v-if="current.originalUrl"
+          v-if="current.originalUrl && !imageFailed"
           :src="current.originalUrl"
           :alt="current.title || 'Anime screenshot'"
           class="viewer__img"
           :style="{ transform: `scale(${zoom})` }"
+          @error="imageFailed = true"
         />
-        <div v-else class="viewer__empty" aria-hidden="true"><Images :size="40" /></div>
+        <div v-else class="viewer__empty">
+          <Images :size="40" aria-hidden="true" />
+          <p v-if="imageFailed" class="viewer__empty-text" role="status">
+            This image could not be loaded.
+          </p>
+        </div>
         <button
           class="viewer__nav viewer__nav--next"
           type="button"
@@ -350,6 +356,7 @@ const index = ref(props.items.findIndex((s) => s.id === props.startId))
 if (index.value < 0) index.value = 0
 
 const zoom = ref(1)
+const imageFailed = ref(false)
 const root = ref<HTMLElement | null>(null)
 const queryClient = useQueryClient()
 const { seriesName, seriesAlt, find, anime: animeIndex } = useAnimeIndex()
@@ -701,6 +708,7 @@ let returnFocus: HTMLElement | null = null
 watch(
   current,
   (item) => {
+    imageFailed.value = false
     if (!item) return
     for (const offset of [-1, 1]) {
       const neighbor = visibleItems.value[index.value + offset]
@@ -787,6 +795,10 @@ onUnmounted(() => {
   background: var(--booth-hover);
   color: var(--booth-text);
 }
+.viewer__close:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .viewer__stage {
   position: relative;
   display: grid;
@@ -803,10 +815,19 @@ onUnmounted(() => {
   transform-origin: center;
 }
 .viewer__empty {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   width: min(420px, 80%);
   aspect-ratio: 4 / 3;
+  color: var(--booth-muted);
+  text-align: center;
+}
+.viewer__empty-text {
+  font-size: 12px;
+  line-height: 17px;
   color: var(--booth-muted);
 }
 .viewer__nav {
@@ -961,6 +982,7 @@ onUnmounted(() => {
   line-height: 28px;
   font-weight: 600;
   letter-spacing: 0;
+  overflow-wrap: anywhere;
 }
 .panel__edit {
   display: inline-flex;
@@ -1039,6 +1061,7 @@ onUnmounted(() => {
   font-weight: 500;
   line-height: 16px;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 .panel__block {
   display: flex;
@@ -1057,12 +1080,23 @@ onUnmounted(() => {
   flex-wrap: wrap;
   gap: 6px 10px;
 }
+/* A single very long character name must wrap inside the 340px card rather
+   than push the panel sideways. */
+.panel__chips .chip {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.panel__tags .tag {
+  overflow-wrap: anywhere;
+}
 .panel__notes {
   padding: 8px 0 8px 12px;
   border-left: 2px solid var(--accent);
   font-size: 14px;
   line-height: 21px;
   color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .panel__meta {
   display: flex;
@@ -1080,16 +1114,20 @@ onUnmounted(() => {
   font-size: 12px;
 }
 .meta-row dt {
+  flex: 0 0 auto;
   color: var(--text-muted);
   font-size: 11px;
   font-weight: 500;
 }
 .meta-row dd {
+  min-width: 0;
   margin: 0;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 .panel__collection {
   display: flex;
@@ -1122,7 +1160,7 @@ onUnmounted(() => {
   animation: fade-in var(--dur-2) var(--ease);
 }
 .combo__search {
-  height: 30px;
+  height: 32px;
   margin-bottom: 2px;
   font-size: 12px;
 }
@@ -1170,8 +1208,15 @@ onUnmounted(() => {
   .viewer__main {
     grid-template-rows: 48px minmax(0, 1fr) 48px;
   }
+  /* 56px clears the nav arrows even at their 44px touch size. */
   .viewer__stage {
-    padding: 16px 52px;
+    padding: 16px 56px;
+  }
+  .viewer__nav--prev {
+    left: 6px;
+  }
+  .viewer__nav--next {
+    right: 6px;
   }
   .viewer__hint {
     display: none;
@@ -1179,6 +1224,43 @@ onUnmounted(() => {
   .tool {
     min-width: 44px;
     height: 44px;
+  }
+}
+/* Touch: every control in the booth and the sheet clears 44px. */
+@media (hover: none) {
+  .viewer__close,
+  .viewer__nav,
+  .viewer__exit,
+  .panel__edit,
+  .tool {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .viewer__close,
+  .viewer__nav,
+  .viewer__exit {
+    width: 44px;
+    height: 44px;
+  }
+  .panel__edit {
+    height: 40px;
+    padding: 0 12px;
+  }
+  .combo-trigger {
+    min-height: 44px;
+  }
+  .combo__search {
+    height: 44px;
+  }
+  .combo__item {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .edit-form .field {
+    height: 44px;
+  }
+  .edit-form .tags-input {
+    min-height: 44px;
   }
 }
 

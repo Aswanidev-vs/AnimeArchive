@@ -88,13 +88,20 @@ const onToggleMouseDown = (event: MouseEvent) => event.preventDefault()
   background: var(--raised);
   color: var(--text);
 }
+/* Revealed is a state, not just an icon swap. */
+.password-field__toggle[aria-pressed='true'] {
+  color: var(--accent);
+}
 .password-field__toggle:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 @media (hover: none) {
+  /* 44px square: the field is 40px tall, so the target bleeds 2px past it. */
   .password-field__toggle {
+    top: -2px;
     width: 44px;
+    height: calc(100% + 4px);
   }
 }
 </style>

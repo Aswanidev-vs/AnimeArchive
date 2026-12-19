@@ -403,6 +403,7 @@ onBeforeUnmount(() => {
   z-index: 10;
   max-height: min(280px, 50vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-field);
@@ -427,8 +428,8 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 0;
   padding: 8px 9px;
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--text-muted);
 }
 .series-menu__state .series-field__spinner {
@@ -518,6 +519,18 @@ onBeforeUnmount(() => {
 @keyframes series-spin-inline {
   to {
     transform: rotate(360deg);
+  }
+}
+/* Touch: the field and every suggestion row clear 44px so the list is usable
+   inside the upload / edit modals on a phone. */
+@media (hover: none) {
+  .series-field__input {
+    height: 44px;
+  }
+  .series-opt {
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

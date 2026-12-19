@@ -6,5 +6,7 @@
 
 <script setup lang="ts">
 const { init } = useTheme()
-onMounted(init)
+// Resolved in setup so the switcher's icon matches the theme the inline head
+// script already painted, instead of flipping a frame later.
+init()
 </script>
