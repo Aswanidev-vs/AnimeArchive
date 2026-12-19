@@ -6,6 +6,9 @@
       description="Add screenshots to the archive. Metadata is indexed as you go."
     />
 
+    <!-- Uploads run in a pool, so the button label alone cannot carry progress. -->
+    <p class="sr-only" role="status" aria-live="polite">{{ uploadAnnouncement }}</p>
+
     <div
       class="dropzone"
       :class="{ 'is-dragging': dragging }"
@@ -32,8 +35,8 @@
       <button type="button" class="btn btn--sm" @click="modalOpen = true">Review queue</button>
     </div>
 
-    <div v-if="successCount" class="success" role="status">
-      <Check :size="14" />
+    <div v-if="successCount" class="success">
+      <Check :size="14" aria-hidden="true" />
       {{ successCount }} {{ successCount === 1 ? 'cut' : 'cuts' }} added to the archive
     </div>
 
@@ -76,6 +79,7 @@
           <label class="queue__field">
             <span class="queue__label">Title <span class="req">*</span></span>
             <input
+              :id="titleFieldId(activeItem.id)"
               v-model.trim="activeItem.metadata.title"
               class="field"
               placeholder="Name this cut"
@@ -207,7 +211,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
@@ -247,6 +251,24 @@ const activeItem = computed(() => queue.value.find((item) => item.id === activeI
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
+
+// The pool uploads several cuts at once, so the button label alone cannot tell
+// a screen reader where the queue is; one persistent region reports it.
+const uploadAnnouncement = computed(() => {
+  const total = queue.value.length
+  if (!total) return ''
+  const done = queue.value.filter((item) => item.status === 'done').length
+  const failed = queue.value.filter((item) => item.status === 'error').length
+  const cuts = total === 1 ? 'cut' : 'cuts'
+  if (uploading.value) {
+    return `Uploading ${total} ${cuts} — ${done} of ${total} done${failed ? `, ${failed} failed` : ''}.`
+  }
+  if (failed) return `${failed} of ${total} ${cuts} could not be uploaded.`
+  if (done) return `${done} ${cuts} added to the archive.`
+  return ''
+})
+
+const titleFieldId = (id: string) => `queue-title-${id}`
 
 const tagList = (item: UploadItem): string[] =>
   Array.isArray(item.metadata.tags) ? item.metadata.tags : []
@@ -424,7 +446,13 @@ const remove = (id: string) => {
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
   if (activeId.value === id) activeId.value = queue.value[0]?.id ?? ''
-  if (!queue.value.length) modalOpen.value = false
+  if (!queue.value.length) {
+    modalOpen.value = false
+    return
+  }
+  // The Remove button unmounts with its cut; land focus on the cut that takes
+  // its place instead of dropping the keyboard user on the document body.
+  void nextTick(() => document.getElementById(titleFieldId(activeId.value))?.focus())
 }
 
 const clearAll = () => {
@@ -573,6 +601,10 @@ const startUpload = async () => {
 }
 .up-preview {
   display: grid;
+  /* Definite tracks so a portrait cut's max-height resolves against the box
+     instead of an auto row sized by the image itself. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   aspect-ratio: 4 / 3;
   overflow: hidden;
@@ -680,8 +712,8 @@ const startUpload = async () => {
 .queue__error,
 .upload__error {
   color: var(--danger);
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 17px;
 }
 .upload__error {
   padding: 10px 14px;
@@ -696,15 +728,18 @@ const startUpload = async () => {
   gap: 10px;
   min-width: 0;
 }
+/* minmax(0, …) + min-width 0: a number input's intrinsic width is wider than a
+   half-width column on a 320px screen and would otherwise push the row out. */
 .queue__row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 6px;
 }
 .queue__field {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 .queue__label {
   font-size: 11px;
@@ -720,6 +755,8 @@ const startUpload = async () => {
   color: var(--danger);
 }
 .queue__field .field {
+  width: 100%;
+  min-width: 0;
   height: 36px;
   font-size: 12px;
 }
@@ -818,6 +855,36 @@ const startUpload = async () => {
   }
   .up-preview {
     aspect-ratio: 16 / 10;
+  }
+}
+@media (max-width: 599px) {
+  .dropzone {
+    padding: 32px 16px;
+  }
+  .up-summary {
+    flex-wrap: wrap;
+  }
+}
+/* Touch: the queue is edited on a phone, so every control in the modal and on
+   the page clears 44px; the in-capsule tag remove keeps a 24px minimum so the
+   capsules stay compact. Scoped to this page's own elements — the modal is
+   teleported, so these rules cannot hang off the .upload root. */
+@media (hover: none) {
+  .btn {
+    min-height: 44px;
+  }
+  .queue__field .field {
+    height: 44px;
+  }
+  .tags-input {
+    min-height: 44px;
+  }
+  .tags-input__field {
+    height: 34px;
+  }
+  .tag-capsule__x {
+    width: 24px;
+    height: 24px;
   }
 }
 </style>

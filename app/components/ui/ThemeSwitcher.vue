@@ -37,7 +37,11 @@ const { theme, toggle } = useTheme()
   border-color: var(--line-strong);
   color: var(--text);
 }
-@media (max-width: 767px) {
+.theme-switch:active {
+  background: var(--raised);
+}
+/* Phones and touch tablets alike: 44px, without loosening the desktop header. */
+@media (max-width: 767px), (hover: none) {
   .theme-switch {
     width: 44px;
     height: 44px;

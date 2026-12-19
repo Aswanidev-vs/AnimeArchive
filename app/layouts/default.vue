@@ -29,7 +29,9 @@
 import { TriangleAlert, RefreshCw } from '@lucide/vue'
 
 const { collapsed, init } = useSidebar()
-onMounted(init)
+// Resolved in setup, before the first paint: waiting for onMounted paints the
+// expanded rail for a frame and then snaps it shut on tablets.
+init()
 
 // Registered in setup (not onMounted): children mount and fetch before the
 // layout's onMounted would run, and the outage event fires only once.
@@ -45,8 +47,13 @@ const reload = () => window.location.reload()
 
 <style scoped>
 .app-shell {
+  /* Keeps the floating window clear of notches and the home indicator at any
+     width — an iPhone in landscape is wide enough to land in the desktop shell. */
+  --shell-bottom: max(14px, env(safe-area-inset-bottom));
   min-height: 100vh;
-  padding: 14px;
+  min-height: 100dvh;
+  padding: 14px max(14px, env(safe-area-inset-right)) var(--shell-bottom)
+    max(14px, env(safe-area-inset-left));
   background: var(--bg);
 }
 
@@ -54,7 +61,8 @@ const reload = () => window.location.reload()
 .app-window {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 28px);
+  min-height: calc(100vh - 14px - var(--shell-bottom));
+  min-height: calc(100dvh - 14px - var(--shell-bottom));
   /* clip (not hidden): keeps the rounded corners without becoming a scrollport,
      which would neutralise the sticky header and sidebar inside it. */
   overflow: clip;
@@ -124,9 +132,11 @@ const reload = () => window.location.reload()
 }
 
 /* Tablet: the 208px rail plus 28px gutters leaves too little for content. */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* Tight gutters until the sidebar expands at 1080: the page keeps the width the
+   1023 rail had, so crossing 1024 does not pull the content in. */
+@media (min-width: 768px) and (max-width: 1079px) {
   .app-window__page {
-    padding: 24px 20px 48px;
+    padding: 24px 12px 48px;
   }
 }
 
@@ -136,6 +146,7 @@ const reload = () => window.location.reload()
   }
   .app-window {
     min-height: 100vh;
+    min-height: 100dvh;
     border: none;
     border-radius: 0;
     box-shadow: none;
@@ -143,8 +154,11 @@ const reload = () => window.location.reload()
   .app-window__body {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* Full-bleed shell: the page gutter clears notches, and the bottom padding
+     clears the fixed nav plus the home indicator. */
   .app-window__page {
-    padding: 14px 14px calc(92px + env(safe-area-inset-bottom));
+    padding: 14px max(14px, env(safe-area-inset-right)) calc(92px + env(safe-area-inset-bottom))
+      max(14px, env(safe-area-inset-left));
   }
 }
 </style>

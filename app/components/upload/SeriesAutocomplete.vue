@@ -29,7 +29,12 @@
       <Search v-else :size="14" class="series-field__icon" aria-hidden="true" />
     </div>
 
-    <div v-if="panelVisible" class="series-menu" :class="{ 'series-menu--up': menuUp }">
+    <div
+      v-if="panelVisible"
+      class="series-menu"
+      :class="{ 'series-menu--up': menuUp }"
+      :style="menuMaxHeight !== null ? { maxHeight: `${menuMaxHeight}px` } : undefined"
+    >
       <ul
         v-if="results.length"
         :id="listboxId"
@@ -79,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { LoaderCircle, Search } from '@lucide/vue'
 import {
   getCachedSeries,
@@ -112,23 +117,46 @@ const error = ref('')
 const activeIndex = ref(-1)
 const fieldEl = ref<HTMLElement | null>(null)
 const menuUp = ref(false)
+const menuMaxHeight = ref<number | null>(null)
 // Roughly the height the panel needs before it starts scrolling.
 const MENU_MIN_SPACE = 200
-
 // The panel lives inside the modal body, a scrollport that would clip a menu
 // hung below the input near the bottom of the form — flip it above instead.
+const MENU_MAX_HEIGHT = 280
+const MENU_GAP = 4
+
+const clipAncestor = (el: HTMLElement): HTMLElement | null => {
+  let node = el.parentElement
+  while (node && node !== document.body) {
+    const style = getComputedStyle(node)
+    if (style.overflowY !== 'visible' || style.overflowX !== 'visible') return node
+    node = node.parentElement
+  }
+  return null
+}
+
 const placeMenu = () => {
   const el = fieldEl.value
   if (!el) return
   const rect = el.getBoundingClientRect()
-  const scrollport = el.closest<HTMLElement>('.modal__panel')
-  const top = scrollport ? scrollport.getBoundingClientRect().top : 0
-  const bottom = scrollport
-    ? scrollport.getBoundingClientRect().bottom
-    : window.innerHeight
-  const below = bottom - rect.bottom
-  const above = rect.top - top
+  const clip = clipAncestor(el)
+  const bounds = clip ? clip.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  // Rooms are measured against the scrollport that actually clips the menu,
+  // not the modal panel — the body's own overflow hides anything past it.
+  const below = bounds.bottom - rect.bottom - MENU_GAP
+  const above = rect.top - bounds.top - MENU_GAP
   menuUp.value = below < MENU_MIN_SPACE && above > below
+  const room = menuUp.value ? above : below
+  // Never force a floor larger than the room: an 88px menu in a 40px gap would
+  // spill past the clip edge again. Stay fitted and scrollable instead.
+  menuMaxHeight.value = Math.max(
+    0,
+    Math.round(Math.min(MENU_MAX_HEIGHT, window.innerHeight * 0.5, room)),
+  )
+}
+
+const onViewportChange = () => {
+  if (panelVisible.value) placeMenu()
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -352,6 +380,15 @@ const statusMessage = computed(() => {
 
 onBeforeUnmount(() => {
   cancelPending()
+  window.removeEventListener('resize', onViewportChange)
+  document.removeEventListener('scroll', onViewportChange, true)
+})
+
+onMounted(() => {
+  // The modal body scrolls and the window resizes: both move the input inside
+  // its scrollport, so the menu has to re-decide where it fits.
+  window.addEventListener('resize', onViewportChange)
+  document.addEventListener('scroll', onViewportChange, true)
 })
 </script>
 
@@ -403,6 +440,7 @@ onBeforeUnmount(() => {
   z-index: 10;
   max-height: min(280px, 50vh);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-field);
@@ -427,8 +465,8 @@ onBeforeUnmount(() => {
   gap: 6px;
   margin: 0;
   padding: 8px 9px;
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--text-muted);
 }
 .series-menu__state .series-field__spinner {
@@ -518,6 +556,18 @@ onBeforeUnmount(() => {
 @keyframes series-spin-inline {
   to {
     transform: rotate(360deg);
+  }
+}
+/* Touch: the field and every suggestion row clear 44px so the list is usable
+   inside the upload / edit modals on a phone. */
+@media (hover: none) {
+  .series-field__input {
+    height: 44px;
+  }
+  .series-opt {
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px 10px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

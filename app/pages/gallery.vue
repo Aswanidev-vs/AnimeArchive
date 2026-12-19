@@ -34,7 +34,21 @@
       />
     </div>
 
+    <div v-if="failed" class="state-panel">
+      <EmptyState
+        tone="error"
+        title="Couldn't load the gallery"
+        description="The archive API did not answer. Your cuts are still there — try again in a moment."
+      >
+        <button type="button" class="btn btn--sm" @click="refetch()">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </div>
+
     <GalleryGrid
+      v-else
       :items="items"
       :loading="loading"
       :mode="viewMode"
@@ -65,16 +79,27 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { Trash2 } from '@lucide/vue'
+import { RefreshCw, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import { queryKeys, useAnimeQuery } from '~/services/api/queries'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
+import EmptyState from '~/components/gallery/EmptyState.vue'
 
-const { items, loading, viewMode, selected, filters, toggleSelect, clearSelection, toggleFavourite } =
-  useGallery()
+const {
+  items,
+  loading,
+  isError: failed,
+  refetch,
+  viewMode,
+  selected,
+  filters,
+  toggleSelect,
+  clearSelection,
+  toggleFavourite,
+} = useGallery()
 const queryClient = useQueryClient()
 const { data: animeData } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
@@ -141,17 +166,26 @@ const runBulkDelete = async () => {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .selection {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
+  min-width: 0;
 }
 .selection__count {
   font-family: var(--font-mono);
   font-size: 11px;
   color: var(--text-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (hover: none) {
+  .selection .btn {
+    height: 44px;
+  }
 }
 .gallery__error {
   padding: 10px 14px;
@@ -162,5 +196,9 @@ const runBulkDelete = async () => {
   color: var(--danger);
   font-size: 12px;
   line-height: 17px;
+}
+.state-panel {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
 }
 </style>

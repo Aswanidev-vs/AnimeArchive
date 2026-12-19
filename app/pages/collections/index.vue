@@ -13,19 +13,49 @@
       </template>
     </PageHeader>
 
-    <div class="col-grid">
-      <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
-        <template #actions>
-          <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
-            <Pencil :size="14" />
-            Edit
-          </button>
-          <button class="btn btn--sm btn--ghost btn--danger" @click="askDelete(c)">
-            <Trash2 :size="14" />
-            Delete
-          </button>
-        </template>
-      </CollectionCard>
+    <div v-if="collectionsPending" class="grid-shell">
+      <div class="col-grid">
+        <LoadingSkeleton v-for="i in 6" :key="i" aspect-ratio="3 / 2" />
+      </div>
+    </div>
+    <div v-else-if="collectionsFailed" class="state-panel">
+      <EmptyState
+        tone="error"
+        title="Couldn’t load collections"
+        description="The archive API did not answer. Your shelves are still there — try again in a moment."
+      >
+        <button type="button" class="btn btn--sm" @click="refetch()">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </div>
+    <div v-else-if="collections.length" class="grid-shell">
+      <div class="col-grid">
+        <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
+          <template #actions>
+            <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
+              <Pencil :size="14" />
+              Edit
+            </button>
+            <button class="btn btn--sm btn--ghost btn--danger" @click="askDelete(c)">
+              <Trash2 :size="14" />
+              Delete
+            </button>
+          </template>
+        </CollectionCard>
+      </div>
+    </div>
+    <div v-else class="state-panel">
+      <EmptyState
+        title="No shelves yet"
+        description="Group cuts by mood, arc or rewatch — a collection is just a named shelf."
+      >
+        <button type="button" class="btn btn--primary btn--sm" @click="openCreate">
+          <Plus :size="14" />
+          New collection
+        </button>
+      </EmptyState>
     </div>
 
     <AppModal :open="showCreate" kicker="Collection" title="New collection" @close="closeCreate">
@@ -120,7 +150,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Plus, Pencil, Trash2 } from '@lucide/vue'
+import { Plus, Pencil, Trash2, RefreshCw } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -129,9 +159,16 @@ import {
   useCollectionsQuery,
 } from '~/services/api/queries'
 import type { Collection, CollectionUpdateInput } from '~/services/api/types'
+import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
+import EmptyState from '~/components/gallery/EmptyState.vue'
 
 const queryClient = useQueryClient()
-const { data: collectionsData } = useCollectionsQuery()
+const {
+  data: collectionsData,
+  isPending: collectionsPending,
+  isError: collectionsFailed,
+  refetch,
+} = useCollectionsQuery()
 const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const showCreate = ref(false)
 const newName = ref('')
@@ -243,10 +280,36 @@ const confirmDelete = async () => {
 </script>
 
 <style scoped>
+/* Same content-driven tiers as the home collection grid: 1 column under 420px,
+   2 from 420, 3 from 560, 4 from 1000 — so the column count never changes at the
+   768 or 1024 shell boundaries. */
+.grid-shell {
+  container-type: inline-size;
+}
 .col-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@container (min-width: 420px) {
+  .col-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 560px) {
+  .col-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px 20px;
+  }
+}
+@container (min-width: 1000px) {
+  .col-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+.state-panel {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-panel);
 }
 .form-row {
   display: flex;

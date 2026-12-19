@@ -15,6 +15,10 @@ body {
 
 html {
   background: var(--bg);
+  /* Reserve the scrollbar gutter: an overlay locks page scrolling, and the page
+     must not shift sideways when the scrollbar disappears. */
+  scrollbar-gutter: stable;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -24,6 +28,8 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   line-height: 1.5;
+  /* Long slugs, paths and titles break instead of forcing a scrollbar. */
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   transition:
@@ -221,6 +227,11 @@ img {
     box-shadow var(--dur-1) var(--ease);
 }
 
+.field::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
 .field:hover {
   border-color: var(--line-strong);
 }
@@ -231,10 +242,27 @@ img {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
+.field:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.field:disabled:hover {
+  border-color: var(--line);
+}
+
 textarea.field {
   height: auto;
   padding: 10px 12px;
   resize: vertical;
+}
+
+/* Touch: every control clears the 44px target without changing desktop density. */
+@media (hover: none) {
+  .btn,
+  .field {
+    min-height: 44px;
+  }
 }
 
 /* Small primitives */
@@ -259,9 +287,11 @@ textarea.field {
 }
 
 .tag {
+  max-width: 100%;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .tag::before {
@@ -280,6 +310,13 @@ textarea.field {
   padding-bottom: 20px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 24px;
+}
+
+/* The lead and the actions share one row when both fit; below that the lead
+   takes a full row of its own so the actions wrap under it, not over it. */
+.page-head__lead {
+  min-width: 0;
+  flex: 1 1 240px;
 }
 
 .page-kicker {
@@ -306,12 +343,28 @@ textarea.field {
   font-size: 13px;
   margin-top: 6px;
   max-width: 62ch;
+  overflow-wrap: anywhere;
 }
 
 .page-actions {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+/* Mobile shell: one column, so the header tightens rather than wrapping oddly. */
+@media (max-width: 767px) {
+  .page-head {
+    align-items: flex-start;
+    gap: 16px;
+    padding-bottom: 16px;
+    margin-bottom: 20px;
+  }
+  .page-title {
+    font-size: 28px;
+  }
 }
 
 /* Section header */
@@ -375,6 +428,27 @@ textarea.field {
   overflow: hidden;
 }
 
+/* Overlay scroll lock, counted by the DOM rather than by the components: with
+   two overlays open (palette over a dialog, drawer over a dialog, edit modal
+   over the viewer), closing the one on top must not unlock scrolling behind
+   the one that is still on screen. */
+html:has(body.is-locked),
+html:has(.modal),
+html:has(.search),
+html:has(.drawer-backdrop),
+html:has(.viewer) {
+  overflow: hidden;
+}
+
+/* The shell reserves a scrollbar gutter so locking scroll never shifts the
+   page; full-screen overlays must still cover that gutter edge. */
+.search,
+.modal,
+.drawer-backdrop,
+.viewer {
+  width: 100vw;
+}
+
 /* Loading shimmer is a live state, so it may move: slow and quiet */
 @keyframes shimmer {
   0% {
@@ -409,6 +483,11 @@ textarea.field {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+  /* Stop the gradient rather than parking it mid-sweep. */
+  .shimmer {
+    animation: none !important;
+    background-position: 0 0 !important;
   }
 }
 

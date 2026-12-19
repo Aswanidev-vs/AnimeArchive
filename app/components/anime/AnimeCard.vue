@@ -122,12 +122,17 @@ const coverUrl = computed(() => props.anime.coverUrl || fallbackCover.value)
 }
 .series__counts {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   margin-top: 4px;
   font-family: var(--font-mono);
   font-size: 11px;
   line-height: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+/* Two counts plus a long title must never widen the card. */
+.series__counts span {
+  white-space: nowrap;
 }
 </style>

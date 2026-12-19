@@ -113,6 +113,9 @@ const openSearch = () => {
   border-color: var(--line-strong);
   color: var(--text-2);
 }
+.search-trigger:active {
+  background: var(--raised);
+}
 .search-trigger__label {
   flex: 1;
   text-align: left;
@@ -126,6 +129,8 @@ const openSearch = () => {
   align-items: center;
   gap: 8px;
   margin-left: auto;
+  /* The search field absorbs every squeeze; the controls never compress. */
+  flex-shrink: 0;
 }
 .avatars {
   display: flex;

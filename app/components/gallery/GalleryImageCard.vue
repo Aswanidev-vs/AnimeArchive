@@ -32,7 +32,7 @@
         <Heart :size="14" :fill="item.favourite ? 'currentColor' : 'none'" />
       </button>
 
-      <label class="plate__select" @click.stop>
+      <label v-if="selectable" class="plate__select" @click.stop>
         <input
           type="checkbox"
           :checked="selected"
@@ -73,11 +73,15 @@ import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
-const props = defineProps<{
-  item: Screenshot
-  selected: boolean
-  mode?: 'masonry' | 'grid' | 'compact'
-}>()
+const props = withDefaults(
+  defineProps<{
+    item: Screenshot
+    selected: boolean
+    mode?: 'masonry' | 'grid' | 'compact'
+    selectable?: boolean
+  }>(),
+  { selectable: true },
+)
 
 const emit = defineEmits<{
   open: [id: string]
@@ -127,6 +131,11 @@ const frameStyle = computed(() => {
   border: none;
   background: none;
   cursor: zoom-in;
+}
+/* The frame clips, so an outside ring on the plate would be invisible. */
+.plate__hit:focus-visible {
+  outline-offset: -3px;
+  border-radius: calc(var(--radius-plate) - 1px);
 }
 .plate__img {
   width: 100%;
@@ -329,6 +338,7 @@ const frameStyle = computed(() => {
   line-height: 17px;
   color: var(--text-2);
   overflow: hidden;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -338,6 +348,12 @@ const frameStyle = computed(() => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 2px;
+  min-width: 0;
+}
+/* A caption-free tag can be one long token; it must not push the card wide. */
+.plate__tags .tag {
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .plate__foot {
   display: flex;
@@ -354,6 +370,9 @@ const frameStyle = computed(() => {
   white-space: nowrap;
 }
 
+/* Touch: both controls are always shown at a real tap size. On a 135px phone
+   plate the caption overlay owns the bottom edge, so the select box takes the
+   top-left corner and the slug steps aside rather than being covered. */
 @media (hover: none) {
   .plate__fav,
   .plate__select {
@@ -365,8 +384,21 @@ const frameStyle = computed(() => {
     height: 44px;
   }
   .plate__select {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
+  }
+  .plate__select input {
+    width: 16px;
+    height: 16px;
+  }
+  .plate--masonry .plate__select,
+  .plate--compact .plate__select {
+    top: 8px;
+    bottom: auto;
+  }
+  .plate--masonry .plate__code,
+  .plate--compact .plate__code {
+    display: none;
   }
 }
 </style>

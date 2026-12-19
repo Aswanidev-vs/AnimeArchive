@@ -4,42 +4,97 @@
       <template #actions>
         <label class="search-field">
           <Search :size="14" />
-          <input v-model="q" class="search-field__input" placeholder="Search series" aria-label="Search series" />
+          <input
+            v-model="q"
+            class="search-field__input"
+            placeholder="Search series"
+            aria-label="Search series"
+            autocomplete="off"
+            spellcheck="false"
+          />
         </label>
       </template>
     </PageHeader>
 
-    <div v-if="animePending" class="anime-grid">
-      <LoadingSkeleton v-for="i in 8" :key="i" aspect-ratio="2 / 3" />
+    <div v-if="animePending" class="grid-shell">
+      <div class="anime-grid">
+        <LoadingSkeleton v-for="i in 8" :key="i" aspect-ratio="2 / 3" />
+      </div>
     </div>
-    <div v-else-if="filtered.length" class="anime-grid">
-      <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
+    <div v-else-if="animeFailed" class="empty">
+      <EmptyState
+        tone="error"
+        title="Couldn’t load the library"
+        description="The archive API did not answer. Every board is still safe — try again in a moment."
+      >
+        <button type="button" class="btn btn--sm" @click="refetch()">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </div>
+    <div v-else-if="filtered.length" class="grid-shell">
+      <div class="anime-grid">
+        <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
+      </div>
     </div>
     <div v-else class="empty">
-      <EmptyState title="No series match" :description="`Nothing in the index for “${q}”.`" />
+      <EmptyState
+        v-if="q.trim()"
+        title="No series match"
+        :description="`Nothing in the index for “${q.trim()}”.`"
+      >
+        <button type="button" class="btn btn--sm" @click="q = ''">Clear search</button>
+      </EmptyState>
+      <EmptyState
+        v-else
+        title="No series boards yet"
+        description="Upload a screenshot and its series board is created for you."
+      >
+        <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+      </EmptyState>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { Search } from '@lucide/vue'
+import { Search, RefreshCw } from '@lucide/vue'
 import { useAnimeQuery } from '~/services/api/queries'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
+import EmptyState from '~/components/gallery/EmptyState.vue'
 
-const { data: animeData, isPending: animePending } = useAnimeQuery()
+const { data: animeData, isPending: animePending, isError: animeFailed, refetch } = useAnimeQuery()
 const list = computed(() => animeData.value ?? [])
 const q = ref('')
 const filtered = computed(() =>
-  list.value.filter((a) => a.title.toLowerCase().includes(q.value.toLowerCase())),
+  list.value.filter((a) => a.title.toLowerCase().includes(q.value.trim().toLowerCase())),
 )
 </script>
 
 <style scoped>
+/* The grid measures its own column instead of guessing from the viewport: the
+   rail and page gutters shift with the shell, so a viewport breakpoint lands
+   mid-band and flips columns on a one-pixel nudge. Tiers match GalleryGrid:
+   2 columns, 3 from 560px, 4 from 1000px. */
+.grid-shell {
+  container-type: inline-size;
+}
 .anime-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 24px 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 12px;
+}
+@container (min-width: 560px) {
+  .anime-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px 20px;
+  }
+}
+@container (min-width: 1000px) {
+  .anime-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .search-field {
   display: flex;
@@ -48,6 +103,7 @@ const filtered = computed(() =>
   height: 40px;
   padding: 0 12px;
   min-width: 220px;
+  max-width: 100%;
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
   background: var(--surface);
@@ -70,11 +126,12 @@ const filtered = computed(() =>
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
 }
-@media (max-width: 767px) {
-  .anime-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 12px;
+@media (hover: none) {
+  .search-field {
+    height: 44px;
   }
+}
+@media (max-width: 767px) {
   .search-field {
     width: 100%;
     min-width: 0;

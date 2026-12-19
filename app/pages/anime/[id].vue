@@ -1,5 +1,9 @@
 <template>
   <div v-if="anime" class="detail">
+    <NuxtLink to="/anime" class="back-link">
+      <ArrowLeft :size="15" />
+      Anime library
+    </NuxtLink>
     <div class="detail__hero">
       <div class="detail__cover">
         <img v-if="anime.coverUrl" :src="anime.coverUrl" :alt="anime.title" />
@@ -21,7 +25,7 @@
       </div>
     </div>
 
-    <div class="reels">
+    <div v-if="episodes.length" class="reels">
       <span class="reels__label">Reels</span>
       <div class="reels__list" role="group" aria-label="Filter by episode">
         <button class="reel" type="button" :class="{ 'is-on': !activeEpisode }" :aria-pressed="!activeEpisode" @click="activeEpisode = null">
@@ -51,8 +55,10 @@
       :items="filteredShots"
       :loading="loading"
       mode="masonry"
-      :selected="new Set()"
+      :selected="emptySelection"
+      :selectable="false"
       @open="openViewer"
+      @toggle-favourite="handleFav"
     />
     <ImageViewer
       v-if="viewerOpen"
@@ -60,6 +66,19 @@
       :start-id="viewerStart"
       @close="viewerOpen = false"
     />
+  </div>
+
+  <div v-else-if="animeFailed" class="missing">
+    <EmptyState
+      tone="error"
+      title="Couldn’t load this series"
+      description="The archive API did not answer, so the board could not be read."
+    >
+      <button type="button" class="btn btn--sm" @click="retry()">
+        <RefreshCw :size="14" />
+        Try again
+      </button>
+    </EmptyState>
   </div>
 
   <div v-else-if="!loading" class="missing">
@@ -76,29 +95,41 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Heart, Images } from '@lucide/vue'
+import { useQueryClient } from '@tanstack/vue-query'
+import { ArrowLeft, Heart, Images, RefreshCw } from '@lucide/vue'
+import { api } from '~/services/api/client'
 import {
+  queryKeys,
   useAnimeDetailQuery,
   useEpisodesQuery,
   useScreenshotsQuery,
 } from '~/services/api/queries'
 import type { Anime, Screenshot, Episode } from '~/services/api/types'
 import { animeNo } from '~/utils/catalog'
+import EmptyState from '~/components/gallery/EmptyState.vue'
 
 const route = useRoute()
+const queryClient = useQueryClient()
 const animeId = computed(() => String(route.params.id))
-const { data: animeData, isPending: animePending } = useAnimeDetailQuery(animeId)
+const {
+  data: animeData,
+  isPending: animePending,
+  isError: animeError,
+  refetch: refetchAnime,
+} = useAnimeDetailQuery(animeId)
 const { data: episodesData } = useEpisodesQuery(animeId)
-const { data: shotsData, isPending: shotsPending } = useScreenshotsQuery(
+const { data: shotsData, isPending: shotsPending, refetch: refetchShots } = useScreenshotsQuery(
   computed(() => ({ animeId: animeId.value })),
 )
 const anime = computed<Anime | null>(() => animeData.value ?? null)
+const animeFailed = animeError
 const episodes = computed<Episode[]>(() => episodesData.value ?? [])
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
 const loading = computed(() => animePending.value || shotsPending.value)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
+const emptySelection = new Set<string>()
 
 const filteredShots = computed(() =>
   activeEpisode.value ? shots.value.filter((s) => s.episodeId === activeEpisode.value) : shots.value,
@@ -106,6 +137,13 @@ const filteredShots = computed(() =>
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
+}
+const retry = async () => {
+  await Promise.all([refetchAnime(), refetchShots()])
+}
+const handleFav = async (id: string) => {
+  await api.toggleFavourite(id)
+  await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
 </script>
 
@@ -115,16 +153,40 @@ const openViewer = (id: string) => {
   flex-direction: column;
   gap: 24px;
 }
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-left: -6px;
+  padding: 6px;
+  border-radius: var(--r-2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  transition:
+    color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease);
+}
+.back-link:hover {
+  color: var(--accent);
+  background: var(--elevated);
+}
+/* The cover and the lead share a row for as long as the lead can hold a 300px
+   text column, so the half-screen column (~520–912px) still reads as a hero
+   instead of a 160px stub above a wall of text. */
 .detail__hero {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 28px;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--line);
 }
 .detail__cover {
   position: relative;
+  flex: 0 0 auto;
+  width: clamp(140px, 26%, 200px);
   border: 1px solid var(--line);
   border-radius: var(--radius-plate);
   overflow: hidden;
@@ -148,6 +210,7 @@ const openViewer = (id: string) => {
   left: 8px;
 }
 .detail__lead {
+  flex: 1 1 300px;
   min-width: 0;
 }
 .detail__alt {
@@ -155,6 +218,7 @@ const openViewer = (id: string) => {
   font-weight: 500;
   color: var(--text-muted);
   margin-top: 4px;
+  overflow-wrap: anywhere;
 }
 .detail__desc {
   color: var(--text-2);
@@ -162,6 +226,7 @@ const openViewer = (id: string) => {
   line-height: 22px;
   max-width: 60ch;
   margin-top: 12px;
+  overflow-wrap: anywhere;
 }
 .detail__stats {
   display: flex;
@@ -234,19 +299,35 @@ const openViewer = (id: string) => {
 .reel.is-on .reel__no {
   color: var(--accent);
 }
+/* Episode titles can be long; let a reel shrink rather than push the row out. */
+.reel__title {
+  min-width: 0;
+  max-width: 42vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (hover: none) {
+  .reel {
+    height: 44px;
+    padding: 0 14px;
+  }
+  .back-link {
+    min-height: 44px;
+  }
+}
 .missing,
 .detail-loading {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
 }
-/* Tablet: a 200px cover beside the lead leaves too narrow a text column. */
-@media (max-width: 1023px) {
+/* Phone shell: the lead can never sit beside the cover, so stack it. */
+@media (max-width: 767px) {
   .detail__hero {
-    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
   .detail__cover {
-    max-width: 160px;
+    width: 160px;
   }
 }
 </style>

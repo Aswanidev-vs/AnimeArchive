@@ -14,20 +14,3 @@
 <script setup lang="ts">
 defineProps<{ kicker?: string; title: string; description?: string }>()
 </script>
-
-<style scoped>
-.page-head__lead {
-  min-width: 0;
-}
-.page-actions {
-  flex-wrap: wrap;
-}
-@media (max-width: 767px) {
-  .page-head {
-    align-items: flex-start;
-  }
-  .page-title {
-    font-size: 28px;
-  }
-}
-</style>
