@@ -75,8 +75,9 @@ const filtered = computed(() =>
 <style scoped>
 /* The grid measures its own column instead of guessing from the viewport: the
    rail and page gutters shift with the shell, so a viewport breakpoint lands
-   mid-band and flips columns on a one-pixel nudge. Tiers match GalleryGrid:
-   2 columns, 3 from 560px, 4 from 1000px. */
+   mid-band and flips columns on a one-pixel nudge. Phones hold two columns;
+   from 560px the grid fills with compact poster tracks (~170–230px wide) so
+   wide windows get more cards instead of four oversized ones. */
 .grid-shell {
   container-type: inline-size;
 }
@@ -87,13 +88,8 @@ const filtered = computed(() =>
 }
 @container (min-width: 560px) {
   .anime-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
     gap: 24px 20px;
-  }
-}
-@container (min-width: 1000px) {
-  .anime-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 .search-field {
