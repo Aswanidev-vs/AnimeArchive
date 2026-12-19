@@ -9,31 +9,40 @@ const RAIL_BREAKPOINT = 1024
 let followAttached = false
 
 export function useSidebar() {
-  const collapsed = useState<boolean>('aa-sidebar-state', () => false)
+  // The persisted desktop preference. '1' means the user wants the rail.
+  const pref = useState<boolean>('aa-sidebar-pref', () => false)
+  // Viewport is too narrow for an expanded rail: the shell is a half-screen
+  // window snapped to the side, a tablet, or a portrait phone.
+  const narrow = useState<boolean>('aa-sidebar-narrow', () => false)
+  // A toggle made while narrow is a session-only override of the forced rail;
+  // crossing the breakpoint drops it in favour of the stored preference.
+  const override = useState<boolean | null>('aa-sidebar-override', () => null)
+
+  const collapsed = computed(() => (narrow.value ? (override.value ?? true) : pref.value))
 
   const init = () => {
     if (!import.meta.client) return
     const rail = window.matchMedia(`(max-width: ${RAIL_BREAKPOINT - 1}px)`)
     const stored = localStorage.getItem(STORAGE_KEY)
-    if (stored === '1' || stored === '0') {
-      collapsed.value = stored === '1'
-      return
-    }
-    collapsed.value = rail.matches
-    // No saved choice yet: keep following the viewport, so rotating a tablet or
-    // dragging a window across the breakpoint does not strand the rail open.
-    if (!followAttached) {
-      followAttached = true
-      rail.addEventListener('change', (event) => {
-        if (localStorage.getItem(STORAGE_KEY) !== null) return
-        collapsed.value = event.matches
-      })
-    }
+    pref.value = stored === '1'
+    narrow.value = rail.matches
+    if (followAttached) return
+    followAttached = true
+    // Always following the viewport: snapping a window to half screen has to
+    // collapse the rail, and snapping it back has to restore the saved choice.
+    rail.addEventListener('change', (event) => {
+      narrow.value = event.matches
+      override.value = null
+    })
   }
 
   const toggle = () => {
-    collapsed.value = !collapsed.value
-    if (import.meta.client) localStorage.setItem(STORAGE_KEY, collapsed.value ? '1' : '0')
+    if (narrow.value) {
+      override.value = !collapsed.value
+      return
+    }
+    pref.value = !pref.value
+    if (import.meta.client) localStorage.setItem(STORAGE_KEY, pref.value ? '1' : '0')
   }
 
   return { collapsed, init, toggle }

@@ -55,13 +55,15 @@
     </section>
 
     <!-- Tally cards -->
-    <div class="stats">
-      <article v-for="s in statItems" :key="s.label" class="stat">
-        <span class="stat__icon"><component :is="s.icon" :size="18" /></span>
-        <span class="stat__value">{{ String(s.value).padStart(2, '0') }}</span>
-        <span class="stat__label">{{ s.label }}</span>
-        <span class="stat__note">{{ s.note }}</span>
-      </article>
+    <div class="stats-shell">
+      <div class="stats">
+        <article v-for="s in statItems" :key="s.label" class="stat">
+          <span class="stat__icon"><component :is="s.icon" :size="18" /></span>
+          <span class="stat__value">{{ String(s.value).padStart(2, '0') }}</span>
+          <span class="stat__label">{{ s.label }}</span>
+          <span class="stat__note">{{ s.note }}</span>
+        </article>
+      </div>
     </div>
 
     <!-- Latest cuts with working pill filters -->
@@ -456,10 +458,21 @@ onUnmounted(() => {
 }
 
 /* Stat cards */
+/* The sidebar (72px rail or 208px rail) means the viewport says nothing about
+   how much room the tally row really has, so the card count follows the
+   container: four tiles only once each one clears ~180px. */
+.stats-shell {
+  container-type: inline-size;
+}
 .stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
+}
+@container (min-width: 700px) {
+  .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .stat {
   display: grid;
@@ -502,6 +515,20 @@ onUnmounted(() => {
   line-height: 15px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
+}
+/* Four tiles on a half-screen window are ~170px wide: tighten the gutter and
+   the icon so labels and notes keep a workable text column. */
+@container (min-width: 700px) and (max-width: 880px) {
+  .stat {
+    grid-template-columns: 32px minmax(0, 1fr);
+    column-gap: 10px;
+    padding: 14px 12px;
+  }
+  .stat__icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
 }
 
 /* Filter pills */
@@ -596,20 +623,16 @@ onUnmounted(() => {
 }
 .series-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  /* auto-fit: at most four boards, so empty tracks must not leave a gap. */
+  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
   gap: 16px;
 }
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
 }
 
-@media (max-width: 900px) {
-  .stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @media (max-width: 767px) {
   .home {
     gap: 22px;

@@ -286,7 +286,11 @@ const confirmDelete = async () => {
   border-radius: var(--radius-panel);
 }
 @media (max-width: 1023px) {
+  /* Inside the rail shell the content column runs 616–871px; a 240px track held
+     three columns back until the very end of the band, leaving 900px at two
+     oversized 366px cards while 1023px showed three 280px ones. */
   .col-grid {
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     gap: 20px 16px;
   }
 }

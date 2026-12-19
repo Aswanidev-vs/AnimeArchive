@@ -802,6 +802,10 @@ onUnmounted(() => {
 .viewer__stage {
   position: relative;
   display: grid;
+  /* Definite tracks: with an auto row the image's max-height:100% resolved
+     against a content-sized area and the picture overflowed the stage. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   min-height: 0;
   padding: 24px 64px;
@@ -821,6 +825,7 @@ onUnmounted(() => {
   justify-content: center;
   gap: 10px;
   width: min(420px, 80%);
+  max-height: 100%;
   aspect-ratio: 4 / 3;
   color: var(--booth-muted);
   text-align: center;
@@ -1196,12 +1201,36 @@ onUnmounted(() => {
 @media (max-width: 1023px) {
   .viewer {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 40vh;
+    /* 180px floor: a short window must not squeeze the panel into a sliver. */
+    grid-template-rows: minmax(0, 1fr) minmax(180px, 40vh);
   }
   .panel {
     border-left: none;
     border-top: 1px solid var(--line);
     padding: 16px;
+  }
+}
+/* Half-screen desktop windows: the stacked panel is wide but only ~40vh tall,
+   so its sections sit in two columns and the actions stay one short scroll
+   away instead of three. Phones keep the single column. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .panel {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    align-items: start;
+    gap: 12px 20px;
+  }
+  .panel__head,
+  .panel__title-row,
+  .panel__series {
+    grid-column: 1 / -1;
+  }
+  .panel__danger {
+    margin-top: 0;
+  }
+  .panel__notes {
+    line-height: 20px;
   }
 }
 @media (max-width: 767px) {
@@ -1261,6 +1290,47 @@ onUnmounted(() => {
   }
   .edit-form .tags-input {
     min-height: 44px;
+  }
+}
+
+/* Half-height half-screen windows (e.g. 900×450): the fixed chrome is the
+   difference between a readable stage and a sliver, so it thins out. */
+@media (max-width: 1023px) and (max-height: 620px) {
+  .viewer {
+    grid-template-rows: minmax(0, 1fr) minmax(160px, 40vh);
+  }
+  .viewer__main {
+    grid-template-rows: 44px minmax(0, 1fr) 44px;
+  }
+  .viewer__bar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .viewer__stage {
+    padding: 10px 56px;
+  }
+  .panel {
+    gap: 10px 18px;
+    padding: 12px 16px;
+  }
+  .panel__title {
+    font-size: 20px;
+    line-height: 24px;
+  }
+  .panel__notes {
+    font-size: 13px;
+    line-height: 19px;
+    padding: 6px 0 6px 12px;
+  }
+  .combo-trigger {
+    height: 36px;
+  }
+}
+/* Two-pane at 1024–1199: a little less side padding buys the image real area
+   while the nav arrows still clear it. */
+@media (min-width: 1024px) and (max-width: 1199px) {
+  .viewer__stage {
+    padding: 20px 56px;
   }
 }
 

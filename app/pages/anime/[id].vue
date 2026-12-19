@@ -172,16 +172,21 @@ const handleFav = async (id: string) => {
   color: var(--accent);
   background: var(--elevated);
 }
+/* The cover and the lead share a row for as long as the lead can hold a 300px
+   text column, so the half-screen column (~520–912px) still reads as a hero
+   instead of a 160px stub above a wall of text. */
 .detail__hero {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 28px;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 28px;
   padding-bottom: 24px;
   border-bottom: 1px solid var(--line);
 }
 .detail__cover {
   position: relative;
+  flex: 0 0 auto;
+  width: clamp(140px, 26%, 200px);
   border: 1px solid var(--line);
   border-radius: var(--radius-plate);
   overflow: hidden;
@@ -205,6 +210,7 @@ const handleFav = async (id: string) => {
   left: 8px;
 }
 .detail__lead {
+  flex: 1 1 300px;
   min-width: 0;
 }
 .detail__alt {
@@ -315,14 +321,13 @@ const handleFav = async (id: string) => {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
 }
-/* Tablet: a 200px cover beside the lead leaves too narrow a text column. */
-@media (max-width: 1023px) {
+/* Phone shell: the lead can never sit beside the cover, so stack it. */
+@media (max-width: 767px) {
   .detail__hero {
-    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
   }
   .detail__cover {
-    max-width: 160px;
+    width: 160px;
   }
 }
 </style>

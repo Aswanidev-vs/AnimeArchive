@@ -1382,8 +1382,10 @@ const disconnectGoogle = async () => {
   }
 }
 /* The rail plus 28px gutters leaves ~250px per column at tablet widths, so the
-   two-column grid only earns its place once the content column is wide. */
-@media (max-width: 1023px) {
+   two-column grid only earns its place from 900px up: there the rail shell
+   holds 748px of content, which is 366px per card — wide enough for the
+   Account and Appearance cards to sit side by side as they do on desktop. */
+@media (max-width: 899px) {
   .settings__grid {
     grid-template-columns: minmax(0, 1fr);
   }

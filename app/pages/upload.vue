@@ -601,6 +601,10 @@ const startUpload = async () => {
 }
 .up-preview {
   display: grid;
+  /* Definite tracks so a portrait cut's max-height resolves against the box
+     instead of an auto row sized by the image itself. */
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   place-items: center;
   aspect-ratio: 4 / 3;
   overflow: hidden;

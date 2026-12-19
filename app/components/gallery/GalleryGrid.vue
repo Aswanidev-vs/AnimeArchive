@@ -88,13 +88,19 @@ const emit = defineEmits<{
 
 const root = ref<HTMLElement | null>(null)
 const columnCount = ref(3)
+const gaps = ref({ row: 20, col: 16 })
 let observer: ResizeObserver | null = null
 
 // Measured against the grid itself (not the viewport): the sidebar and the
 // page gutters eat most of a tablet screen, so viewport breakpoints lie.
+// Three columns only once each plate clears ~215px — below that the overlay
+// caption is all ellipsis and the row reads as a contact sheet.
+const COMPACT_BELOW = 680
 const measure = () => {
   const width = root.value?.clientWidth || window.innerWidth
-  columnCount.value = width < 560 ? 2 : 3
+  columnCount.value = width < COMPACT_BELOW ? 2 : 3
+  // Gutters follow the plate size too, so a two-column row does not sit tight.
+  gaps.value = width < 420 ? { row: 16, col: 12 } : { row: 20, col: 16 }
 }
 
 onMounted(() => {
@@ -131,7 +137,13 @@ const gridClass = computed(() =>
   props.mode === 'masonry' ? 'masonry' : props.mode === 'compact' ? 'grid-compact' : 'grid-uniform',
 )
 const gridStyle = computed(() =>
-  props.mode === 'masonry' ? { '--cols': columnCount.value } : undefined,
+  props.mode === 'masonry'
+    ? {
+        '--cols': columnCount.value,
+        '--gap-row': `${gaps.value.row}px`,
+        '--gap-col': `${gaps.value.col}px`,
+      }
+    : undefined,
 )
 </script>
 
@@ -139,13 +151,13 @@ const gridStyle = computed(() =>
 .masonry {
   display: grid;
   grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
-  gap: 20px 16px;
+  gap: var(--gap-row, 20px) var(--gap-col, 16px);
   align-items: start;
 }
 .masonry__col {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--gap-row, 20px);
   min-width: 0;
 }
 .grid-uniform {
@@ -155,7 +167,9 @@ const gridStyle = computed(() =>
 }
 .grid-compact {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  /* 176px keeps a strip plate wide enough for its caption overlay; the old
+     160px floor gave five 161px slivers on a half-screen window. */
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
   gap: 16px;
 }
 .empty-wrap {
@@ -163,12 +177,6 @@ const gridStyle = computed(() =>
   border-radius: var(--radius-panel);
 }
 @media (max-width: 767px) {
-  .masonry {
-    gap: 16px 12px;
-  }
-  .masonry__col {
-    gap: 16px;
-  }
   .grid-uniform {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;

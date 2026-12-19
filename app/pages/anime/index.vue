@@ -69,9 +69,12 @@ const filtered = computed(() =>
 </script>
 
 <style scoped>
+/* 190px: below that a 2:3 board's title and counts start to wrap, and a 180px
+   track let the rail shelf fall to five skinny columns at 1150 before four
+   roomy ones at 1100. */
 .anime-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 24px 20px;
 }
 .search-field {
