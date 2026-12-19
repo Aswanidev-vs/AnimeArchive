@@ -39,7 +39,7 @@
     </div>
   </div>
 
-  <div v-else :class="gridClass">
+  <div v-else ref="root" :class="gridClass" :style="gridStyle">
     <GalleryImageCard
       v-for="item in items"
       :key="item.id"

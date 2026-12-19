@@ -15,7 +15,7 @@
 
   <Teleport to="body">
     <Transition name="drawer">
-      <div v-if="open" class="drawer-backdrop" @click="close">
+      <div v-if="open" class="drawer-backdrop" @click.self="close">
         <aside
           ref="drawerEl"
           class="drawer"
