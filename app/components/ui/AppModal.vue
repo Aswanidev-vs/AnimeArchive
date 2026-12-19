@@ -57,10 +57,13 @@ const trapTab = (e: KeyboardEvent) => {
   if (!nodes?.length) return
   const first = nodes[0]!
   const last = nodes[nodes.length - 1]!
-  if (e.shiftKey && document.activeElement === first) {
+  const active = document.activeElement
+  // The panel itself can hold focus (nothing to type into): it counts as the
+  // start of the trap, or Shift+Tab would slip out behind the dialog.
+  if (e.shiftKey && (active === first || active === panel.value)) {
     e.preventDefault()
     last.focus()
-  } else if (!e.shiftKey && document.activeElement === last) {
+  } else if (!e.shiftKey && active === last) {
     e.preventDefault()
     first.focus()
   }

@@ -32,36 +32,37 @@
             <kbd class="kbd">Esc</kbd>
           </div>
 
-          <div
-            id="search-listbox"
-            class="search__results"
-            role="listbox"
-            aria-label="Results"
-            :aria-busy="loading"
-          >
-            <button
-              v-for="(r, i) in results"
-              :id="`search-option-${i}`"
-              :key="r.type + r.id"
-              type="button"
-              class="result"
-              role="option"
-              tabindex="-1"
-              :aria-selected="i === active"
-              :class="{ 'is-active': i === active }"
-              @mouseenter="active = i"
-              @click="go(r)"
+          <div class="search__results">
+            <div
+              id="search-listbox"
+              role="listbox"
+              aria-label="Results"
+              :aria-busy="loading"
             >
-              <img v-if="r.thumbUrl" :src="r.thumbUrl" alt="" class="result__thumb" />
-              <span v-else class="result__thumb result__thumb--icon"><Film :size="14" /></span>
-              <span class="result__body">
-                <span class="result__title">{{ r.title }}</span>
-                <span class="result__sub">
-                  {{ r.type }}<template v-if="r.subtitle"> · {{ r.subtitle }}</template>
+              <button
+                v-for="(r, i) in results"
+                :id="`search-option-${i}`"
+                :key="r.type + r.id"
+                type="button"
+                class="result"
+                role="option"
+                tabindex="-1"
+                :aria-selected="i === active"
+                :class="{ 'is-active': i === active }"
+                @mouseenter="active = i"
+                @click="go(r)"
+              >
+                <img v-if="r.thumbUrl" :src="r.thumbUrl" alt="" class="result__thumb" />
+                <span v-else class="result__thumb result__thumb--icon"><Film :size="14" /></span>
+                <span class="result__body">
+                  <span class="result__title">{{ r.title }}</span>
+                  <span class="result__sub">
+                    {{ r.type }}<template v-if="r.subtitle"> · {{ r.subtitle }}</template>
+                  </span>
                 </span>
-              </span>
-              <span class="result__code">{{ code(r) }}</span>
-            </button>
+                <span class="result__code">{{ code(r) }}</span>
+              </button>
+            </div>
 
             <p v-if="loading" class="search__empty" role="status">Searching…</p>
             <p v-else-if="error" class="search__empty search__empty--error" role="status">
@@ -156,9 +157,17 @@ const go = (r: SearchResult) => {
 const move = (delta: number) => {
   if (!results.value.length) return
   active.value = (active.value + delta + results.value.length) % results.value.length
+  // Keep the highlighted row inside the scrolling list, so the visible row and
+  // the announced active descendant never disagree.
+  void nextTick(() => {
+    document
+      .getElementById(`search-option-${active.value}`)
+      ?.scrollIntoView({ block: 'nearest' })
+  })
 }
 
 const choose = () => {
+  if (loading.value) return
   const r = results.value[active.value]
   if (r) go(r)
 }
@@ -179,6 +188,9 @@ watch(q, (value) => {
     loading.value = false
     return
   }
+  // Never leave the previous query's rows actionable under "Searching…": a tap
+  // or Enter would open a result for the text that was just replaced.
+  results.value = []
   loading.value = true
   debounce = setTimeout(async () => {
     try {

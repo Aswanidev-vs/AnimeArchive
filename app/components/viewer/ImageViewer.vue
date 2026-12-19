@@ -1255,7 +1255,8 @@ onUnmounted(() => {
     height: 44px;
   }
 }
-/* Touch: every control in the booth and the sheet clears 44px. */
+/* Touch: every control in the booth and the sheet clears 44px; the in-capsule
+   tag remove keeps a 24px minimum so the capsules stay compact. */
 @media (hover: none) {
   .viewer__close,
   .viewer__nav,
@@ -1290,6 +1291,10 @@ onUnmounted(() => {
   }
   .edit-form .tags-input {
     min-height: 44px;
+  }
+  .tag-capsule__x {
+    width: 24px;
+    height: 24px;
   }
 }
 

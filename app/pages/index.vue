@@ -595,7 +595,7 @@ onUnmounted(() => {
   color: var(--accent-ink);
 }
 .pill.is-active .pill__count {
-  color: rgba(255, 255, 255, 0.78);
+  color: var(--accent-ink);
 }
 @media (hover: none) {
   .pill {

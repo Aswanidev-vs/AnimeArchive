@@ -866,7 +866,8 @@ const startUpload = async () => {
   }
 }
 /* Touch: the queue is edited on a phone, so every control in the modal and on
-   the page clears 44px. Scoped to this page's own elements — the modal is
+   the page clears 44px; the in-capsule tag remove keeps a 24px minimum so the
+   capsules stay compact. Scoped to this page's own elements — the modal is
    teleported, so these rules cannot hang off the .upload root. */
 @media (hover: none) {
   .btn {

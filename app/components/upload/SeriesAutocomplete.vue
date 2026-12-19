@@ -33,7 +33,7 @@
       v-if="panelVisible"
       class="series-menu"
       :class="{ 'series-menu--up': menuUp }"
-      :style="menuMaxHeight ? { maxHeight: `${menuMaxHeight}px` } : undefined"
+      :style="menuMaxHeight !== null ? { maxHeight: `${menuMaxHeight}px` } : undefined"
     >
       <ul
         v-if="results.length"
@@ -124,7 +124,6 @@ const MENU_MIN_SPACE = 200
 // hung below the input near the bottom of the form — flip it above instead.
 const MENU_MAX_HEIGHT = 280
 const MENU_GAP = 4
-const MENU_FLOOR = 88
 
 const clipAncestor = (el: HTMLElement): HTMLElement | null => {
   let node = el.parentElement
@@ -148,9 +147,11 @@ const placeMenu = () => {
   const above = rect.top - bounds.top - MENU_GAP
   menuUp.value = below < MENU_MIN_SPACE && above > below
   const room = menuUp.value ? above : below
+  // Never force a floor larger than the room: an 88px menu in a 40px gap would
+  // spill past the clip edge again. Stay fitted and scrollable instead.
   menuMaxHeight.value = Math.max(
-    MENU_FLOOR,
-    Math.min(MENU_MAX_HEIGHT, window.innerHeight * 0.5, room),
+    0,
+    Math.round(Math.min(MENU_MAX_HEIGHT, window.innerHeight * 0.5, room)),
   )
 }
 

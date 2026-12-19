@@ -22,7 +22,7 @@
           role="dialog"
           aria-modal="true"
           aria-label="Menu"
-          @click="close"
+          @click="onDrawerClick"
         >
           <button ref="closeBtn" class="drawer__close" type="button" aria-label="Close menu" @click="close">
             <X :size="16" />
@@ -60,6 +60,13 @@ const openSearch = () => {
 
 const close = () => {
   open.value = false
+}
+
+// Only a navigation link dismisses the drawer on tap: a tap on labels or the
+// storage card must leave it open. Route changes close it from the watcher.
+const onDrawerClick = (event: MouseEvent) => {
+  const target = event.target instanceof Element ? event.target : null
+  if (target?.closest('a[href]')) close()
 }
 
 const FOCUSABLE =

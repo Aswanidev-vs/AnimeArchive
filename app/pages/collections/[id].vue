@@ -30,8 +30,20 @@
         </template>
       </PageHeader>
 
+      <div v-if="shotsFailed" class="empty-shelf">
+        <EmptyState
+          tone="error"
+          title="Couldn’t load these cuts"
+          description="The archive API did not answer, so this shelf’s cuts could not be read."
+        >
+          <button type="button" class="btn btn--sm" @click="refetchShots()">
+            <RefreshCw :size="14" />
+            Try again
+          </button>
+        </EmptyState>
+      </div>
       <GalleryGrid
-        v-if="shots.length || loading"
+        v-else-if="shots.length || loading"
         :items="shots"
         :loading="loading"
         mode="masonry"
@@ -157,7 +169,12 @@ const {
   isError: collectionFailed,
   refetch,
 } = useCollectionQuery(collectionId)
-const { data: shotsData, isPending: shotsPending } = useScreenshotsQuery({ collectionId })
+const {
+  data: shotsData,
+  isPending: shotsPending,
+  isError: shotsFailed,
+  refetch: refetchShots,
+} = useScreenshotsQuery({ collectionId })
 const collection = computed<Collection | null>(() => collectionData.value ?? null)
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
 const loading = computed(() => collectionPending.value || shotsPending.value)
