@@ -13,8 +13,10 @@
       </template>
     </PageHeader>
 
-    <div v-if="collectionsPending" class="col-grid">
-      <LoadingSkeleton v-for="i in 6" :key="i" aspect-ratio="3 / 2" />
+    <div v-if="collectionsPending" class="grid-shell">
+      <div class="col-grid">
+        <LoadingSkeleton v-for="i in 6" :key="i" aspect-ratio="3 / 2" />
+      </div>
     </div>
     <div v-else-if="collectionsFailed" class="state-panel">
       <EmptyState
@@ -28,19 +30,21 @@
         </button>
       </EmptyState>
     </div>
-    <div v-else-if="collections.length" class="col-grid">
-      <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
-        <template #actions>
-          <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
-            <Pencil :size="14" />
-            Edit
-          </button>
-          <button class="btn btn--sm btn--ghost btn--danger" @click="askDelete(c)">
-            <Trash2 :size="14" />
-            Delete
-          </button>
-        </template>
-      </CollectionCard>
+    <div v-else-if="collections.length" class="grid-shell">
+      <div class="col-grid">
+        <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
+          <template #actions>
+            <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
+              <Pencil :size="14" />
+              Edit
+            </button>
+            <button class="btn btn--sm btn--ghost btn--danger" @click="askDelete(c)">
+              <Trash2 :size="14" />
+              Delete
+            </button>
+          </template>
+        </CollectionCard>
+      </div>
     </div>
     <div v-else class="state-panel">
       <EmptyState
@@ -276,29 +280,36 @@ const confirmDelete = async () => {
 </script>
 
 <style scoped>
+/* Same content-driven tiers as the home collection grid: 1 column under 420px,
+   2 from 420, 3 from 560, 4 from 1000 — so the column count never changes at the
+   768 or 1024 shell boundaries. */
+.grid-shell {
+  container-type: inline-size;
+}
 .col-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@container (min-width: 420px) {
+  .col-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 560px) {
+  .col-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px 20px;
+  }
+}
+@container (min-width: 1000px) {
+  .col-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .state-panel {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
-}
-@media (max-width: 1023px) {
-  /* Inside the rail shell the content column runs 616–871px; a 240px track held
-     three columns back until the very end of the band, leaving 900px at two
-     oversized 366px cards while 1023px showed three 280px ones. */
-  .col-grid {
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 20px 16px;
-  }
-}
-@media (max-width: 767px) {
-  .col-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 16px;
-  }
 }
 .form-row {
   display: flex;

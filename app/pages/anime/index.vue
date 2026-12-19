@@ -16,8 +16,10 @@
       </template>
     </PageHeader>
 
-    <div v-if="animePending" class="anime-grid">
-      <LoadingSkeleton v-for="i in 8" :key="i" aspect-ratio="2 / 3" />
+    <div v-if="animePending" class="grid-shell">
+      <div class="anime-grid">
+        <LoadingSkeleton v-for="i in 8" :key="i" aspect-ratio="2 / 3" />
+      </div>
     </div>
     <div v-else-if="animeFailed" class="empty">
       <EmptyState
@@ -31,8 +33,10 @@
         </button>
       </EmptyState>
     </div>
-    <div v-else-if="filtered.length" class="anime-grid">
-      <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
+    <div v-else-if="filtered.length" class="grid-shell">
+      <div class="anime-grid">
+        <AnimeCard v-for="a in filtered" :key="a.id" :anime="a" />
+      </div>
     </div>
     <div v-else class="empty">
       <EmptyState
@@ -69,13 +73,28 @@ const filtered = computed(() =>
 </script>
 
 <style scoped>
-/* 190px: below that a 2:3 board's title and counts start to wrap, and a 180px
-   track let the rail shelf fall to five skinny columns at 1150 before four
-   roomy ones at 1100. */
+/* The grid measures its own column instead of guessing from the viewport: the
+   rail and page gutters shift with the shell, so a viewport breakpoint lands
+   mid-band and flips columns on a one-pixel nudge. Tiers match GalleryGrid:
+   2 columns, 3 from 560px, 4 from 1000px. */
+.grid-shell {
+  container-type: inline-size;
+}
 .anime-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 24px 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 12px;
+}
+@container (min-width: 560px) {
+  .anime-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 24px 20px;
+  }
+}
+@container (min-width: 1000px) {
+  .anime-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .search-field {
   display: flex;
@@ -113,10 +132,6 @@ const filtered = computed(() =>
   }
 }
 @media (max-width: 767px) {
-  .anime-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px 12px;
-  }
   .search-field {
     width: 100%;
     min-width: 0;

@@ -93,12 +93,17 @@ let observer: ResizeObserver | null = null
 
 // Measured against the grid itself (not the viewport): the sidebar and the
 // page gutters eat most of a tablet screen, so viewport breakpoints lie.
-// Three columns only once each plate clears ~215px — below that the overlay
-// caption is all ellipsis and the row reads as a contact sheet.
-const COMPACT_BELOW = 680
+// The thresholds sit clear of the shell's own jumps so a one-pixel nudge never
+// changes the column count: the rail band spans 632–943px and the expanded
+// shell starts at 776px, so 600 and 1000 both sit outside the overlap and the
+// counts hold across the 768 and 1080 boundaries. Four columns only once the
+// content clears 1000px, so wide windows get fuller plates instead of three
+// stretched ones.
+const COLS_3_FROM = 600
+const COLS_4_FROM = 1000
 const measure = () => {
   const width = root.value?.clientWidth || window.innerWidth
-  columnCount.value = width < COMPACT_BELOW ? 2 : 3
+  columnCount.value = width < COLS_3_FROM ? 2 : width < COLS_4_FROM ? 3 : 4
   // Gutters follow the plate size too, so a two-column row does not sit tight.
   gaps.value = width < 420 ? { row: 16, col: 12 } : { row: 20, col: 16 }
 }
@@ -136,15 +141,11 @@ const columns = computed(() => {
 const gridClass = computed(() =>
   props.mode === 'masonry' ? 'masonry' : props.mode === 'compact' ? 'grid-compact' : 'grid-uniform',
 )
-const gridStyle = computed(() =>
-  props.mode === 'masonry'
-    ? {
-        '--cols': columnCount.value,
-        '--gap-row': `${gaps.value.row}px`,
-        '--gap-col': `${gaps.value.col}px`,
-      }
-    : undefined,
-)
+const gridStyle = computed(() => ({
+  '--cols': columnCount.value,
+  '--gap-row': `${gaps.value.row}px`,
+  '--gap-col': `${gaps.value.col}px`,
+}))
 </script>
 
 <style scoped>
@@ -162,29 +163,17 @@ const gridStyle = computed(() =>
 }
 .grid-uniform {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  gap: var(--gap-row, 20px) var(--gap-col, 16px);
 }
 .grid-compact {
   display: grid;
-  /* 176px keeps a strip plate wide enough for its caption overlay; the old
-     160px floor gave five 161px slivers on a half-screen window. */
-  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  gap: var(--gap-col, 16px);
 }
 .empty-wrap {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
-}
-@media (max-width: 767px) {
-  .grid-uniform {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .grid-compact {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
 }
 /* Grid cards carry a title, tags and counts under the frame, so a 140px
    column would ellipsise all of it. One column until the text has room. */

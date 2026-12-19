@@ -132,9 +132,11 @@ const reload = () => window.location.reload()
 }
 
 /* Tablet: the 208px rail plus 28px gutters leaves too little for content. */
-@media (min-width: 768px) and (max-width: 1023px) {
+/* Tight gutters until the sidebar expands at 1080: the page keeps the width the
+   1023 rail had, so crossing 1024 does not pull the content in. */
+@media (min-width: 768px) and (max-width: 1079px) {
   .app-window__page {
-    padding: 24px 20px 48px;
+    padding: 24px 12px 48px;
   }
 }
 

@@ -130,8 +130,10 @@
         <h2 class="section-title">Series boards</h2>
         <NuxtLink to="/anime" class="section-link">Browse library <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div v-if="favAnime.length" class="series-grid">
-        <AnimeCard v-for="a in favAnime" :key="a.id" :anime="a" />
+      <div v-if="favAnime.length" class="grid-shell">
+        <div class="series-grid">
+          <AnimeCard v-for="a in favAnime" :key="a.id" :anime="a" />
+        </div>
       </div>
       <p v-else class="block__note">
         No series starred yet —
@@ -145,8 +147,10 @@
         <h2 class="section-title">Collections</h2>
         <NuxtLink to="/collections" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
-      <div v-if="recentCollections.length" class="collection-grid">
-        <CollectionCard v-for="c in recentCollections" :key="c.id" :collection="c" />
+      <div v-if="recentCollections.length" class="grid-shell">
+        <div class="collection-grid">
+          <CollectionCard v-for="c in recentCollections" :key="c.id" :collection="c" />
+        </div>
       </div>
       <p v-else class="block__note">
         No shelves yet —
@@ -458,9 +462,9 @@ onUnmounted(() => {
 }
 
 /* Stat cards */
-/* The sidebar (72px rail or 208px rail) means the viewport says nothing about
-   how much room the tally row really has, so the card count follows the
-   container: four tiles only once each one clears ~180px. */
+/* The tally row follows the measured column, not the viewport: four tiles only
+   once each clears ~220px, which keeps the rail band at two roomy rows instead
+   of squeezing four narrow ones. */
 .stats-shell {
   container-type: inline-size;
 }
@@ -469,7 +473,7 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-@container (min-width: 700px) {
+@container (min-width: 1000px) {
   .stats {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
@@ -515,20 +519,6 @@ onUnmounted(() => {
   line-height: 15px;
   color: var(--text-muted);
   overflow-wrap: anywhere;
-}
-/* Four tiles on a half-screen window are ~170px wide: tighten the gutter and
-   the icon so labels and notes keep a workable text column. */
-@container (min-width: 700px) and (max-width: 880px) {
-  .stat {
-    grid-template-columns: 32px minmax(0, 1fr);
-    column-gap: 10px;
-    padding: 14px 12px;
-  }
-  .stat__icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
-  }
 }
 
 /* Filter pills */
@@ -621,16 +611,38 @@ onUnmounted(() => {
   border: 1px dashed var(--line);
   border-radius: var(--radius-panel);
 }
-.series-grid {
-  display: grid;
-  /* auto-fit: at most four boards, so empty tracks must not leave a gap. */
-  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
-  gap: 16px;
+/* The grids measure their own column, not the viewport: the rail changes how
+   much room a page gets, so the tiers match GalleryGrid (1 under 420px, 2 from
+   420, 3 from 560, 4 from 1000) and never change count at the 768 or 1024
+   shell boundaries. */
+.grid-shell {
+  container-type: inline-size;
 }
+.series-grid,
 .collection-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+}
+@container (min-width: 420px) {
+  .series-grid,
+  .collection-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+@container (min-width: 560px) {
+  .series-grid,
+  .collection-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+@container (min-width: 1000px) {
+  .series-grid,
+  .collection-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 767px) {
@@ -655,13 +667,6 @@ onUnmounted(() => {
   }
   .stat__value {
     font-size: 22px;
-  }
-  .series-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
-  }
-  .collection-grid {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

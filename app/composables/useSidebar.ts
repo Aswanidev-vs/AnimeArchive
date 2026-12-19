@@ -2,7 +2,10 @@
 // collapse together, or the rail squeezes while the column stays wide.
 const STORAGE_KEY = 'aa-sidebar-collapsed'
 // Below this width the 208px rail leaves too little room for page content.
-const RAIL_BREAKPOINT = 1024
+const RAIL_COLLAPSE_BELOW = 1024
+// Expanding again waits for a little extra width: the dead band stops a window
+// dragged a pixel across the breakpoint from flickering rail ↔ full sidebar.
+const RAIL_EXPAND_FROM = 1080
 
 // The resize listener is global, so it is attached once even though several
 // components call init().
@@ -22,16 +25,19 @@ export function useSidebar() {
 
   const init = () => {
     if (!import.meta.client) return
-    const rail = window.matchMedia(`(max-width: ${RAIL_BREAKPOINT - 1}px)`)
     const stored = localStorage.getItem(STORAGE_KEY)
     pref.value = stored === '1'
-    narrow.value = rail.matches
+    narrow.value = window.innerWidth < RAIL_COLLAPSE_BELOW
     if (followAttached) return
     followAttached = true
-    // Always following the viewport: snapping a window to half screen has to
-    // collapse the rail, and snapping it back has to restore the saved choice.
-    rail.addEventListener('change', (event) => {
-      narrow.value = event.matches
+    // Hysteresis: collapse below the lower bound, expand only past the upper
+    // one, and hold the current state across the dead band between them.
+    window.addEventListener('resize', () => {
+      const width = window.innerWidth
+      const next =
+        width < RAIL_COLLAPSE_BELOW ? true : width >= RAIL_EXPAND_FROM ? false : narrow.value
+      if (next === narrow.value) return
+      narrow.value = next
       override.value = null
     })
   }
