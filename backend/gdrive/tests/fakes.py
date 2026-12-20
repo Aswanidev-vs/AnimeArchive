@@ -870,6 +870,9 @@ class GDriveTestCase(APITestCase):
     # -- flow / API helpers ------------------------------------------------- #
 
     def login_state(self, user):
+        # The login response sets the signed browser-nonce cookie on
+        # self.client's jar; a callback from this same client presents it,
+        # while a fresh/separate client simulates a different browser.
         self.client.force_authenticate(user=user)
         response = self.client.get(LOGIN_URL)
         self.assertEqual(response.status_code, 200, response_payload(response))

@@ -21,6 +21,7 @@ from urllib.parse import urlencode, urlparse
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm
+from django.core import signing
 from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -55,6 +56,24 @@ from googleapiclient.errors import HttpError
 
 
 ALLOWED_IMAGE_MIME_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}
+
+OAUTH_BROWSER_NONCE_COOKIE = 'aa_google_oauth_nonce'
+_OAUTH_BROWSER_NONCE_SALT = 'gdrive.oauth-browser'
+_OAUTH_BROWSER_NONCE_MAX_AGE = 1800
+
+
+def _browser_nonce_from_request(request):
+    """Unsign the browser-nonce cookie; missing/tampered/expired yields None."""
+    raw = request.COOKIES.get(OAUTH_BROWSER_NONCE_COOKIE) or ''
+    if not raw:
+        return None
+    try:
+        value = signing.loads(
+            raw, salt=_OAUTH_BROWSER_NONCE_SALT, max_age=_OAUTH_BROWSER_NONCE_MAX_AGE
+        )
+    except signing.BadSignature:
+        return None
+    return value if isinstance(value, str) and value else None
 
 
 def _get_gallery_screenshot(user, file_id):
@@ -376,10 +395,22 @@ class GoogleLoginView(APIView):
 
     def get(self, request):
         try:
-            url, _state = services.authorization_url_for_user(request.user)
+            url, _state, browser_nonce = services.authorization_url_for_user(request.user)
         except HttpError as exc:
             raise map_http_error(exc)
-        return Response({'authorization_url': url})
+        response = Response({'authorization_url': url})
+        # Bind the flow to this browser: only its hash is stored server-side,
+        # and the callback must present this signed cookie to complete.
+        response.set_cookie(
+            OAUTH_BROWSER_NONCE_COOKIE,
+            signing.dumps(browser_nonce, salt=_OAUTH_BROWSER_NONCE_SALT),
+            max_age=_OAUTH_BROWSER_NONCE_MAX_AGE,
+            path='/api/auth/google/',
+            httponly=True,
+            samesite='Lax',
+            secure=request.is_secure(),
+        )
+        return response
 
 
 class GoogleCallbackView(APIView):
@@ -388,7 +419,9 @@ class GoogleCallbackView(APIView):
     Deliberately unauthenticated: Google redirects the browser to the
     registered redirect URI, which may be a different host than the one
     the session cookie was issued for. The single-use state token (minted
-    only for signed-in users, thirty-minute expiry) identifies the user.
+    only for signed-in users, thirty-minute expiry) identifies the user,
+    and the signed browser-nonce cookie set at login must also be present
+    and match that state row — a leaked state alone completes nothing.
 
     The flow started as a full-page navigation (`window.location.href = url`),
     so a browser arriving here must be sent onward to the app — landing on a
@@ -401,12 +434,17 @@ class GoogleCallbackView(APIView):
     def get(self, request):
         browser = 'text/html' in (request.headers.get('Accept') or '')
 
+        browser_nonce = _browser_nonce_from_request(request)
+
         # A declined or failed consent comes back as ?error=… with no code.
         # The flow is over either way, so consume its state here — otherwise
         # the cancelled attempt stays replayable by a later callback.
         error = request.query_params.get('error')
         if error:
-            services.discard_oauth_state(request.query_params.get('state') or '')
+            services.discard_oauth_state(
+                request.query_params.get('state') or '',
+                browser_nonce=browser_nonce,
+            )
             if error == 'access_denied':
                 return self._failed(browser, GoogleAPIError(
                     code='GOOGLE_ACCESS_DENIED',
@@ -425,7 +463,9 @@ class GoogleCallbackView(APIView):
             return self._failed(browser, InvalidOAuthState())
 
         try:
-            connection = services.exchange_code(code, state)
+            connection = services.exchange_code(
+                code, state, browser_nonce=browser_nonce
+            )
         except HttpError as exc:
             mapped = map_http_error(exc)
             return self._failed(browser, mapped)
