@@ -139,6 +139,8 @@ import {
   orderedGroupKeys,
   sizeBucket,
   stamp,
+  timecodeBucket,
+  timecodeSeconds,
   type SortDir,
 } from '~/utils/explorer'
 import EmptyState from '~/components/gallery/EmptyState.vue'
@@ -173,7 +175,7 @@ const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
 const emptySelection = new Set<string>()
 
-type SortField = 'name' | 'title' | 'modified' | 'created' | 'type' | 'size' | 'by' | 'tags'
+type SortField = 'name' | 'title' | 'modified' | 'created' | 'timecode' | 'size' | 'by' | 'tags'
 type GroupField = 'none' | SortField
 
 const SORT_FIELDS: { value: SortField; label: string }[] = [
@@ -181,7 +183,7 @@ const SORT_FIELDS: { value: SortField; label: string }[] = [
   { value: 'title', label: 'Title' },
   { value: 'modified', label: 'Date modified' },
   { value: 'created', label: 'Date created' },
-  { value: 'type', label: 'Type' },
+  { value: 'timecode', label: 'Timecode' },
   { value: 'size', label: 'Size' },
   { value: 'by', label: 'By' },
   { value: 'tags', label: 'Tags' },
@@ -194,14 +196,10 @@ const sortField = ref<SortField>('created')
 const sortDir = ref<SortDir>('desc')
 const groupBy = ref<GroupField>('none')
 
-const cutTypeLabel = (shot: Screenshot) => {
-  const mime = (shot.mimeType || '').toLowerCase()
-  if (!mime) return 'Unknown'
-  const [kind, sub] = mime.split('/')
-  return kind === 'image' && sub ? `${sub.toUpperCase()} image` : mime
-}
 const cutBy = (shot: Screenshot) => shot.uploadedByName || shot.uploadedBy || ''
 const cutTags = (shot: Screenshot) => (shot.tags ?? []).join(', ')
+
+const cutTimecode = (shot: Screenshot) => timecodeSeconds(shot.timecode) ?? -1
 
 // Every slug starts with "CUT-", so an initial-letter bucket would put the whole
 // series in one "C" group. Bucket Name by cut-number range instead.
@@ -221,8 +219,8 @@ const compareField = (a: Screenshot, b: Screenshot, field: SortField): number =>
       return stamp(a.updatedAt) - stamp(b.updatedAt)
     case 'created':
       return stamp(a.uploadedAt) - stamp(b.uploadedAt)
-    case 'type':
-      return collator.compare(cutTypeLabel(a), cutTypeLabel(b))
+    case 'timecode':
+      return cutTimecode(a) - cutTimecode(b)
     case 'size':
       return (a.fileSize ?? 0) - (b.fileSize ?? 0)
     case 'by':
@@ -247,9 +245,10 @@ const filteredShots = computed(() => {
 type ShotGroup = { key: string; items: Screenshot[] }
 
 // Explorer-style grouping: groups follow the sort direction, titles bucket by
-// initial letter, dates by relative window, sizes by range, and multi-valued
-// Tags put a cut under every tag it carries (Untagged when it has none). Group
-// order is canonical ascending from each bucket table and flips for descending.
+// initial letter, dates by relative window, sizes by range, timecodes by
+// five-minute block, names by cut-number range, and multi-valued Tags put a
+// cut under every tag it carries (Untagged when it has none). Group order is
+// canonical ascending from each bucket table and flips for descending.
 const groupedShots = computed<ShotGroup[]>(() => {
   const rows = filteredShots.value
   const field = groupBy.value
@@ -264,7 +263,7 @@ const groupedShots = computed<ShotGroup[]>(() => {
     if (field === 'created') add(dateBucket(shot.uploadedAt), shot)
     else if (field === 'modified') add(dateBucket(shot.updatedAt), shot)
     else if (field === 'size') add(sizeBucket(shot.fileSize), shot)
-    else if (field === 'type') add(cutTypeLabel(shot), shot)
+    else if (field === 'timecode') add(timecodeBucket(shot.timecode), shot)
     else if (field === 'by') add(cutBy(shot) || 'Unknown', shot)
     else if (field === 'tags') {
       const tags = shot.tags?.length ? shot.tags : ['Untagged']
@@ -277,9 +276,11 @@ const groupedShots = computed<ShotGroup[]>(() => {
       ? 'date'
       : field === 'size'
         ? 'size'
-        : field === 'title'
-          ? 'alpha'
-          : 'value'
+        : field === 'timecode'
+          ? 'timecode'
+          : field === 'title'
+            ? 'alpha'
+            : 'value'
   return orderedGroupKeys(buckets, kind, sortDir.value).map((key) => ({
     key,
     items: buckets.get(key) ?? [],

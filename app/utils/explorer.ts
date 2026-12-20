@@ -62,18 +62,54 @@ export const alphaBucket = (text: string): string => {
   return /^[A-Z]$/.test(first) ? first : '#'
 }
 
+export const timecodeSeconds = (raw?: string | null): number | null => {
+  const text = (raw || '').trim()
+  if (!text) return null
+  const parts = text.split(':')
+  if (!parts.length || parts.length > 3) return null
+  let total = 0
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null
+    total = total * 60 + Number(part)
+  }
+  return total
+}
+
+const formatClock = (seconds: number): string => {
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const secs = seconds % 60
+  const mm = String(minutes).padStart(2, '0')
+  const ss = String(secs).padStart(2, '0')
+  return hours > 0 ? `${String(hours).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`
+}
+
+// The episode timestamp is free-form, so grouping walks it in five-minute
+// blocks: "00:00–04:59", "05:00–09:59", …
+const TIMECODE_BLOCK = 300
+export const timecodeBucket = (raw?: string | null): string => {
+  const seconds = timecodeSeconds(raw)
+  if (seconds === null) return 'No timecode'
+  const low = Math.floor(seconds / TIMECODE_BLOCK) * TIMECODE_BLOCK
+  return `${formatClock(low)}–${formatClock(low + TIMECODE_BLOCK - 1)}`
+}
+
 /* Canonical group order is ascending for every bucket kind (oldest date first,
    smallest size first, '#' before A–Z, values collated); a descending sort
    flips the whole group list, matching Windows Explorer. */
 export const orderedGroupKeys = (
   buckets: Map<string, unknown>,
-  kind: 'date' | 'size' | 'alpha' | 'value',
+  kind: 'date' | 'size' | 'alpha' | 'value' | 'timecode',
   dir: SortDir,
 ): string[] => {
   let order: string[]
   if (kind === 'date') order = [...DATE_BUCKETS].reverse().filter((key) => buckets.has(key))
   else if (kind === 'size') order = SIZE_BUCKETS.filter((key) => buckets.has(key))
-  else if (kind === 'alpha') {
+  else if (kind === 'timecode') {
+    const start = (key: string) =>
+      key === 'No timecode' ? -1 : (timecodeSeconds(key.split('–')[0]) ?? 0)
+    order = [...buckets.keys()].sort((a, b) => start(a) - start(b))
+  } else if (kind === 'alpha') {
     order = [...buckets.keys()].sort((a, b) => {
       if (a === '#') return -1
       if (b === '#') return 1
