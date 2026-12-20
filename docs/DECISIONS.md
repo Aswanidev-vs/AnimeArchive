@@ -265,3 +265,30 @@ the decisions themselves predate it.
   now the state the UI renders.
 - **Consequence:** a fresh clone needs `migrate` + `seed_archive` before the
   gallery has content; the Docker backend entrypoint does both.
+
+## 2026-12-20 — Admin stays hybrid: Django admin back-office + read-only in-app overview
+
+- **Decision:** Django admin (`/admin/`) stays the write surface for the
+  archive, storage and API-token models — the Drive bookkeeping models stay
+  read-only there — and the Nuxt app gains a single read-only Admin overview
+  page (`/admin`) backed by `GET /api/admin/overview/`: archive counts, storage
+  headroom, each member's Drive connection state, recent uploads, and Drive
+  sync / backup status only when rows exist. Missing bulk workflows (favourite,
+  tag) are added to the gallery selection bar rather than to a new panel. The
+  page deep-links into Django admin for edits.
+- **Alternatives:** a full admin section in the Nuxt app re-implementing CRUD
+  for every model; stock Django admin only; a third-party admin theme (Unfold /
+  django-admin-interface).
+- **Why:** both members are admins and day-to-day management already lives in the
+  archive UI (upload, metadata edits, collections, bulk delete, export/import,
+  tokens, wipe); Django admin already covers generic model CRUD, filters and
+  inlines for the ~19 registered models after #42, so rebuilding those forms in
+  the SPA would double maintenance for little gain, and an admin theme is purely
+  cosmetic. What the archive lacked was an at-a-glance overview and two bulk
+  actions — not more forms.
+- **Consequence:** two surfaces stay live (archive UI + Django admin), joined by
+  deep links from the overview page. Backup / sync cards stay hidden until a
+  worker creates rows. Deferred parts of #43 (collection visibility policy,
+  in-app series/episode CRUD, backup console, member management UI) are tracked
+  in #70 and revisited when a third role appears, `API_REQUIRE_AUTH=true` lands,
+  or the backup worker exists.

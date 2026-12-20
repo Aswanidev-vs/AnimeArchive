@@ -17,6 +17,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from archive import demo_data
+from archive.member_access import ensure_member_admin_group
 from archive.models import (
     Anime,
     Collection,
@@ -70,6 +71,9 @@ class Command(BaseCommand):
                 username=username,
                 defaults={'first_name': first_name, 'is_staff': True},
             )
+            if not user.is_staff:
+                user.is_staff = True
+                user.save(update_fields=['is_staff'])
             if not user.has_usable_password():
                 user.set_unusable_password()
             profile, _ = Profile.objects.update_or_create(
@@ -77,6 +81,9 @@ class Command(BaseCommand):
                 defaults={'public_id': public_id, 'role': role},
             )
             profiles[public_id] = profile
+        # The admin is the members' management surface: without model
+        # permissions every /admin/ page looks empty to them.
+        ensure_member_admin_group()
         return profiles
 
     def _seed_storage_account(self) -> StorageAccount:

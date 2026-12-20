@@ -24,6 +24,7 @@ export const queryKeys = {
   collection: (id: string) => ['collections', 'detail', id] as const,
   apiTokens: ['apiTokens'] as const,
   storage: ['storage'] as const,
+  adminOverview: ['adminOverview'] as const,
   session: ['session'] as const,
   google: ['google'] as const,
   googleStatus: ['google', 'status'] as const,
@@ -77,6 +78,10 @@ export function useApiTokensQuery(enabled: MaybeRefOrGetter<boolean> = true) {
 
 export function useStorageQuery() {
   return useQuery({ queryKey: queryKeys.storage, queryFn: () => api.getStorageInfo() })
+}
+
+export function useAdminOverviewQuery() {
+  return useQuery({ queryKey: queryKeys.adminOverview, queryFn: () => api.adminOverview() })
 }
 
 export function useSessionQuery() {

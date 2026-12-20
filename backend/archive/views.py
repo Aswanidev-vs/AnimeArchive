@@ -60,6 +60,26 @@ def image_queryset():
     ).prefetch_related('tags', 'locations__storage_account')
 
 
+def _clean_image_ids(raw_ids):
+    """Unique string ids from a non-empty list, preserving order; None if invalid."""
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return None
+    return list(dict.fromkeys(str(item) for item in raw_ids))
+
+
+def _split_existing_ids(wanted):
+    """Return `(existing_ids, missing_ids)` in the order the caller listed them."""
+    existing = {
+        str(pk)
+        for pk in Image.objects.filter(
+            pk__in=[item for item in wanted if item.isdigit()]
+        ).values_list('pk', flat=True)
+    }
+    found = [item for item in wanted if item in existing]
+    missing = [item for item in wanted if item not in existing]
+    return found, missing
+
+
 def anime_queryset():
     return Anime.objects.select_related('cover_image').annotate(
         annotated_screenshot_count=Count('images', distinct=True),
@@ -287,16 +307,15 @@ class ImageViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], url_path='bulk_delete')
     def bulk_delete(self, request):
         """`POST /api/screenshots/bulk_delete/` — delete a list of cuts."""
-        raw_ids = request.data.get('imageIds')
-        if not isinstance(raw_ids, list) or not raw_ids:
+        # Deduplicate while keeping order: the same cut listed twice must be
+        # processed (and reported) once, not deleted twice.
+        wanted = _clean_image_ids(request.data.get('imageIds'))
+        if wanted is None:
             return Response(
                 {'imageIds': 'Provide a non-empty list of screenshot ids.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Deduplicate while keeping order: the same cut listed twice must be
-        # processed (and reported) once, not deleted twice.
-        wanted = list(dict.fromkeys(str(item) for item in raw_ids))
         images = {str(image.pk): image
                   for image in image_queryset().filter(pk__in=[i for i in wanted if i.isdigit()])}
 
@@ -310,6 +329,95 @@ class ImageViewSet(viewsets.ModelViewSet):
                 'message': 'That cut no longer exists.',
             })
         return Response({'deleted': deleted, 'failed': failed})
+
+    @action(detail=False, methods=['post'], url_path='bulk_favourite')
+    def bulk_favourite(self, request):
+        """`POST /api/screenshots/bulk_favourite/` — star or unstar a list of cuts.
+
+        Favourite is a flag, not metadata: unlike a tag edit it does not bump
+        `updated_at` (matching the single `toggle_favourite` endpoint).
+        """
+        wanted = _clean_image_ids(request.data.get('imageIds'))
+        if wanted is None:
+            return Response(
+                {'imageIds': 'Provide a non-empty list of screenshot ids.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        favourite = request.data.get('favourite')
+        if not isinstance(favourite, bool):
+            return Response(
+                {'favourite': 'Provide true or false.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        updated, missing = _split_existing_ids(wanted)
+        Image.objects.filter(pk__in=[int(item) for item in updated]).update(
+            favourite=favourite
+        )
+        return Response({'updated': updated, 'missing': missing})
+
+    @action(detail=False, methods=['post'], url_path='bulk_tag')
+    def bulk_tag(self, request):
+        """`POST /api/screenshots/bulk_tag/` — add or remove tags on a list of cuts.
+
+        `mode` defaults to `"add"`. Tags are shared vocabulary: adding creates
+        unknown tag names, removing detaches the link but never deletes the
+        Tag row itself. A tag edit is metadata, so `updated_at` moves (matching
+        a single PATCH).
+        """
+        wanted = _clean_image_ids(request.data.get('imageIds'))
+        if wanted is None:
+            return Response(
+                {'imageIds': 'Provide a non-empty list of screenshot ids.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        raw_tags = request.data.get('tags')
+        if not isinstance(raw_tags, list):
+            return Response(
+                {'tags': 'Provide a list of tag names.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        names = list(dict.fromkeys(
+            str(name).strip() for name in raw_tags if str(name).strip()
+        ))
+        if not names:
+            return Response(
+                {'tags': 'Provide at least one tag name.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        too_long = next((name for name in names if len(name) > 100), None)
+        if too_long is not None:
+            return Response(
+                {'tags': f'Tag names must be at most 100 characters: {too_long}'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        mode = request.data.get('mode', 'add')
+        if mode not in {'add', 'remove'}:
+            return Response(
+                {'mode': 'Use "add" or "remove".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        updated, missing = _split_existing_ids(wanted)
+        images = list(Image.objects.filter(pk__in=[int(item) for item in updated]))
+        with transaction.atomic():
+            if mode == 'add':
+                tags = [Tag.objects.get_or_create(name=name)[0] for name in names]
+                for image in images:
+                    image.tags.add(*tags)
+            else:
+                tags = list(Tag.objects.filter(name__in=names))
+                for image in images:
+                    image.tags.remove(*tags)
+            Image.objects.filter(pk__in=[int(item) for item in updated]).update(
+                updated_at=timezone.now()
+            )
+        return Response({
+            'updated': updated,
+            'missing': missing,
+            'tags': names,
+            'mode': mode,
+        })
 
     @action(detail=False, methods=['post'], url_path='wipe')
     def wipe(self, request):
@@ -510,120 +618,122 @@ class SearchView(APIView):
         return Response(results[: self.RESULT_LIMIT])
 
 
-class StorageInfoView(APIView):
-    """`getStorageInfo()` — member Drive quotas and archive usage per account.
+def _drive_account(connection, accounts):
+    by_ref = f'gdrive-connection:{connection.pk}'
+    for account in accounts:
+        if account.provider == StorageAccount.GDRIVE and account.credentials_reference == by_ref:
+            return account
+    for account in accounts:
+        if account.provider == StorageAccount.GDRIVE and account.owner_id == connection.user_id:
+            return account
+    for account in accounts:
+        if (
+            account.provider == StorageAccount.GDRIVE
+            and connection.google_email
+            and account.account_label == connection.google_email
+        ):
+            return account
+    return None
+
+
+def storage_summary():
+    """Member Drive quotas and archive usage per account.
 
     When members have Google Drive connections, the storage card reflects the
     two member Drives (their combined Google quota, with archive bytes stored
     in each). The local archive disk is an internal fallback/cache and is only
     reported when no Drive connection exists yet.
+
+    Shared by `GET /api/storage/` and the admin overview endpoint.
     """
-
-    @staticmethod
-    def _drive_account(connection, accounts):
-        by_ref = f'gdrive-connection:{connection.pk}'
-        for account in accounts:
-            if account.provider == StorageAccount.GDRIVE and account.credentials_reference == by_ref:
-                return account
-        for account in accounts:
-            if account.provider == StorageAccount.GDRIVE and account.owner_id == connection.user_id:
-                return account
-        for account in accounts:
-            if (
-                account.provider == StorageAccount.GDRIVE
-                and connection.google_email
-                and account.account_label == connection.google_email
-            ):
-                return account
-        return None
-
-    def get(self, request):
-        used_by_account = dict(
-            ImageLocation.objects.values('storage_account_id')
-            .annotate(total=Sum('size_bytes'))
-            .values_list('storage_account_id', 'total')
-        )
-        connections = list(
-            GoogleDriveConnection.objects.filter(is_connected=True).order_by('id')
-        )
-        if connections:
-            accounts = list(
-                StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
-            )
-            volumes = []
-            total_bytes = 0
-            used_bytes = 0
-            for connection in connections:
-                account = self._drive_account(connection, accounts)
-                used = int(used_by_account.get(account.pk) or 0) if account else 0
-                snapshot = connection.storage_snapshots.order_by('-captured_at').first()
-                quota = 0
-                if snapshot is not None and snapshot.limit_bytes is not None:
-                    quota = int(snapshot.limit_bytes)
-                elif account is not None and account.quota_bytes is not None:
-                    quota = int(account.quota_bytes)
-                total_bytes += quota
-                used_bytes += used
-                volumes.append(
-                    {
-                        'name': connection.google_email
-                        or (account.account_label if account else 'Google Drive'),
-                        'usedBytes': used,
-                        'totalBytes': quota,
-                    }
-                )
-            return Response(
-                {
-                    'provider': 'Google Drive',
-                    'connected': any(c.is_connected for c in connections),
-                    'totalBytes': total_bytes,
-                    'usedBytes': used_bytes,
-                    'volumes': volumes,
-                }
-            )
-
+    used_by_account = dict(
+        ImageLocation.objects.values('storage_account_id')
+        .annotate(total=Sum('size_bytes'))
+        .values_list('storage_account_id', 'total')
+    )
+    connections = list(
+        GoogleDriveConnection.objects.filter(is_connected=True).order_by('id')
+    )
+    if connections:
         accounts = list(
-            StorageAccount.objects.exclude(provider=StorageAccount.GDRIVE)
-            .order_by('provider', 'account_label')
+            StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
         )
-        if not accounts:
-            return Response(
-                {
-                    'provider': 'Not connected',
-                    'connected': False,
-                    'totalBytes': 0,
-                    'usedBytes': 0,
-                    'volumes': [],
-                }
-            )
-
-        # One row per stored object: originals and thumbnails both occupy space.
         volumes = []
         total_bytes = 0
         used_bytes = 0
-        for account in accounts:
-            used = int(used_by_account.get(account.pk) or 0)
-            quota = int(account.quota_bytes or 0)
+        for connection in connections:
+            account = _drive_account(connection, accounts)
+            used = int(used_by_account.get(account.pk) or 0) if account else 0
+            snapshot = connection.storage_snapshots.order_by('-captured_at').first()
+            quota = 0
+            if snapshot is not None and snapshot.limit_bytes is not None:
+                quota = int(snapshot.limit_bytes)
+            elif account is not None and account.quota_bytes is not None:
+                quota = int(account.quota_bytes)
             total_bytes += quota
             used_bytes += used
             volumes.append(
                 {
-                    'name': account.account_label,
+                    'name': connection.google_email
+                    or (account.account_label if account else 'Google Drive'),
                     'usedBytes': used,
                     'totalBytes': quota,
                 }
             )
+        return {
+            'provider': 'Google Drive',
+            'connected': any(c.is_connected for c in connections),
+            'totalBytes': total_bytes,
+            'usedBytes': used_bytes,
+            'volumes': volumes,
+        }
 
-        primary = accounts[0]
-        return Response(
+    accounts = list(
+        StorageAccount.objects.exclude(provider=StorageAccount.GDRIVE)
+        .order_by('provider', 'account_label')
+    )
+    if not accounts:
+        return {
+            'provider': 'Not connected',
+            'connected': False,
+            'totalBytes': 0,
+            'usedBytes': 0,
+            'volumes': [],
+        }
+
+    # One row per stored object: originals and thumbnails both occupy space.
+    volumes = []
+    total_bytes = 0
+    used_bytes = 0
+    for account in accounts:
+        used = int(used_by_account.get(account.pk) or 0)
+        quota = int(account.quota_bytes or 0)
+        total_bytes += quota
+        used_bytes += used
+        volumes.append(
             {
-                'provider': primary.get_provider_display(),
-                'connected': any(a.connection_status == StorageAccount.CONNECTED for a in accounts),
-                'totalBytes': total_bytes,
-                'usedBytes': used_bytes,
-                'volumes': volumes,
+                'name': account.account_label,
+                'usedBytes': used,
+                'totalBytes': quota,
             }
         )
+
+    primary = accounts[0]
+    return {
+        'provider': primary.get_provider_display(),
+        'connected': any(a.connection_status == StorageAccount.CONNECTED for a in accounts),
+        'totalBytes': total_bytes,
+        'usedBytes': used_bytes,
+        'volumes': volumes,
+    }
+
+
+class StorageInfoView(APIView):
+    """`getStorageInfo()` — member Drive quotas and archive usage per account."""
+
+    def get(self, request):
+        return Response(storage_summary())
+
 
 class ArchiveExportView(APIView):
     """`GET /api/export/` � the archive's metadata as a downloadable JSON file.

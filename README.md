@@ -299,12 +299,17 @@ docker compose exec api python manage.py prune_empty_drive_folders
 
 - `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
   `POST /api/screenshots/<id>/toggle_favourite/`;
-  `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/wipe/`
+  `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/bulk_favourite/`,
+  `POST /api/screenshots/bulk_tag/`, `POST /api/screenshots/wipe/`
   (PATCH updates metadata: title, sceneTitle, characters, tags, notes,
   timecode, favourite, animeId/episodeId, or `seriesName` + `mediaType` +
   `season` + `episodeNumber` to move the cut to another series/episode; list
   filters: `animeId`, `episodeId`, `favourite`, `tag`, `collectionId`, `q`,
-  `limit`)
+  `limit`). Bulk actions take `imageIds`: `bulk_delete` removes the cuts (Drive
+  files included) and reports `failed`, `bulk_favourite` takes
+  `favourite: true|false`, `bulk_tag` takes `tags: [...]` plus
+  `mode: "add"|"remove"` (default `add`; removing detaches links, never deletes
+  the tags) — both return `updated` and `missing` ids.
 - `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
 - `GET /api/episodes/`, `GET /api/tags/`
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
@@ -314,6 +319,9 @@ docker compose exec api python manage.py prune_empty_drive_folders
   uploader's Drive under `ScreenshotLibrary/Collection Covers/` when connected
   and fall back to local disk only without a Drive connection)
 - `GET /api/search/?q=`, `GET /api/storage/`
+- `GET /api/admin/overview/` (read-only summary for the in-app Admin page:
+  counts, storage headroom, each member's Drive connection state, recent
+  uploads, and Drive sync / backup status only when rows exist — never tokens)
 - `GET /api/export/` (streamed metadata JSON), `POST /api/import/`
   (multipart `file` or raw JSON; metadata-only, idempotent, transactional)
 
