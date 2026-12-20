@@ -71,6 +71,21 @@
           <span class="shelf-link__count">{{ a.screenshotCount }}</span>
         </NuxtLink>
       </div>
+
+      <div class="nav-group">
+        <p v-if="!isCollapsed" class="nav-label">Admin</p>
+        <NuxtLink
+          to="/admin"
+          class="nav-link"
+          :class="{ 'is-active': isActive('/admin') }"
+          :aria-current="isActive('/admin') ? 'page' : undefined"
+          :aria-label="isCollapsed ? 'Admin overview' : undefined"
+          :title="isCollapsed ? 'Admin overview' : undefined"
+        >
+          <ShieldCheck :size="18" />
+          <span v-if="!isCollapsed" class="nav-link__label">Admin overview</span>
+        </NuxtLink>
+      </div>
     </nav>
 
     <div class="sidebar__foot">
@@ -122,6 +137,7 @@ import {
   Settings,
   PanelLeft,
   Plus,
+  ShieldCheck,
 } from '@lucide/vue'
 import {
   useAnimeQuery,

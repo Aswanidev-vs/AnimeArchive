@@ -21,7 +21,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
-from storage.models import ImageLocation, StorageAccount
+from storage.models import BackupJob, ImageLocation, StorageAccount
 
 
 def make_png(name='frame.png', size=(1600, 1200)):
@@ -1898,6 +1898,250 @@ class DataManagementTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
         self.assertEqual(res.json(), {'deleted': 4, 'failed': []})
         self.assertFalse(Image.objects.exists())
+
+
+class BulkWorkflowTests(ArchiveBase):
+    """Gallery selection bar: bulk favourite and bulk tag."""
+
+    def test_bulk_favourite_stars_listed_cuts_and_leaves_the_flag_alone_elsewhere(self):
+        ids = [str(self.img_shrine.pk), str(self.img_rooftop.pk)]
+        res = self.client.post(
+            '/api/screenshots/bulk_favourite/',
+            {'imageIds': ids, 'favourite': True},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'updated': ids, 'missing': []})
+        for image in Image.objects.filter(pk__in=ids):
+            self.assertTrue(image.favourite)
+        # Favourite is a flag, not metadata: updated_at must not move.
+        self.assertEqual(
+            Image.objects.get(pk=self.img_rain.pk).updated_at,
+            self.img_rain.updated_at,
+        )
+
+    def test_bulk_favourite_can_clear_the_flag(self):
+        res = self.client.post(
+            '/api/screenshots/bulk_favourite/',
+            {'imageIds': [str(self.img_rain.pk)], 'favourite': False},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'updated': [str(self.img_rain.pk)], 'missing': []})
+        self.assertFalse(Image.objects.get(pk=self.img_rain.pk).favourite)
+        self.assertTrue(Image.objects.get(pk=self.img_neon.pk).favourite)
+
+    def test_bulk_favourite_reports_unknown_ids_and_processes_duplicates_once(self):
+        rain = str(self.img_rain.pk)
+        res = self.client.post(
+            '/api/screenshots/bulk_favourite/',
+            {'imageIds': [rain, rain, '999999', 'nope'], 'favourite': True},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'updated': [rain], 'missing': ['999999', 'nope']})
+
+    def test_bulk_favourite_validates_payload(self):
+        rain = str(self.img_rain.pk)
+        for payload in (
+            {},
+            {'imageIds': []},
+            {'imageIds': 'not-a-list', 'favourite': True},
+            {'imageIds': [rain]},
+            {'imageIds': [rain], 'favourite': 'yes'},
+        ):
+            res = self.client.post(
+                '/api/screenshots/bulk_favourite/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, payload)
+        # Fixture flag untouched by the rejected requests.
+        self.assertFalse(Image.objects.get(pk=self.img_shrine.pk).favourite)
+
+    def test_bulk_tag_adds_tags_and_creates_unknown_names(self):
+        ids = [str(self.img_shrine.pk), str(self.img_rooftop.pk)]
+        before = Image.objects.get(pk=self.img_shrine.pk).updated_at
+        res = self.client.post(
+            '/api/screenshots/bulk_tag/',
+            {'imageIds': ids, 'tags': ['night', '  sakura ', 'sakura']},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {
+            'updated': ids,
+            'missing': [],
+            'tags': ['night', 'sakura'],
+            'mode': 'add',
+        })
+        rooftop = Image.objects.get(pk=self.img_rooftop.pk)
+        self.assertEqual(
+            set(rooftop.tags.values_list('name', flat=True)), {'night', 'sakura'})
+        self.assertEqual(
+            set(Image.objects.get(pk=self.img_shrine.pk).tags.values_list('name', flat=True)),
+            {'shrine', 'night', 'sakura'},
+        )
+        self.assertTrue(Tag.objects.filter(name='sakura').exists())
+        # Untouched cuts keep their tags.
+        self.assertEqual(
+            set(Image.objects.get(pk=self.img_rain.pk).tags.values_list('name', flat=True)),
+            {'rain', 'night'},
+        )
+        # A tag edit is metadata: updated_at moves on the edited cut only.
+        shrine = Image.objects.get(pk=self.img_shrine.pk)
+        self.assertGreater(shrine.updated_at, before)
+        self.assertEqual(
+            Image.objects.get(pk=self.img_rain.pk).updated_at,
+            self.img_rain.updated_at,
+        )
+
+    def test_bulk_tag_removes_tag_links_without_deleting_the_tags(self):
+        res = self.client.post(
+            '/api/screenshots/bulk_tag/',
+            {'imageIds': [str(self.img_rain.pk)], 'tags': ['night', 'shrine'], 'mode': 'remove'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['mode'], 'remove')
+        self.assertEqual(
+            list(Image.objects.get(pk=self.img_rain.pk).tags.values_list('name', flat=True)),
+            ['rain'],
+        )
+        self.assertTrue(Tag.objects.filter(name='night').exists())
+        self.assertTrue(Tag.objects.filter(name='shrine').exists())
+
+    def test_bulk_tag_reports_unknown_ids(self):
+        res = self.client.post(
+            '/api/screenshots/bulk_tag/',
+            {'imageIds': [str(self.img_rain.pk), '999999'], 'tags': ['fresh']},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['updated'], [str(self.img_rain.pk)])
+        self.assertEqual(body['missing'], ['999999'])
+
+    def test_bulk_tag_validates_payload(self):
+        rain = str(self.img_rain.pk)
+        for payload in (
+            {'tags': ['fresh']},
+            {'imageIds': [], 'tags': ['fresh']},
+            {'imageIds': [rain]},
+            {'imageIds': [rain], 'tags': 'fresh'},
+            {'imageIds': [rain], 'tags': []},
+            {'imageIds': [rain], 'tags': ['   ']},
+            {'imageIds': [rain], 'tags': ['x' * 101]},
+            {'imageIds': [rain], 'tags': ['fresh'], 'mode': 'toggle'},
+        ):
+            res = self.client.post('/api/screenshots/bulk_tag/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, payload)
+        self.assertFalse(Tag.objects.filter(name='fresh').exists())
+        self.assertEqual(
+            set(Image.objects.get(pk=self.img_rain.pk).tags.values_list('name', flat=True)),
+            {'rain', 'night'},
+        )
+
+
+class AdminOverviewTests(ArchiveBase):
+    """GET /api/admin/overview/ — read-only summary for the in-app /admin page."""
+
+    def overview(self):
+        res = self.client.get('/api/admin/overview/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        return res.json(), res.content.decode()
+
+    def make_connection(self, user, email, **kwargs):
+        from gdrive.models import GoogleDriveConnection
+        return GoogleDriveConnection.objects.create(
+            user=user, google_account_id=email, google_email=email, **kwargs)
+
+    def test_overview_reports_counts_storage_members_and_recent_uploads(self):
+        data, _body = self.overview()
+        self.assertEqual(data['counts'], {
+            'cuts': 4,
+            'series': 3,
+            'episodes': 7,
+            'collections': 2,
+            'favourites': 2,
+            'members': 2,
+        })
+        self.assertEqual(
+            data['storage'], self.client.get('/api/storage/').json())
+        self.assertEqual(
+            [(m['id'], m['username'], m['role']) for m in data['members']],
+            [('u1', 'haruki', 'owner'), ('u2', 'miyu', 'collaborator')],
+        )
+        for member in data['members']:
+            self.assertEqual(member['drive']['status'], 'not_connected')
+            self.assertFalse(member['drive']['connected'])
+            self.assertFalse(member['drive']['reauthRequired'])
+            self.assertIsNone(member['drive']['lastSyncedAt'])
+        self.assertEqual(len(data['recentUploads']), 4)
+        self.assertIn('Rain on Stone', {cut['title'] for cut in data['recentUploads']})
+        self.assertIsNone(data['driveSync'])
+        self.assertIsNone(data['backups'])
+
+    def test_overview_reports_member_drive_state_without_tokens(self):
+        self.make_connection(
+            self.owner, 'haruki@example.com',
+            access_token='SECRET-ACCESS', refresh_token='SECRET-REFRESH',
+            is_connected=True,
+        )
+        self.make_connection(self.collab, 'miyu@example.com', reauth_required=True)
+        data, body = self.overview()
+        by_user = {m['username']: m for m in data['members']}
+        self.assertEqual(by_user['haruki']['drive']['status'], 'connected')
+        self.assertTrue(by_user['haruki']['drive']['connected'])
+        self.assertEqual(by_user['haruki']['drive']['googleEmail'], 'haruki@example.com')
+        self.assertEqual(by_user['miyu']['drive']['status'], 'reauth_required')
+        self.assertTrue(by_user['miyu']['drive']['reauthRequired'])
+        self.assertFalse(by_user['miyu']['drive']['connected'])
+        for secret in ('SECRET-ACCESS', 'SECRET-REFRESH', 'access_token', 'refresh_token'):
+            self.assertNotIn(secret, body)
+
+    def test_overview_includes_sync_and_backup_status_only_when_rows_exist(self):
+        from gdrive.models import DriveSyncRecord
+        connection = self.make_connection(
+            self.owner, 'haruki@example.com', is_connected=True)
+        DriveSyncRecord.objects.create(
+            connection=connection,
+            sync_type=DriveSyncRecord.INCREMENTAL,
+            status=DriveSyncRecord.COMPLETED,
+            files_processed=12,
+            error_count=1,
+            last_page_token='SECRET-PAGE-TOKEN',
+        )
+        location = ImageLocation.objects.filter(image=self.img_rain).first()
+        backup = BackupJob.objects.create(
+            image=self.img_rain,
+            source_location=location,
+            destination_account=self.account,
+            status=BackupJob.FAILED,
+            attempts=2,
+            last_error='x' * 400,
+        )
+        data, body = self.overview()
+        self.assertEqual(set(data['driveSync']), {
+            'connection', 'syncType', 'status', 'startedAt', 'completedAt',
+            'filesProcessed', 'errorCount',
+        })
+        self.assertEqual(data['driveSync']['connection'], 'haruki@example.com')
+        self.assertEqual(data['driveSync']['syncType'], 'incremental')
+        self.assertEqual(data['driveSync']['status'], 'completed')
+        self.assertEqual(data['driveSync']['filesProcessed'], 12)
+        self.assertEqual(data['driveSync']['errorCount'], 1)
+        self.assertIsInstance(data['driveSync']['startedAt'], str)
+        self.assertNotIn('SECRET-PAGE-TOKEN', body)
+        self.assertEqual(data['backups']['total'], 1)
+        self.assertEqual(data['backups']['failed'], 1)
+        self.assertEqual(data['backups']['queued'], 0)
+        self.assertEqual(data['backups']['running'], 0)
+        self.assertEqual(data['backups']['verified'], 0)
+        latest = data['backups']['latest']
+        self.assertEqual(latest['id'], backup.pk)
+        self.assertEqual(latest['imageId'], str(self.img_rain.pk))
+        self.assertEqual(latest['imageTitle'], 'Rain on Stone')
+        self.assertEqual(latest['status'], 'failed')
+        self.assertEqual(latest['attempts'], 2)
+        self.assertEqual(len(latest['lastError']), 240)
+        self.assertTrue(latest['createdAt'])
 
 
 class ArchiveImportTests(ArchiveBase):

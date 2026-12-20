@@ -131,6 +131,11 @@ separate.
 **Administer**
 - As either user, I check storage headroom per account (not one fake total),
   see connection status for each, and switch theme.
+- As either user, I open the Admin overview to see archive totals (cuts, series,
+  episodes, collections, members), storage headroom, each member's Drive
+  connection state and recent uploads, and jump into Django admin for model
+  edits. Bulk favourite and bulk tag are available from the gallery selection
+  bar. *(added 2026-12-20)*
 
 ## Success Criteria
 

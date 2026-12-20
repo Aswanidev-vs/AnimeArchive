@@ -1,0 +1,730 @@
+<template>
+  <div class="admin">
+    <PageHeader
+      kicker="Archive / Admin"
+      title="Admin overview"
+      description="What the archive holds, where the bytes live, and who can reach them"
+    >
+      <template #actions>
+        <a :href="adminUrl" class="btn btn--primary" target="_blank" rel="noopener">
+          <ShieldCheck :size="16" />
+          Open Django admin
+          <ExternalLink :size="14" />
+        </a>
+      </template>
+    </PageHeader>
+
+    <!-- One failed query makes every figure lie, so report it once and retry -->
+    <section v-if="failed" class="state-panel" aria-live="polite">
+      <EmptyState
+        tone="error"
+        title="The overview did not answer"
+        description="The archive API could not be reached, so these figures would be wrong. Your cuts are safe — try again in a moment."
+      >
+        <button type="button" class="btn btn--sm" @click="refetch()">
+          <RefreshCw :size="14" />
+          Try again
+        </button>
+      </EmptyState>
+    </section>
+
+    <p v-else-if="!overview" class="admin__loading" role="status">Loading overview…</p>
+
+    <template v-else>
+      <div class="stats-shell">
+        <div class="stats">
+          <article v-for="s in statItems" :key="s.label" class="stat">
+            <span class="stat__icon"><component :is="s.icon" :size="18" /></span>
+            <span class="stat__value">{{ String(s.value).padStart(2, '0') }}</span>
+            <span class="stat__label">{{ s.label }}</span>
+            <span class="stat__note">{{ s.note }}</span>
+          </article>
+        </div>
+      </div>
+
+      <div class="admin__grid">
+        <section class="panel card">
+          <header class="card__head">
+            <h2 class="card__title">Storage</h2>
+            <span class="label">{{ overview.storage.provider }}</span>
+          </header>
+
+          <div class="storage__head">
+            <span class="storage__used">{{ formatBytes(overview.storage.usedBytes) }}</span>
+            <span class="storage__total">
+              of {{ formatBytes(overview.storage.totalBytes) }} · {{ usedPct }}% used
+            </span>
+          </div>
+          <div class="storage__bar">
+            <span class="storage__fill" :style="{ transform: `scaleX(${usedRatio})` }" />
+          </div>
+
+          <div class="rows">
+            <div class="row">
+              <span class="row__key">Status</span>
+              <span class="row__val row__val--inline">
+                <span class="dot" :class="{ 'dot--off': !overview.storage.connected }" />
+                {{ overview.storage.connected ? 'Connected' : 'Disconnected' }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="overview.storage.volumes.length" class="volumes">
+            <div v-for="volume in overview.storage.volumes" :key="volume.name" class="volume">
+              <div class="volume__head">
+                <span>{{ volume.name }}</span>
+                <span>{{ formatBytes(volume.usedBytes) }} / {{ formatBytes(volume.totalBytes) }}</span>
+              </div>
+              <div class="volume__bar">
+                <span
+                  class="volume__fill"
+                  :style="{ transform: `scaleX(${volume.totalBytes > 0 ? Math.min(1, volume.usedBytes / volume.totalBytes) : 0})` }"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel card">
+          <header class="card__head">
+            <h2 class="card__title">Members</h2>
+            <span class="label">{{ overview.members.length }} {{ overview.members.length === 1 ? 'account' : 'accounts' }}</span>
+          </header>
+
+          <ul v-if="overview.members.length" class="members">
+            <li v-for="member in overview.members" :key="member.id" class="member">
+              <div class="member__who">
+                <span class="member__name">
+                  {{ member.name }}
+                  <span class="member__handle">@{{ member.username }}</span>
+                </span>
+                <span class="member__meta">
+                  {{ member.role }}{{ member.isStaff ? ' · admin' : '' }}
+                </span>
+              </div>
+              <div class="member__drive">
+                <span class="dot" :class="driveDotClass(member.drive)" />
+                <span class="member__drive-text">
+                  {{ driveLabel(member.drive) }}
+                  <span v-if="member.drive.lastSyncedAt" class="member__drive-meta">
+                    Synced {{ shortDate(member.drive.lastSyncedAt) }}
+                  </span>
+                </span>
+              </div>
+            </li>
+          </ul>
+          <p v-else class="card__note">No member profiles exist yet.</p>
+
+          <p class="card__note">
+            Drive state is read from each member's own connection; tokens and OAuth states stay
+            out of this page and live only in Django admin.
+          </p>
+        </section>
+
+        <section v-if="overview.recentUploads.length" class="panel card card--wide">
+          <header class="card__head">
+            <h2 class="card__title">Recent uploads</h2>
+            <NuxtLink to="/recent" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
+          </header>
+          <ul class="uploads">
+            <li v-for="cut in overview.recentUploads" :key="cut.id" class="upload">
+              <span class="upload__thumb">
+                <img v-if="cut.thumbUrl" :src="cut.thumbUrl" alt="" loading="lazy" />
+              </span>
+              <div class="upload__text">
+                <NuxtLink :to="`/anime/${cut.animeId}`" class="upload__title">
+                  {{ cut.title || 'Untitled cut' }}
+                </NuxtLink>
+                <span class="upload__meta">
+                  {{ cutNo(cut.id) }} · {{ cut.uploadedByName || 'unknown' }} · {{ shortDate(cut.uploadedAt) }}
+                </span>
+              </div>
+            </li>
+          </ul>
+        </section>
+
+        <section v-if="overview.driveSync" class="panel card">
+          <header class="card__head">
+            <h2 class="card__title">Last Drive sync</h2>
+            <span class="label">{{ overview.driveSync.status }}</span>
+          </header>
+          <div class="rows">
+            <div class="row">
+              <span class="row__key">Connection</span>
+              <span class="row__val">{{ overview.driveSync.connection }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Type</span>
+              <span class="row__val">{{ overview.driveSync.syncType }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Started</span>
+              <span class="row__val">{{ shortDate(overview.driveSync.startedAt) }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Files processed</span>
+              <span class="row__val">{{ overview.driveSync.filesProcessed }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Errors</span>
+              <span class="row__val">{{ overview.driveSync.errorCount }}</span>
+            </div>
+          </div>
+        </section>
+
+        <section v-if="overview.backups" class="panel card">
+          <header class="card__head">
+            <h2 class="card__title">Backup jobs</h2>
+            <span class="label">{{ overview.backups.total }} total</span>
+          </header>
+          <div class="rows">
+            <div class="row">
+              <span class="row__key">Verified</span>
+              <span class="row__val">{{ overview.backups.verified }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Queued</span>
+              <span class="row__val">{{ overview.backups.queued }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Running</span>
+              <span class="row__val">{{ overview.backups.running }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Failed</span>
+              <span class="row__val">{{ overview.backups.failed }}</span>
+            </div>
+            <div class="row">
+              <span class="row__key">Latest</span>
+              <span class="row__val">
+                {{ overview.backups.latest.imageTitle || 'Untitled cut' }} —
+                {{ overview.backups.latest.status }} ({{ overview.backups.latest.attempts }} attempts)
+              </span>
+            </div>
+          </div>
+          <p v-if="overview.backups.latest.lastError" class="backup-error">
+            {{ overview.backups.latest.lastError }}
+          </p>
+          <p class="card__note">
+            Re-queue failed jobs from Django admin → Backup jobs. The worker is not wired yet, so
+            jobs only appear once something queues them.
+          </p>
+        </section>
+
+        <section class="panel card card--wide">
+          <header class="card__head">
+            <h2 class="card__title">Back-office</h2>
+            <a :href="adminUrl" class="section-link" target="_blank" rel="noopener">
+              Django admin <ArrowUpRight :size="13" />
+            </a>
+          </header>
+          <p class="card__note">
+            This page is read-only. Editing models — series, episodes, covers, tags, backup jobs —
+            happens in Django admin, signed in with your member account.
+          </p>
+          <div class="links">
+            <a
+              v-for="link in backOfficeLinks"
+              :key="link.href"
+              :href="link.href"
+              class="link-row"
+              target="_blank"
+              rel="noopener"
+            >
+              <component :is="link.icon" :size="16" />
+              <span class="link-row__label">{{ link.label }}</span>
+              <ExternalLink :size="13" class="link-row__go" />
+            </a>
+          </div>
+        </section>
+      </div>
+    </template>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import {
+  ArrowUpRight,
+  Cloud,
+  Database,
+  ExternalLink,
+  FolderKanban,
+  HardDrive,
+  Heart,
+  Images,
+  KeyRound,
+  Library,
+  ListVideo,
+  RefreshCw,
+  ShieldCheck,
+  Tag as TagIcon,
+  Users,
+} from '@lucide/vue'
+import { apiBase } from '~/services/api/http'
+import { useAdminOverviewQuery } from '~/services/api/queries'
+import type { AdminMember } from '~/services/api/types'
+import { cutNo, formatBytes, shortDate } from '~/utils/catalog'
+
+const { data, isError: failed, refetch } = useAdminOverviewQuery()
+const overview = computed(() => data.value ?? null)
+
+const adminUrl = computed(() => `${apiBase().replace(/\/api\/?$/, '')}/admin/`)
+
+const usedRatio = computed(() => {
+  const storage = overview.value?.storage
+  if (!storage || storage.totalBytes <= 0) return 0
+  return Math.min(1, storage.usedBytes / storage.totalBytes)
+})
+const usedPct = computed(() => Math.round(usedRatio.value * 100))
+
+const statItems = computed(() => {
+  const counts = overview.value?.counts
+  if (!counts) return []
+  return [
+    { label: 'Cuts in the vault', value: counts.cuts, note: 'Indexed screenshots', icon: Images },
+    { label: 'Series', value: counts.series, note: 'Shows with cuts', icon: Library },
+    { label: 'Episodes', value: counts.episodes, note: 'Reels with frames', icon: ListVideo },
+    { label: 'Collections', value: counts.collections, note: 'Curated shelves', icon: FolderKanban },
+    { label: 'Members', value: counts.members, note: 'Archive accounts', icon: Users },
+    { label: 'Favourites', value: counts.favourites, note: 'Starred cuts', icon: Heart },
+  ]
+})
+
+const driveLabel = (drive: AdminMember['drive']) => {
+  if (drive.status === 'connected') {
+    return drive.googleEmail ? `Connected · ${drive.googleEmail}` : 'Connected'
+  }
+  if (drive.status === 'reauth_required') return 'Reconnect required'
+  if (drive.status === 'disconnected') return 'Disconnected'
+  return 'Not connected'
+}
+
+const driveDotClass = (drive: AdminMember['drive']) => ({
+  'dot--off': !drive.connected && !drive.reauthRequired,
+  'dot--warn': drive.reauthRequired,
+})
+
+const backOfficeLinks = computed(() => {
+  const base = adminUrl.value
+  return [
+    { label: 'Cuts', href: `${base}archive/image/`, icon: Images },
+    { label: 'Series', href: `${base}archive/anime/`, icon: Library },
+    { label: 'Episodes', href: `${base}archive/episode/`, icon: ListVideo },
+    { label: 'Collections', href: `${base}archive/collection/`, icon: FolderKanban },
+    { label: 'Tags', href: `${base}archive/tag/`, icon: TagIcon },
+    { label: 'Members & accounts', href: `${base}auth/user/`, icon: Users },
+    { label: 'Storage accounts', href: `${base}storage/storageaccount/`, icon: HardDrive },
+    { label: 'Backup jobs', href: `${base}storage/backupjob/`, icon: Database },
+    { label: 'Drive connections', href: `${base}gdrive/googledriveconnection/`, icon: Cloud },
+    { label: 'API tokens', href: `${base}api_access/apitoken/`, icon: KeyRound },
+  ]
+})
+</script>
+
+<style scoped>
+.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.admin__loading {
+  padding: 24px 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.stats-shell {
+  container-type: inline-size;
+}
+.stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@container (min-width: 900px) {
+  .stats {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.stat {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--elevated);
+}
+.stat__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  grid-row: span 2;
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.stat__value {
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+.stat__label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.stat__note {
+  grid-column: 2;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.admin__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  min-width: 0;
+}
+.card--wide {
+  grid-column: 1 / -1;
+}
+.card__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.card__title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+}
+.card__note {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+}
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.row:last-child {
+  border-bottom: none;
+}
+.row__key {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.row__val {
+  min-width: 0;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.row__val--inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.storage__head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 8px;
+}
+.storage__used {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  line-height: 28px;
+  font-variant-numeric: tabular-nums;
+}
+.storage__total {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.storage__bar {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.storage__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform var(--dur-4) var(--ease);
+}
+.volumes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 16px;
+  padding-top: 4px;
+}
+.volume__head {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.volume__bar {
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  overflow: hidden;
+}
+.volume__fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-2);
+  transform-origin: left;
+  transition: transform var(--dur-4) var(--ease);
+}
+
+.dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--positive);
+}
+.dot--off {
+  background: var(--danger);
+}
+.dot--warn {
+  background: var(--accent);
+}
+
+.members {
+  display: flex;
+  flex-direction: column;
+}
+.member {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.member:last-child {
+  border-bottom: none;
+}
+.member__who {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.member__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.member__handle {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.member__meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: capitalize;
+}
+.member__drive {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.member__drive .dot {
+  margin-top: 5px;
+}
+.member__drive-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.member__drive-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.uploads {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-4);
+  background: var(--elevated);
+}
+.upload__thumb {
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: var(--r-2);
+  overflow: hidden;
+  background: var(--raised);
+}
+.upload__thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.upload__text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.upload__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upload__title:hover {
+  color: var(--accent);
+}
+.upload__meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.backup-error {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--danger);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.links {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.link-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--elevated);
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 500;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.link-row:hover {
+  background: var(--raised);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.link-row__label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.link-row__go {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+@media (max-width: 899px) {
+  .admin__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (hover: none) {
+  .link-row {
+    min-height: 44px;
+  }
+}
+</style>

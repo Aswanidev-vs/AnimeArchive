@@ -19,12 +19,12 @@ Two things live in this file and they must not be confused:
 
 | Layer | State |
 |---|---|
-| Nuxt 4 front end | Built — 9 routes, data over HTTP via `services/api/http.ts` + `client.ts` |
+| Nuxt 4 front end | Built — 10 routes, data over HTTP via `services/api/http.ts` + `client.ts` |
 | Django backend | Built — DRF apps `archive` (Profile, Anime, Episode, Tag, Image, Collection + through models) and `storage` (StorageAccount, ImageLocation, BackupJob) |
 | Database | SQLite locally; Neon PostgreSQL via `DATABASE_URL` (dj-database-url + psycopg) |
 | Storage providers | Phase 1: local disk (`MEDIA_ROOT`) behind `ImageLocation` rows. B2 and Drive are target |
 | Backup subsystem | `BackupJob` model built (attempts/last_error included); worker still target |
-| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false); management via Django admin (`/admin/`) |
+| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false); management via Django admin (`/admin/`) plus the read-only in-app Admin overview (`/admin`, backed by `GET /api/admin/overview/`) |
 
 ## Stack
 
@@ -290,6 +290,8 @@ app/
     collections.vue           collection grid + create/edit/delete modals
     upload.vue                dropzone, queue, per-file metadata
     settings.vue              profile, appearance, storage, data (placeholder)
+    admin/index.vue           read-only Admin overview (counts, storage, members,
+                              recent uploads, Django admin deep links)
     anime/index.vue           series library with local search
     anime/[id].vue            series detail + episode reels + frames
   components/
@@ -330,11 +332,15 @@ components exist for clarity and for relative siblings.
 ## API surface (`ApiClient`)
 
 Screenshots: `listScreenshots(filters)`, `getScreenshot`, `updateScreenshot`,
-`deleteScreenshot`, `toggleFavourite`, `upload`.
+`deleteScreenshot`, `toggleFavourite`, `upload`, `bulkDeleteScreenshots`,
+`bulkFavouriteScreenshots`, `bulkTagScreenshots`, `wipeArchive`.
 Anime/episodes: `listAnime`, `getAnime`, `listEpisodes`.
 Collections: `listCollections`, `getCollection`, `createCollection`,
 `updateCollection`, `deleteCollection`, `addToCollection`, `removeFromCollection`.
-Other: `search(query)`, `getStorageInfo`.
+Other: `search(query)`, `getStorageInfo`, `adminOverview`, `exportArchive`,
+`importArchive`, `listApiTokens`, `createApiToken`, `revokeApiToken`,
+`appSession`, `appLogin`, `appLogout`, `appChangePassword`, `googleStatus`,
+`googleLoginUrl`, `googleDisconnect`, `driveStorage`.
 
 `listScreenshots` filters by `animeId`, `episodeId`, `favourite`, `tag`,
 `collectionId`. `search` matches title/scene/tags/characters, series title and
@@ -342,8 +348,10 @@ alt title, and collection name; results capped at 20 and typed as
 `screenshot | anime | collection | tag`.
 
 Every method above is a real endpoint under `/api/` in the DRF backend
-(screenshots CRUD + upload + `toggle_favourite`, anime + `episodes` action,
-episodes, collections + `add_image`/`remove_image`, tags, search, storage).
+(screenshots CRUD + upload + `toggle_favourite` + bulk `bulk_delete` /
+`bulk_favourite` / `bulk_tag` + `wipe`, anime + `episodes` action, episodes,
+collections + `add_image`/`remove_image`, tags, search, storage, admin overview,
+export/import, auth + tokens, Drive).
 `client.ts` is the HTTP implementation of the same interface, over `http.ts`
 (ofetch, server/public base split via `NUXT_API_BASE` / `NUXT_PUBLIC_API_BASE`) —
 no endpoint is invented that is not already a method here.
@@ -394,7 +402,10 @@ no endpoint is invented that is not already a method here.
   backup worker are still target, so `BackupJob` rows have no runner yet.
 - No auth wired, deliberately: the API is open by default (`API_REQUIRE_AUTH`,
   default false) because only two members use it; management is via Django
-  admin (`/admin/`). Uploads default to the owner profile as sender. The
+  admin (`/admin/`) and the read-only in-app Admin overview (`/admin`, backed by
+  `GET /api/admin/overview/` — no write paths, no tokens or OAuth secrets;
+  editing happens in Django admin, which the overview deep-links into). Uploads
+  default to the owner profile as sender. The
   front-end display mapping (`uploadedBy === 'u1' ? 'Haruki' : 'Miyu'`, in the
   viewer and home) is still hardcoded, fed by seeded `Profile.public_id` values.
 - Search results for screenshots navigate to `/gallery`, not to a specific

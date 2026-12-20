@@ -542,6 +542,11 @@ for cut in res.json():
                   <td><code>/api/screenshots/bulk_delete/</code> · <code>/api/screenshots/wipe/</code></td>
                   <td>Delete a list of cuts or wipe the archive (the latter requires the confirmation phrase).</td>
                 </tr>
+                <tr>
+                  <td><span class="method method--post">POST</span></td>
+                  <td><code>/api/screenshots/bulk_favourite/</code> · <code>/api/screenshots/bulk_tag/</code></td>
+                  <td>Star or unstar cuts (<code>{"imageIds": [...], "favourite": true}</code>), or add/remove tags (<code>{"imageIds": [...], "tags": [...], "mode": "add"|"remove"}</code>).</td>
+                </tr>
                 <tr class="group-row"><th colspan="3">Series, episodes, tags</th></tr>
                 <tr>
                   <td><span class="method method--get">GET</span></td>
@@ -574,6 +579,11 @@ for cut in res.json():
                   <td><span class="method method--get">GET</span></td>
                   <td><code>/api/search/?q=</code> · <code>/api/storage/</code></td>
                   <td>Search cuts, series and collections; read member Drive quota and archive usage.</td>
+                </tr>
+                <tr>
+                  <td><span class="method method--get">GET</span></td>
+                  <td><code>/api/admin/overview/</code></td>
+                  <td>Read-only admin summary for the in-app <code>/admin</code> page: totals, storage headroom, per-member Drive state, recent uploads, and sync/backup status when present.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span></td>

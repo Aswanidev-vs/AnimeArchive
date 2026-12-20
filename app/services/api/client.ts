@@ -7,11 +7,15 @@
 
 import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
+  AdminOverview,
   Anime,
   ApiToken,
   ApiTokenCreated,
   AppUser,
   BulkDeleteResult,
+  BulkFavouriteResult,
+  BulkTagMode,
+  BulkTagResult,
   Collection,
   CollectionCreateInput,
   CollectionUpdateInput,
@@ -61,6 +65,9 @@ export interface ApiClient {
   exportArchive(): Promise<void>
   importArchive(file: File): Promise<ImportResult>
   bulkDeleteScreenshots(ids: string[]): Promise<BulkDeleteResult>
+  bulkFavouriteScreenshots(ids: string[], favourite: boolean): Promise<BulkFavouriteResult>
+  bulkTagScreenshots(ids: string[], tags: string[], mode: BulkTagMode): Promise<BulkTagResult>
+  adminOverview(): Promise<AdminOverview>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -397,6 +404,24 @@ export const api: ApiClient = {
       method: 'POST',
       body: { imageIds: ids },
     })
+  },
+
+  async bulkFavouriteScreenshots(ids, favourite) {
+    return await request<BulkFavouriteResult>('/screenshots/bulk_favourite/', {
+      method: 'POST',
+      body: { imageIds: ids, favourite },
+    })
+  },
+
+  async bulkTagScreenshots(ids, tags, mode) {
+    return await request<BulkTagResult>('/screenshots/bulk_tag/', {
+      method: 'POST',
+      body: { imageIds: ids, tags, mode },
+    })
+  },
+
+  async adminOverview() {
+    return await request<AdminOverview>('/admin/overview/')
   },
 
   async wipeArchive(confirm) {

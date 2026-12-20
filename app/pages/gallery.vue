@@ -9,6 +9,19 @@
         <div class="selection">
           <span class="selection__count">{{ selected.size }} selected</span>
           <button
+            class="btn btn--sm btn--ghost"
+            type="button"
+            :disabled="bulkFavouriting"
+            @click="runBulkFavourite"
+          >
+            <Star :size="14" :fill="allSelectedFavourite ? 'currentColor' : 'none'" />
+            {{ allSelectedFavourite ? 'Unfavourite' : 'Favourite' }}
+          </button>
+          <button class="btn btn--sm btn--ghost" type="button" @click="openTagModal">
+            <Tag :size="14" />
+            Tag
+          </button>
+          <button
             class="btn btn--sm btn--ghost btn--danger"
             type="button"
             :disabled="bulkDeleting"
@@ -17,11 +30,12 @@
             <Trash2 :size="14" />
             Delete
           </button>
-          <button class="btn btn--sm btn--ghost" @click="clearSelection">Clear</button>
+          <button class="btn btn--sm btn--ghost" @click="resetSelection">Clear</button>
         </div>
       </template>
     </PageHeader>
 
+    <p v-if="bulkNotice" class="gallery__notice" role="status">{{ bulkNotice }}</p>
     <p v-if="bulkError" class="gallery__error" role="alert">{{ bulkError }}</p>
 
     <div class="gallery__toolbar">
@@ -74,17 +88,82 @@
       @cancel="confirmBulkDelete = false"
       @confirm="runBulkDelete"
     />
+
+    <AppModal
+      :open="tagModalOpen"
+      kicker="Bulk action"
+      title="Tag selected cuts"
+      @close="closeTagModal"
+    >
+      <p class="tag-modal__summary">
+        {{ selected.size }} selected {{ selected.size === 1 ? 'cut' : 'cuts' }} — the tags apply to every one of them.
+      </p>
+      <div class="tag-modal__mode" role="group" aria-label="Tag action">
+        <button
+          type="button"
+          class="btn btn--sm"
+          :class="tagMode === 'add' ? 'btn--primary' : 'btn--ghost'"
+          :aria-pressed="tagMode === 'add'"
+          :disabled="tagSaving"
+          @click="tagMode = 'add'"
+        >
+          Add tags
+        </button>
+        <button
+          type="button"
+          class="btn btn--sm"
+          :class="tagMode === 'remove' ? 'btn--primary' : 'btn--ghost'"
+          :aria-pressed="tagMode === 'remove'"
+          :disabled="tagSaving"
+          @click="tagMode = 'remove'"
+        >
+          Remove tags
+        </button>
+      </div>
+      <label class="tag-modal__field">
+        <span class="label">Tags</span>
+        <input
+          v-model="tagInput"
+          class="field"
+          type="text"
+          name="bulk-tags"
+          placeholder="night, rain, favourite"
+          autocomplete="off"
+          :disabled="tagSaving"
+          @keydown.enter.prevent="runBulkTag"
+        />
+      </label>
+      <p v-if="parsedTagNames.length" class="tag-modal__preview" aria-label="Tags to apply">
+        <span v-for="name in parsedTagNames" :key="name" class="tag">{{ name }}</span>
+      </p>
+      <p v-if="tagError" class="form-error" role="alert">{{ tagError }}</p>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="tagSaving" @click="closeTagModal">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!parsedTagNames.length || tagSaving"
+          @click="runBulkTag"
+        >
+          {{ tagSubmitLabel }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
-import { RefreshCw, Trash2 } from '@lucide/vue'
+import { RefreshCw, Star, Tag, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import { queryKeys, useAnimeQuery } from '~/services/api/queries'
+import type { BulkTagMode } from '~/services/api/types'
+import AppModal from '~/components/ui/AppModal.vue'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 
@@ -108,7 +187,40 @@ const viewerOpen = ref(false)
 const viewerStart = ref('')
 const confirmBulkDelete = ref(false)
 const bulkDeleting = ref(false)
+const bulkFavouriting = ref(false)
 const bulkError = ref('')
+const bulkNotice = ref('')
+
+const selectedItems = computed(() => items.value.filter((cut) => selected.value.has(cut.id)))
+const allSelectedFavourite = computed(
+  () => selectedItems.value.length > 0 && selectedItems.value.every((cut) => cut.favourite),
+)
+
+const tagModalOpen = ref(false)
+const tagMode = ref<BulkTagMode>('add')
+const tagInput = ref('')
+const tagSaving = ref(false)
+const tagError = ref('')
+const parsedTagNames = computed(() =>
+  Array.from(new Set(tagInput.value.split(',').map((name) => name.trim()).filter(Boolean))),
+)
+const tagSubmitLabel = computed(() => {
+  if (tagSaving.value) return 'Saving…'
+  const count = parsedTagNames.value.length
+  const noun = count === 1 ? 'tag' : 'tags'
+  if (!count) return tagMode.value === 'add' ? 'Add tags' : 'Remove tags'
+  return `${tagMode.value === 'add' ? 'Add' : 'Remove'} ${count} ${noun}`
+})
+
+const cutNoun = (count: number) => (count === 1 ? 'cut' : 'cuts')
+const missingNote = (count: number) =>
+  ` ${count} ${count === 1 ? 'cut no longer exists' : 'cuts no longer exist'}.`
+
+const resetSelection = () => {
+  clearSelection()
+  bulkError.value = ''
+  bulkNotice.value = ''
+}
 
 const onFilters = (f: any) => {
   filters.value = f
@@ -130,12 +242,19 @@ const onDeleted = (id: string) => {
 watch(items, (list) => {
   if (viewerOpen.value && !list.length) viewerOpen.value = false
 })
+watch(
+  () => selected.value.size,
+  (size) => {
+    if (!size) tagModalOpen.value = false
+  },
+)
 
 const runBulkDelete = async () => {
   const ids = [...selected.value]
   if (!ids.length || bulkDeleting.value) return
   bulkDeleting.value = true
   bulkError.value = ''
+  bulkNotice.value = ''
   try {
     const result = await api.bulkDeleteScreenshots(ids)
     const gone = new Set(result.deleted)
@@ -152,6 +271,65 @@ const runBulkDelete = async () => {
     // success leaving it stuck) would be invisible to the member.
     confirmBulkDelete.value = false
     bulkDeleting.value = false
+  }
+}
+
+const runBulkFavourite = async () => {
+  const ids = [...selected.value]
+  if (!ids.length || bulkFavouriting.value) return
+  const next = !allSelectedFavourite.value
+  bulkFavouriting.value = true
+  bulkError.value = ''
+  bulkNotice.value = ''
+  try {
+    const result = await api.bulkFavouriteScreenshots(ids, next)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    let notice = `${result.updated.length} ${cutNoun(result.updated.length)} ${next ? 'added to' : 'removed from'} favourites.`
+    if (result.missing.length) notice += missingNote(result.missing.length)
+    bulkNotice.value = notice
+  } catch (error) {
+    bulkError.value = errorMessage(error, 'Could not update the selected cuts.')
+  } finally {
+    bulkFavouriting.value = false
+  }
+}
+
+const openTagModal = () => {
+  tagMode.value = 'add'
+  tagInput.value = ''
+  tagError.value = ''
+  tagModalOpen.value = true
+}
+
+const closeTagModal = () => {
+  if (tagSaving.value) return
+  tagModalOpen.value = false
+  tagError.value = ''
+}
+
+const runBulkTag = async () => {
+  const ids = [...selected.value]
+  const names = parsedTagNames.value
+  if (!ids.length || !names.length || tagSaving.value) return
+  tagSaving.value = true
+  tagError.value = ''
+  bulkError.value = ''
+  bulkNotice.value = ''
+  const mode = tagMode.value
+  try {
+    const result = await api.bulkTagScreenshots(ids, names, mode)
+    await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+    const applied = result.tags.join(', ')
+    let notice = mode === 'add'
+      ? `Tagged ${result.updated.length} ${cutNoun(result.updated.length)} with ${applied}.`
+      : `Removed ${applied} from ${result.updated.length} ${cutNoun(result.updated.length)}.`
+    if (result.missing.length) notice += missingNote(result.missing.length)
+    bulkNotice.value = notice
+    tagModalOpen.value = false
+  } catch (error) {
+    tagError.value = errorMessage(error, 'Could not update the tags.')
+  } finally {
+    tagSaving.value = false
   }
 }
 </script>
@@ -196,6 +374,47 @@ const runBulkDelete = async () => {
   color: var(--danger);
   font-size: 12px;
   line-height: 17px;
+}
+.gallery__notice {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--positive);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--positive);
+  font-size: 12px;
+  line-height: 17px;
+}
+.tag-modal__summary {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-2);
+}
+.tag-modal__mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tag-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.tag-modal__field .field {
+  width: 100%;
+}
+.tag-modal__preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.tag-modal__preview .tag {
+  overflow-wrap: anywhere;
+}
+.form-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
 }
 .state-panel {
   border: 1px dashed var(--line);

@@ -188,6 +188,80 @@ export interface BulkDeleteResult {
   failed: DeleteFailure[]
 }
 
+export interface BulkFavouriteResult {
+  updated: string[]
+  missing: string[]
+}
+
+export type BulkTagMode = 'add' | 'remove'
+
+export interface BulkTagResult {
+  updated: string[]
+  missing: string[]
+  tags: string[]
+  mode: BulkTagMode
+}
+
+export type DriveConnectionStatus = GoogleStatus['status']
+
+export interface AdminMember {
+  id: string
+  username: string
+  name: string
+  role: User['role']
+  isStaff: boolean
+  drive: {
+    status: DriveConnectionStatus
+    connected: boolean
+    reauthRequired: boolean
+    googleEmail: string
+    lastSyncedAt: string | null
+  }
+}
+
+export interface AdminDriveSync {
+  connection: string
+  syncType: 'full' | 'incremental'
+  status: 'running' | 'completed' | 'failed'
+  startedAt: string
+  completedAt: string | null
+  filesProcessed: number
+  errorCount: number
+}
+
+export interface AdminBackupSummary {
+  total: number
+  queued: number
+  running: number
+  verified: number
+  failed: number
+  latest: {
+    id: number
+    imageId: string
+    imageTitle: string
+    status: 'queued' | 'running' | 'verified' | 'failed'
+    attempts: number
+    lastError: string
+    createdAt: string
+  }
+}
+
+export interface AdminOverview {
+  counts: {
+    cuts: number
+    series: number
+    episodes: number
+    collections: number
+    favourites: number
+    members: number
+  }
+  storage: StorageInfo
+  members: AdminMember[]
+  recentUploads: Screenshot[]
+  driveSync: AdminDriveSync | null
+  backups: AdminBackupSummary | null
+}
+
 export interface WipeResult {
   deleted: number
   failed: DeleteFailure[]
