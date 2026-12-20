@@ -14,18 +14,19 @@ member's — so a screenshot can never be written into someone else's Drive
 account by mistake.
 """
 
+import hmac
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
 from django.contrib.auth.forms import PasswordChangeForm
 from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.parsers import FormParser, MultiPartParser
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -149,21 +150,135 @@ class AppSessionView(APIView):
         )
 
 
-@method_decorator(csrf_exempt, name='dispatch')
+def _normalized_origin(value):
+    """Reduce a URL or Origin value to ``scheme://host[:port]``, or None.
+
+    Default ports are dropped so ``http://example.com`` and
+    ``http://example.com:80`` — the same origin to a browser — compare
+    equal. Anything without an http(s) scheme and host (including the
+    literal ``null`` a sandboxed document sends) is not a trusted origin.
+    """
+    if not value:
+        return None
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname.lower()
+    if ':' in host:  # An IPv6 literal needs its brackets back.
+        host = f'[{host}]'
+    if port is None or (scheme, port) in {('http', 80), ('https', 443)}:
+        return f'{scheme}://{host}'
+    return f'{scheme}://{host}:{port}'
+
+
+def _trusted_login_origins(request):
+    """Origins allowed to start a login: configured frontends + this host."""
+    candidates = [
+        *settings.CORS_ALLOWED_ORIGINS,
+        *settings.CSRF_TRUSTED_ORIGINS,
+        settings.FRONTEND_URL,
+        # Same-origin requests (SPA and API served together) carry this
+        # host/scheme via the validated Host header.
+        f'{request.scheme}://{request.get_host()}',
+    ]
+    trusted = set()
+    for candidate in candidates:
+        normalized = _normalized_origin(candidate)
+        if normalized is not None:
+            trusted.add(normalized)
+    return trusted
+
+
+def _origin_is_trusted(origin, trusted_origins):
+    if origin in trusted_origins:
+        return True
+    parsed = urlparse(origin)
+    for trusted in trusted_origins:
+        trusted_parsed = urlparse(trusted)
+        host_pattern = trusted_parsed.hostname or ''
+        # Django's CSRF_TRUSTED_ORIGINS wildcard, e.g. https://*.example.com
+        # (subdomains only — the apex does not end with ".example.com").
+        if (
+            host_pattern.startswith('*.')
+            and trusted_parsed.scheme == parsed.scheme
+            and trusted_parsed.port == parsed.port
+            and (parsed.hostname or '').endswith(host_pattern[1:])
+        ):
+            return True
+    return False
+
+
+def _login_csrf_rejection(request):
+    """Return a 403 response if this login POST fails CSRF checks, else None.
+
+    DRF views are exempt from Django's CSRF middleware by design, and
+    session CSRF enforcement only runs for an already-authenticated user —
+    exactly the gap a cross-site login form exploited. So the checks run
+    explicitly here, before any credential check or ``login()``.
+    """
+    rejected = False
+
+    origin = request.headers.get('Origin')
+    referer = request.headers.get('Referer')
+    if origin or referer:
+        # Browsers set Origin on POSTs; Referer is the fallback signal.
+        normalized = _normalized_origin(origin or referer)
+        rejected = normalized is None or not _origin_is_trusted(
+            normalized, _trusted_login_origins(request)
+        )
+
+    if not rejected:
+        # Double-submit: once a client holds a csrftoken cookie (the SPA
+        # gets one from AppSessionView on every visit) it must echo it as
+        # a header, which a cross-site form cannot do. Clients without the
+        # cookie are not browsers being ridden cross-site, so they keep
+        # working through the JSON-only parser instead of a hard Origin
+        # requirement.
+        cookie_token = request.COOKIES.get('csrftoken')
+        if cookie_token is not None:
+            supplied_token = request.headers.get('X-CSRFToken') or ''
+            rejected = not hmac.compare_digest(
+                cookie_token.encode(), supplied_token.encode()
+            )
+
+    if rejected:
+        return Response(
+            {'code': 'CSRF_FAILED', 'message': 'CSRF verification failed.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+    return None
+
+
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class AppLoginView(APIView):
     """Password sign-in for the two app members (Django session cookie).
 
-    Exempt from CSRF because there is no authenticated session to protect
-    yet — the same posture as Django's own login view. Every later POST
-    (disconnect, upload) goes through DRF's session CSRF enforcement.
+    ``ensure_csrf_cookie`` still mints the token the SPA echoes back, but
+    the view is no longer CSRF-exempt: ``_login_csrf_rejection`` enforces
+    the origin/referer and double-submit checks before credentials are
+    looked at, and the JSON-only parser turns a classic cross-site form
+    POST away with 415. ``login()`` cycles the session key for an
+    anonymous session (and flushes for a different user), so a pre-login
+    session id can never be fixated into an authenticated one.
     """
 
     permission_classes = [AllowAny]
+    parser_classes = [JSONParser]
 
     def post(self, request):
-        username = (request.data.get('username') or '').strip()
-        password = request.data.get('password') or ''
+        rejection = _login_csrf_rejection(request)
+        if rejection is not None:
+            return rejection
+        data = request.data if hasattr(request.data, 'get') else {}
+        username_value = data.get('username')
+        username = username_value.strip() if isinstance(username_value, str) else ''
+        password_value = data.get('password')
+        password = password_value if isinstance(password_value, str) else ''
         user = authenticate(request, username=username, password=password)
         if user is None:
             return Response(
