@@ -129,7 +129,7 @@ onUnmounted(() => {
   top: 0;
   z-index: var(--z-header);
 }
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .mheader {
     display: none;
   }

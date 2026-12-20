@@ -187,8 +187,12 @@ class ImageSerializer(serializers.ModelSerializer):
     thumbUrl = serializers.SerializerMethodField()
     originalUrl = serializers.SerializerMethodField()
     uploadedBy = serializers.SerializerMethodField()
+    uploadedByName = serializers.SerializerMethodField()
     uploadedAt = serializers.DateTimeField(source='created_at')
+    updatedAt = serializers.DateTimeField(source='updated_at', read_only=True)
     viewedAt = serializers.DateTimeField(source='viewed_at', allow_null=True)
+    mimeType = serializers.CharField(source='mime_type', read_only=True)
+    fileSize = serializers.IntegerField(source='file_size', allow_null=True, read_only=True)
 
     class Meta:
         model = Image
@@ -196,7 +200,8 @@ class ImageSerializer(serializers.ModelSerializer):
             'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'title',
             'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
             'storage', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
-            'uploadedAt', 'viewedAt', 'width', 'height',
+            'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
+            'height', 'mimeType', 'fileSize',
         ]
 
     def get_storage(self, obj):
@@ -269,6 +274,11 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def get_uploadedBy(self, obj):
         return public_user_id(obj.uploaded_by)
+
+    def get_uploadedByName(self, obj):
+        """Readable uploader name for explorer columns; '' when unattributed."""
+        user = obj.uploaded_by
+        return user.username if user else ''
 
 
 class CollectionSerializer(serializers.ModelSerializer):

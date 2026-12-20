@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -188,12 +189,16 @@ class ScreenshotListTests(ArchiveBase):
         expected_keys = {
             'id', 'animeId', 'episodeId', 'title', 'sceneTitle', 'characters', 'tags',
             'notes', 'description', 'timecode', 'storage', 'thumbUrl', 'originalUrl',
-            'favourite', 'uploadedBy', 'uploadedAt', 'viewedAt', 'width', 'height',
+            'favourite', 'uploadedBy', 'uploadedByName', 'uploadedAt', 'updatedAt',
+            'viewedAt', 'width', 'height', 'mimeType', 'fileSize',
         }
         self.assertLessEqual(expected_keys, set(frame))
         self.assertIsInstance(frame['id'], str)
         self.assertIsInstance(frame['animeId'], str)
         self.assertIn(frame['uploadedBy'], {'u1', 'u2'})
+        self.assertIn(frame['uploadedByName'], {'haruki', 'miyu'})
+        self.assertIsInstance(frame['updatedAt'], str)
+        self.assertIsInstance(frame['mimeType'], str)
         self.assertIsInstance(frame['tags'], list)
         self.assertTrue(all(isinstance(t, str) for t in frame['tags']))
         self.assertIsInstance(frame['characters'], list)
@@ -780,6 +785,18 @@ class ScreenshotWriteTests(ArchiveBase):
         self.assertIs(res.json()['favourite'], True)
         self.img_shrine.refresh_from_db()
         self.assertEqual(self.img_shrine.title, 'Renamed Frame')
+
+    def test_patch_bumps_updated_at_but_not_uploaded_at(self):
+        before = self.client.get(f'/api/screenshots/{self.img_shrine.pk}/').json()
+        time.sleep(0.02)
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'title': 'Modified stamp'}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertGreater(body['updatedAt'], before['updatedAt'])
+        self.assertEqual(body['uploadedAt'], before['uploadedAt'])
 
     def test_patch_updates_full_metadata_and_clears_lists(self):
         res = self.client.patch(

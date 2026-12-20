@@ -48,10 +48,20 @@
 
     <div class="section-head">
       <h2 class="section-title">Cuts in this series</h2>
-      <span class="code">{{ filteredShots.length }} shown</span>
+      <div class="section-tools">
+        <span class="code">{{ filteredShots.length }} shown</span>
+        <ExplorerToolbar
+          v-model:sort-field="sortField"
+          v-model:sort-dir="sortDir"
+          v-model:group-by="groupBy"
+          :sort-options="SORT_FIELDS"
+          :group-options="GROUP_FIELDS"
+        />
+      </div>
     </div>
 
     <GalleryGrid
+      v-if="loading || groupBy === 'none' || !filteredShots.length"
       :items="filteredShots"
       :loading="loading"
       mode="masonry"
@@ -60,6 +70,22 @@
       @open="openViewer"
       @toggle-favourite="handleFav"
     />
+    <div v-else class="cut-groups">
+      <section v-for="group in groupedShots" :key="`${groupBy}:${group.key}`" class="cut-group">
+        <header class="cut-group__head">
+          <h3 class="cut-group__title">{{ group.key }}</h3>
+          <span class="code">{{ group.items.length }}</span>
+        </header>
+        <GalleryGrid
+          :items="group.items"
+          mode="masonry"
+          :selected="emptySelection"
+          :selectable="false"
+          @open="openViewer"
+          @toggle-favourite="handleFav"
+        />
+      </section>
+    </div>
     <ImageViewer
       v-if="viewerOpen"
       :items="filteredShots"
@@ -105,8 +131,20 @@ import {
   useScreenshotsQuery,
 } from '~/services/api/queries'
 import type { Anime, Screenshot, Episode } from '~/services/api/types'
-import { animeNo } from '~/utils/catalog'
+import { animeNo, cutNo } from '~/utils/catalog'
+import {
+  alphaBucket,
+  collator,
+  dateBucket,
+  orderedGroupKeys,
+  sizeBucket,
+  stamp,
+  timecodeBucket,
+  timecodeSeconds,
+  type SortDir,
+} from '~/utils/explorer'
 import EmptyState from '~/components/gallery/EmptyState.vue'
+import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
 
 const route = useRoute()
 const queryClient = useQueryClient()
@@ -123,7 +161,13 @@ const { data: shotsData, isPending: shotsPending, refetch: refetchShots } = useS
 )
 const anime = computed<Anime | null>(() => animeData.value ?? null)
 const animeFailed = animeError
-const episodes = computed<Episode[]>(() => episodesData.value ?? [])
+// The API already orders episodes, but a local sort keeps the reels E01 → end
+// even if a cached response or aggregate ever hands them back unsorted.
+const episodes = computed<Episode[]>(() =>
+  [...(episodesData.value ?? [])].sort(
+    (a, b) => (a.season ?? 1) - (b.season ?? 1) || a.number - b.number,
+  ),
+)
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
 const loading = computed(() => animePending.value || shotsPending.value)
 const viewerOpen = ref(false)
@@ -131,9 +175,117 @@ const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
 const emptySelection = new Set<string>()
 
-const filteredShots = computed(() =>
-  activeEpisode.value ? shots.value.filter((s) => s.episodeId === activeEpisode.value) : shots.value,
-)
+type SortField = 'name' | 'title' | 'modified' | 'created' | 'timecode' | 'size' | 'by' | 'tags'
+type GroupField = 'none' | SortField
+
+const SORT_FIELDS: { value: SortField; label: string }[] = [
+  { value: 'name', label: 'Name' },
+  { value: 'title', label: 'Title' },
+  { value: 'modified', label: 'Date modified' },
+  { value: 'created', label: 'Date created' },
+  { value: 'timecode', label: 'Timecode' },
+  { value: 'size', label: 'Size' },
+  { value: 'by', label: 'By' },
+  { value: 'tags', label: 'Tags' },
+]
+const GROUP_FIELDS: { value: GroupField; label: string }[] = [
+  { value: 'none', label: 'None' },
+  ...SORT_FIELDS,
+]
+const sortField = ref<SortField>('created')
+const sortDir = ref<SortDir>('desc')
+const groupBy = ref<GroupField>('none')
+
+const cutBy = (shot: Screenshot) => shot.uploadedByName || shot.uploadedBy || ''
+const cutTags = (shot: Screenshot) => (shot.tags ?? []).join(', ')
+
+const cutTimecode = (shot: Screenshot) => timecodeSeconds(shot.timecode) ?? -1
+
+// Every slug starts with "CUT-", so an initial-letter bucket would put the whole
+// series in one "C" group. Bucket Name by cut-number range instead.
+const nameBucket = (id: string) => {
+  const n = Number(String(id).replace(/\D/g, '') || 0)
+  const low = Math.floor(n / 100) * 100
+  return `CUT-${String(low).padStart(3, '0')}–${String(low + 99).padStart(3, '0')}`
+}
+
+const compareField = (a: Screenshot, b: Screenshot, field: SortField): number => {
+  switch (field) {
+    case 'name':
+      return collator.compare(cutNo(a.id), cutNo(b.id))
+    case 'title':
+      return collator.compare(a.title || '', b.title || '')
+    case 'modified':
+      return stamp(a.updatedAt) - stamp(b.updatedAt)
+    case 'created':
+      return stamp(a.uploadedAt) - stamp(b.uploadedAt)
+    case 'timecode':
+      return cutTimecode(a) - cutTimecode(b)
+    case 'size':
+      return (a.fileSize ?? 0) - (b.fileSize ?? 0)
+    case 'by':
+      return collator.compare(cutBy(a), cutBy(b))
+    default:
+      return collator.compare(cutTags(a), cutTags(b))
+  }
+}
+
+// The sort applies to whatever the reels are showing: "All" sorts every cut in
+// the series, an episode reel sorts that episode's cuts. Default is Date
+// created descending, which matches the API's own `-created_at` order; the sort
+// is stable, so equal keys keep the server's tie-break order.
+const filteredShots = computed(() => {
+  const rows = activeEpisode.value
+    ? shots.value.filter((s) => s.episodeId === activeEpisode.value)
+    : shots.value
+  const direction = sortDir.value === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => direction * compareField(a, b, sortField.value))
+})
+
+type ShotGroup = { key: string; items: Screenshot[] }
+
+// Explorer-style grouping: groups follow the sort direction, titles bucket by
+// initial letter, dates by relative window, sizes by range, timecodes by
+// five-minute block, names by cut-number range, and multi-valued Tags put a
+// cut under every tag it carries (Untagged when it has none). Group order is
+// canonical ascending from each bucket table and flips for descending.
+const groupedShots = computed<ShotGroup[]>(() => {
+  const rows = filteredShots.value
+  const field = groupBy.value
+  if (field === 'none' || !rows.length) return []
+  const buckets = new Map<string, Screenshot[]>()
+  const add = (key: string, shot: Screenshot) => {
+    const bucket = buckets.get(key)
+    if (bucket) bucket.push(shot)
+    else buckets.set(key, [shot])
+  }
+  for (const shot of rows) {
+    if (field === 'created') add(dateBucket(shot.uploadedAt), shot)
+    else if (field === 'modified') add(dateBucket(shot.updatedAt), shot)
+    else if (field === 'size') add(sizeBucket(shot.fileSize), shot)
+    else if (field === 'timecode') add(timecodeBucket(shot.timecode), shot)
+    else if (field === 'by') add(cutBy(shot) || 'Unknown', shot)
+    else if (field === 'tags') {
+      const tags = shot.tags?.length ? shot.tags : ['Untagged']
+      for (const tag of tags) add(tag, shot)
+    } else if (field === 'name') add(nameBucket(shot.id), shot)
+    else add(alphaBucket(shot.title || ''), shot)
+  }
+  const kind =
+    field === 'created' || field === 'modified'
+      ? 'date'
+      : field === 'size'
+        ? 'size'
+        : field === 'timecode'
+          ? 'timecode'
+          : field === 'title'
+            ? 'alpha'
+            : 'value'
+  return orderedGroupKeys(buckets, kind, sortDir.value).map((key) => ({
+    key,
+    items: buckets.get(key) ?? [],
+  }))
+})
 const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
@@ -248,6 +400,49 @@ const handleFav = async (id: string) => {
   align-items: center;
   gap: 4px;
   color: var(--accent);
+}
+/* The section head carries the explorer toolbar (sort field, direction, group
+   by), so centre the row and let it wrap on narrow screens instead of
+   squeezing the title. */
+.section-head {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.section-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+.cut-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.cut-group__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cut-group__title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .section-tools {
+    width: 100%;
+    justify-content: flex-start;
+  }
 }
 .reels {
   display: flex;

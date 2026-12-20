@@ -172,6 +172,9 @@ class Image(models.Model):
     favourite = models.BooleanField(default=False)
     viewed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Metadata edits bump this; the explorer's "date modified" column and the
+    # admin need a modified stamp that created_at cannot provide.
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ['-created_at', '-id']

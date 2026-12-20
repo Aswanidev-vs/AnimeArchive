@@ -53,10 +53,14 @@ export interface Screenshot {
   originalUrl: string
   favourite: boolean
   uploadedBy: string
+  uploadedByName?: string
   uploadedAt: string
+  updatedAt: string
   viewedAt?: string
   width?: number
   height?: number
+  mimeType?: string
+  fileSize?: number | null
 }
 
 export interface ScreenshotUpdate {

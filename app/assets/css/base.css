@@ -355,7 +355,7 @@ textarea.field {
 }
 
 /* Mobile shell: one column, so the header tightens rather than wrapping oddly. */
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .page-head {
     align-items: flex-start;
     gap: 16px;

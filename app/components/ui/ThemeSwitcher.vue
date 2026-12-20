@@ -41,7 +41,7 @@ const { theme, toggle } = useTheme()
   background: var(--raised);
 }
 /* Phones and touch tablets alike: 44px, without loosening the desktop header. */
-@media (max-width: 767px), (hover: none) {
+@media (max-width: 899px), (hover: none) {
   .theme-switch {
     width: 44px;
     height: 44px;
