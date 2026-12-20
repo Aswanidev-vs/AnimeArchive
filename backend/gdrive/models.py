@@ -86,6 +86,9 @@ class OAuthState(models.Model):
     state = models.CharField(max_length=128, unique=True, db_index=True)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='oauth_states')
     code_verifier = models.CharField(max_length=128, blank=True, default='')
+    # SHA-256 of the per-flow browser nonce handed to the initiating browser
+    # as a signed HttpOnly cookie; the plaintext nonce never touches the DB.
+    browser_nonce_hash = models.CharField(max_length=64, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
