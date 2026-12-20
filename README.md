@@ -137,6 +137,11 @@ Front-end API base (`app/services/api/http.ts`):
 
 Copy `backend/.env.example` to `.env` (or `backend/.env`) and fill in values.
 Never commit a filled `.env` — it is gitignored; `.env.example` is the template.
+All `.env` / `.env.*` files (root and `backend/`) are recursively excluded
+from Docker build contexts via `.dockerignore` (only `.env.example`
+templates are allowed in); supply secrets at runtime via Compose's
+`environment:` / root `.env`, not baked into images. Rotate any credentials
+previously baked into built images.
 
 | Variable | Purpose |
 | --- | --- |
