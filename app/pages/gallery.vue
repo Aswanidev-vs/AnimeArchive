@@ -133,7 +133,12 @@
           @keydown.enter.prevent="runBulkTag"
         />
       </label>
-      <p v-if="parsedTagNames.length" class="tag-modal__preview" aria-label="Tags to apply">
+      <p
+        v-if="parsedTagNames.length"
+        class="tag-modal__preview"
+        role="group"
+        aria-label="Tags to apply"
+      >
         <span v-for="name in parsedTagNames" :key="name" class="tag">{{ name }}</span>
       </p>
       <p v-if="tagError" class="form-error" role="alert">{{ tagError }}</p>

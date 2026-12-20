@@ -52,10 +52,13 @@
           <div class="storage__head">
             <span class="storage__used">{{ formatBytes(overview.storage.usedBytes) }}</span>
             <span class="storage__total">
-              of {{ formatBytes(overview.storage.totalBytes) }} · {{ usedPct }}% used
+              <template v-if="storageHasQuota">
+                of {{ formatBytes(overview.storage.totalBytes) }} · {{ usedPct }}% used
+              </template>
+              <template v-else>capacity unknown</template>
             </span>
           </div>
-          <div class="storage__bar">
+          <div v-if="storageHasQuota" class="storage__bar">
             <span class="storage__fill" :style="{ transform: `scaleX(${usedRatio})` }" />
           </div>
 
@@ -73,7 +76,10 @@
             <div v-for="volume in overview.storage.volumes" :key="volume.name" class="volume">
               <div class="volume__head">
                 <span>{{ volume.name }}</span>
-                <span>{{ formatBytes(volume.usedBytes) }} / {{ formatBytes(volume.totalBytes) }}</span>
+                <span v-if="volume.totalBytes > 0">
+                  {{ formatBytes(volume.usedBytes) }} / {{ formatBytes(volume.totalBytes) }}
+                </span>
+                <span v-else>{{ formatBytes(volume.usedBytes) }} · capacity unknown</span>
               </div>
               <div class="volume__bar">
                 <span
@@ -271,6 +277,7 @@ const overview = computed(() => data.value ?? null)
 
 const adminUrl = computed(() => `${apiBase().replace(/\/api\/?$/, '')}/admin/`)
 
+const storageHasQuota = computed(() => (overview.value?.storage.totalBytes ?? 0) > 0)
 const usedRatio = computed(() => {
   const storage = overview.value?.storage
   if (!storage || storage.totalBytes <= 0) return 0
@@ -313,7 +320,7 @@ const backOfficeLinks = computed(() => {
     { label: 'Episodes', href: `${base}archive/episode/`, icon: ListVideo },
     { label: 'Collections', href: `${base}archive/collection/`, icon: FolderKanban },
     { label: 'Tags', href: `${base}archive/tag/`, icon: TagIcon },
-    { label: 'Members & accounts', href: `${base}auth/user/`, icon: Users },
+    { label: 'Member profiles', href: `${base}archive/profile/`, icon: Users },
     { label: 'Storage accounts', href: `${base}storage/storageaccount/`, icon: HardDrive },
     { label: 'Backup jobs', href: `${base}storage/backupjob/`, icon: Database },
     { label: 'Drive connections', href: `${base}gdrive/googledriveconnection/`, icon: Cloud },
@@ -720,6 +727,18 @@ const backOfficeLinks = computed(() => {
 @media (max-width: 899px) {
   .admin__grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .stats {
+    gap: 10px;
+  }
+  .stat {
+    padding: 12px;
+    column-gap: 8px;
+  }
+  .stat__value {
+    font-size: 22px;
   }
 }
 @media (hover: none) {

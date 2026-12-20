@@ -1905,6 +1905,12 @@ class BulkWorkflowTests(ArchiveBase):
 
     def test_bulk_favourite_stars_listed_cuts_and_leaves_the_flag_alone_elsewhere(self):
         ids = [str(self.img_shrine.pk), str(self.img_rooftop.pk)]
+        listed_before = {
+            image.pk: image.updated_at for image in Image.objects.filter(pk__in=ids)
+        }
+        others_before = dict(
+            Image.objects.exclude(pk__in=ids).values_list('pk', 'favourite')
+        )
         res = self.client.post(
             '/api/screenshots/bulk_favourite/',
             {'imageIds': ids, 'favourite': True},
@@ -1914,10 +1920,14 @@ class BulkWorkflowTests(ArchiveBase):
         self.assertEqual(res.json(), {'updated': ids, 'missing': []})
         for image in Image.objects.filter(pk__in=ids):
             self.assertTrue(image.favourite)
-        # Favourite is a flag, not metadata: updated_at must not move.
+        # Favourite is a flag, not metadata: updated_at must not move on the
+        # listed cuts.
+        for pk, stamp in listed_before.items():
+            self.assertEqual(Image.objects.get(pk=pk).updated_at, stamp)
+        # Unlisted cuts keep their flags.
         self.assertEqual(
-            Image.objects.get(pk=self.img_rain.pk).updated_at,
-            self.img_rain.updated_at,
+            dict(Image.objects.exclude(pk__in=ids).values_list('pk', 'favourite')),
+            others_before,
         )
 
     def test_bulk_favourite_can_clear_the_flag(self):

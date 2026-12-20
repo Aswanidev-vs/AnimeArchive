@@ -268,13 +268,14 @@ the decisions themselves predate it.
 
 ## 2026-12-20 — Admin stays hybrid: Django admin back-office + read-only in-app overview
 
-- **Decision:** Django admin (`/admin/`) stays the write surface for every
-  model, and the Nuxt app gains a single read-only Admin overview page (`/admin`)
-  backed by `GET /api/admin/overview/`: archive counts, storage headroom, each
-  member's Drive connection state, recent uploads, and Drive sync / backup status
-  only when rows exist. Missing bulk workflows (favourite, tag) are added to the
-  gallery selection bar rather than to a new panel. The page deep-links into
-  Django admin for edits.
+- **Decision:** Django admin (`/admin/`) stays the write surface for the
+  archive, storage and API-token models — the Drive bookkeeping models stay
+  read-only there — and the Nuxt app gains a single read-only Admin overview
+  page (`/admin`) backed by `GET /api/admin/overview/`: archive counts, storage
+  headroom, each member's Drive connection state, recent uploads, and Drive
+  sync / backup status only when rows exist. Missing bulk workflows (favourite,
+  tag) are added to the gallery selection bar rather than to a new panel. The
+  page deep-links into Django admin for edits.
 - **Alternatives:** a full admin section in the Nuxt app re-implementing CRUD
   for every model; stock Django admin only; a third-party admin theme (Unfold /
   django-admin-interface).
