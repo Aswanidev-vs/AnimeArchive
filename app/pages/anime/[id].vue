@@ -203,6 +203,14 @@ const cutTypeLabel = (shot: Screenshot) => {
 const cutBy = (shot: Screenshot) => shot.uploadedByName || shot.uploadedBy || ''
 const cutTags = (shot: Screenshot) => (shot.tags ?? []).join(', ')
 
+// Every slug starts with "CUT-", so an initial-letter bucket would put the whole
+// series in one "C" group. Bucket Name by cut-number range instead.
+const nameBucket = (id: string) => {
+  const n = Number(String(id).replace(/\D/g, '') || 0)
+  const low = Math.floor(n / 100) * 100
+  return `CUT-${String(low).padStart(3, '0')}–${String(low + 99).padStart(3, '0')}`
+}
+
 const compareField = (a: Screenshot, b: Screenshot, field: SortField): number => {
   switch (field) {
     case 'name':
@@ -261,7 +269,7 @@ const groupedShots = computed<ShotGroup[]>(() => {
     else if (field === 'tags') {
       const tags = shot.tags?.length ? shot.tags : ['Untagged']
       for (const tag of tags) add(tag, shot)
-    } else if (field === 'name') add(alphaBucket(cutNo(shot.id)), shot)
+    } else if (field === 'name') add(nameBucket(shot.id), shot)
     else add(alphaBucket(shot.title || ''), shot)
   }
   const kind =
@@ -269,7 +277,7 @@ const groupedShots = computed<ShotGroup[]>(() => {
       ? 'date'
       : field === 'size'
         ? 'size'
-        : field === 'name' || field === 'title'
+        : field === 'title'
           ? 'alpha'
           : 'value'
   return orderedGroupKeys(buckets, kind, sortDir.value).map((key) => ({

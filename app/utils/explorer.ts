@@ -80,7 +80,7 @@ export const orderedGroupKeys = (
       return a.localeCompare(b)
     })
   } else {
-    order = [...buckets.keys()].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+    order = [...buckets.keys()].sort((a, b) => collator.compare(a, b))
   }
   return dir === 'desc' ? [...order].reverse() : order
 }

@@ -51,10 +51,6 @@ const toggleDir = () => {
   gap: 8px;
   min-width: 0;
 }
-/* The toolbar sizes its selects to their content, not the page's full width. */
-.explorer :deep(.sort-field) {
-  width: auto;
-}
 .explorer__dir {
   display: grid;
   place-items: center;
@@ -94,8 +90,11 @@ const toggleDir = () => {
   .explorer__pair {
     flex: 1 1 100%;
   }
+  /* Phone: both selects share the row they sit in; the toolbar, not the
+     select component, owns their width. */
   .explorer :deep(.sort-field) {
     flex: 1;
+    min-width: 0;
   }
 }
 </style>

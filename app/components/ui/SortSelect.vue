@@ -59,10 +59,4 @@ const model = defineModel<T>({ required: true })
     height: 44px;
   }
 }
-@media (max-width: 767px) {
-  .sort-field {
-    width: 100%;
-    min-width: 0;
-  }
-}
 </style>
