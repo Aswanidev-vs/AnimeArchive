@@ -10,6 +10,19 @@ export default defineNuxtConfig({
   // first-loads like the plain Vue build did.
   ssr: false,
 
+  // Deny cross-origin framing (clickjacking) on every route, including
+  // SPA fallbacks. CSP carries only frame-ancestors, so scripts/styles
+  // are unrestricted.
+  routeRules: {
+    '/**': {
+      headers: {
+        'Content-Security-Policy': "frame-ancestors 'none'",
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+      },
+    },
+  },
+
   ignore: ['**/.mimocode', '**/.mimocode/**', '**/dist', '**/dist/**'],
 
   experimental: {

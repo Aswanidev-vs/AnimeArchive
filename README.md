@@ -142,6 +142,9 @@ from Docker build contexts via `.dockerignore` (only `.env.example`
 templates are allowed in); supply secrets at runtime via Compose's
 `environment:` / root `.env`, not baked into images. Rotate any credentials
 previously baked into built images.
+The Nuxt app sends `Content-Security-Policy: frame-ancestors 'none'` and
+`X-Frame-Options: DENY` on every route; a reverse proxy in front of it must
+preserve (not strip or overwrite) those headers.
 
 | Variable | Purpose |
 | --- | --- |
