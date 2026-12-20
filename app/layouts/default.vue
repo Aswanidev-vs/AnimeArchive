@@ -120,7 +120,7 @@ const reload = () => window.location.reload()
   flex-shrink: 0;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .app-window__sidebar {
     display: block;
   }
@@ -134,13 +134,13 @@ const reload = () => window.location.reload()
 /* Tablet: the 208px rail plus 28px gutters leaves too little for content. */
 /* Tight gutters until the sidebar expands at 1080: the page keeps the width the
    1023 rail had, so crossing 1024 does not pull the content in. */
-@media (min-width: 768px) and (max-width: 1079px) {
+@media (min-width: 900px) and (max-width: 1079px) {
   .app-window__page {
     padding: 24px 12px 48px;
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .app-shell {
     padding: 0;
   }

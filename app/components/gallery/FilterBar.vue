@@ -405,14 +405,14 @@ onUnmounted(() => {
     min-height: 44px;
   }
 }
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .seg {
     margin-left: 0;
   }
 }
 /* Narrow screens: a 220px menu hung off a trigger near the right edge would
    run past the viewport, so anchor it to the full filter bar instead. */
-@media (max-width: 767px) {
+@media (max-width: 899px) {
   .dd {
     position: static;
   }

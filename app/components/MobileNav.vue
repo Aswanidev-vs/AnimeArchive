@@ -88,7 +88,7 @@ const isActive = (to: string) =>
     line-height: 12px;
   }
 }
-@media (min-width: 768px) {
+@media (min-width: 900px) {
   .mnav {
     display: none;
   }

@@ -68,8 +68,13 @@ def anime_queryset():
 
 
 def episode_queryset():
-    return Episode.objects.select_related('anime').annotate(
-        annotated_screenshot_count=Count('images')
+    # The Count() annotation makes Django drop Meta.ordering, so the reels used
+    # to come back in whatever order the aggregate returned (E06, E01, E07);
+    # order explicitly so episodes always read E01 → end.
+    return (
+        Episode.objects.select_related('anime')
+        .annotate(annotated_screenshot_count=Count('images'))
+        .order_by('season', 'number')
     )
 
 
