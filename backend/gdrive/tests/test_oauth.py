@@ -4,12 +4,18 @@ from unittest import mock
 
 from django.conf import settings
 from django.test import override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
 
+from archive.models import Anime, Collection, Image
+from gdrive import services
 from gdrive.models import (
     GalleryMember,
     GoogleDriveConnection,
     OAuthState,
+    UploadRecord,
 )
+from storage.models import ImageLocation, StorageAccount
 
 from .fakes import (
     CALLBACK_URL,
@@ -65,6 +71,12 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertIn('accounts.google.com', authorization_url)
         self.assertIn('access_type=offline', authorization_url)
         self.assertTrue(OAuthState.objects.filter(user=self.haruki).exists())
+        state_row = OAuthState.objects.get(user=self.haruki)
+        self.assertEqual(len(state_row.browser_nonce_hash), 64)
+        cookie = response.cookies['aa_google_oauth_nonce']
+        self.assertEqual(cookie['path'], '/api/auth/google/')
+        self.assertEqual(cookie['samesite'], 'Lax')
+        self.assertIn('httponly', cookie)
 
         self.assertEqual(
             FakeFlow.instances[-1].scopes,
@@ -132,29 +144,83 @@ class OAuthEndpointTests(GDriveTestCase):
 
         self.assert_error_response(response, 400, 'GOOGLE_AUTH_CODE_INVALID')
 
-    def test_callback_binds_to_state_owner_not_caller(self):
+    def test_callback_same_browser_cookie_binds_to_state_owner(self):
         # The browser arrives from Google without our session cookie (the
-        # redirect host differs from the app host), so the connection must
-        # belong to whoever the state was minted for — here miyu — even
-        # when haruki's session happens to be the caller.
-        OAuthState.objects.create(
-            state='state-miyu', user=self.miyu, code_verifier='test-verifier')
-        response = self._callback(self.haruki, 'state-miyu')
+        # redirect host differs from the app host), but it does carry the
+        # browser-nonce cookie set at login. That cookie plus the state row
+        # bind the connection to miyu, the state owner — no session needed.
+        victim = APIClient()
+        victim.force_authenticate(user=self.miyu)
+        login_response = victim.get(LOGIN_URL)
+        self.assertEqual(
+            login_response.status_code, 200, response_payload(login_response))
+        state = OAuthState.objects.filter(user=self.miyu).order_by('-id').first().state
+        # Even if a different app session happens to call the callback, the
+        # browser cookie + state row (miyu) decide ownership, not the caller.
+        victim.force_authenticate(user=self.haruki)
+        response = victim.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
         self.assertEqual(response.status_code, 200, response_payload(response))
         self.assertTrue(
             GoogleDriveConnection.objects.filter(user=self.miyu).exists())
         self.assertFalse(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
 
-    def test_callback_anonymous_with_valid_state_succeeds(self):
-        # The real cross-host redirect: no session at all, state carries it.
-        state, _ = self.login_state(self.haruki)
-        self.client.force_authenticate(user=None)
-        response = self.client.get(
+    def test_callback_cross_session_rejected_and_consumes_state(self):
+        # A leaked/attacker-used state presented from a different browser
+        # (no login cookie) must fail and burn the state, creating nothing.
+        victim = APIClient()
+        victim.force_authenticate(user=self.miyu)
+        victim.get(LOGIN_URL)
+        state = OAuthState.objects.filter(user=self.miyu).order_by('-id').first().state
+
+        attacker = APIClient()
+        attacker.force_authenticate(user=self.haruki)
+        response = attacker.get(
             CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.miyu).exists())
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
+
+    def test_callback_tampered_browser_cookie_rejected(self):
+        state, _ = self.login_state(self.haruki)
+        attacker = APIClient()
+        attacker.cookies['aa_google_oauth_nonce'] = 'tampered:value'
+        response = attacker.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
+
+    def test_other_browser_error_callback_does_not_consume_state(self):
+        # access_denied from a browser without the nonce cookie must not
+        # burn the initiating browser's pending state.
+        state, _ = self.login_state(self.haruki)
+        other = APIClient()
+        response = other.get(
+            CALLBACK_URL, {'error': 'access_denied', 'state': state})
+        self.assert_error_response(response, 400, 'GOOGLE_ACCESS_DENIED')
+        self.assertTrue(OAuthState.objects.filter(state=state).exists())
+
+        response = self._callback(self.haruki, state)
         self.assertEqual(response.status_code, 200, response_payload(response))
         self.assertTrue(
             GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+
+    def test_callback_anonymous_without_browser_cookie_rejected(self):
+        # Valid state, but this browser never did the login step: reject.
+        state, _ = self.login_state(self.haruki)
+        anonymous = APIClient()
+        response = anonymous.get(
+            CALLBACK_URL, {'code': 'fake-code', 'state': state})
+        self.assert_error_response(response, 400, 'INVALID_OAUTH_STATE')
+        self.assertFalse(
+            GoogleDriveConnection.objects.filter(user=self.haruki).exists())
+        self.assertFalse(OAuthState.objects.filter(state=state).exists())
 
     def test_callback_redirects_browser_back_to_app(self):
         # Google sends the browser here; a JSON body would strand the member
@@ -303,6 +369,111 @@ class OAuthEndpointTests(GDriveTestCase):
         connection.refresh_from_db()
         self.assertEqual(connection.get_refresh_token(), 'rt-new')
         self.assertEqual(connection.get_access_token(), 'ya29.test')
+
+    def test_connected_different_account_reconnect_rejected(self):
+        connection = connect_user(
+            self.haruki, sub='g-haru', email='haru@example.com',
+            folder_id='folder-haru', refresh='rt-old', access='ya29.old',
+        )
+        screenshot = make_screenshot(
+            connection, uploaded_by=self.haruki, google_file_id='file-still-old')
+        self.verify_mock.return_value = {'sub': 'g-other', 'email': 'other@example.com'}
+        FakeFlow.next_refresh_token = 'rt-other'
+        state, _ = self.login_state(self.haruki)
+
+        with mock.patch('gdrive.services.urllib.request.urlopen',
+                        side_effect=_fake_urlopen) as urlopen_mock:
+            response = self._callback(self.haruki, state)
+
+        payload = self.assert_error_response(response, 403, 'PERMISSION_DENIED')
+        self.assertIn(
+            'Disconnect your current Google account', payload.get('message', ''))
+        urlopen_mock.assert_not_called()
+        connection.refresh_from_db()
+        screenshot.refresh_from_db()
+        self.assertEqual(connection.google_account_id, 'g-haru')
+        self.assertEqual(connection.google_email, 'haru@example.com')
+        self.assertEqual(connection.get_refresh_token(), 'rt-old')
+        self.assertEqual(connection.get_access_token(), 'ya29.old')
+        self.assertEqual(connection.drive_folder_id, 'folder-haru')
+        self.assertTrue(connection.is_connected)
+        self.assertEqual(screenshot.status, 'available')
+
+    def test_disconnected_different_account_rebind_cleans_old_artifacts(self):
+        connection = connect_user(
+            self.haruki, sub='g-old', email='old@example.com',
+            folder_id='folder-old-account', refresh='rt-old', access='ya29.old',
+        )
+        # Explicitly disconnected row with a residual token (defensive path):
+        # rebind must revoke it, never carry it to the new account.
+        connection.is_connected = False
+        connection.last_synced_at = timezone.now()
+        connection.save()
+        screenshot = make_screenshot(
+            connection, uploaded_by=self.haruki, google_file_id='file-old-1')
+        self.assertTrue(services.store_cached_drive_bytes('file-old-1', b'old-bytes'))
+        self.assertIsNotNone(services.get_cached_drive_path('file-old-1'))
+        cover = Collection.objects.create(
+            name='Old cover', cover_drive_file_id='file-old-1')
+        keep_cover = Collection.objects.create(
+            name='Keep cover', cover_drive_file_id='file-keep')
+        record = UploadRecord.objects.create(
+            user=self.haruki, connection=connection, screenshot=screenshot,
+            google_file_id='file-old-1', original_filename='frame.png',
+            status='completed')
+        anime = Anime.objects.create(title='Frame Anime')
+        image = Image.objects.create(anime=anime, uploaded_by=self.haruki)
+        drive_account = StorageAccount.objects.create(
+            owner=self.haruki, provider=StorageAccount.GDRIVE,
+            account_label='old',
+            credentials_reference=f'gdrive-connection:{connection.pk}')
+        drive_location = ImageLocation.objects.create(
+            image=image, storage_account=drive_account, object_key='file-old-1')
+        local_account = StorageAccount.objects.create(
+            provider=StorageAccount.LOCAL, account_label='local')
+        local_location = ImageLocation.objects.create(
+            image=image, storage_account=local_account, object_key='local/frame.jpg')
+
+        self.verify_mock.return_value = {'sub': 'g-new', 'email': 'new@example.com'}
+        FakeFlow.next_refresh_token = None
+        state, _ = self.login_state(self.haruki)
+        with mock.patch('gdrive.services.urllib.request.urlopen',
+                        side_effect=_fake_urlopen) as urlopen_mock:
+            response = self._callback(self.haruki, state)
+
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        urlopen_mock.assert_called_once()
+        self.assertIn(b'rt-old', urlopen_mock.call_args.kwargs['data'])
+
+        connection.refresh_from_db()
+        self.assertEqual(connection.google_account_id, 'g-new')
+        self.assertEqual(connection.google_email, 'new@example.com')
+        self.assertFalse(connection.get_refresh_token())
+        self.assertTrue(connection.reauth_required)
+        self.assertTrue(connection.is_connected)
+        self.assertTrue(connection.drive_folder_id)
+        self.assertNotEqual(connection.drive_folder_id, 'folder-old-account')
+        self.assertIsNone(connection.last_synced_at)
+
+        screenshot.refresh_from_db()
+        self.assertEqual(screenshot.status, 'disconnected')
+        gallery_ids = {
+            shot.google_file_id
+            for shot in services.gallery_screenshots_for(self.haruki)
+        }
+        self.assertNotIn('file-old-1', gallery_ids)
+        self.assertIsNone(services.get_cached_drive_path('file-old-1'))
+
+        cover.refresh_from_db()
+        keep_cover.refresh_from_db()
+        self.assertEqual(cover.cover_drive_file_id, '')
+        self.assertEqual(keep_cover.cover_drive_file_id, 'file-keep')
+
+        record.refresh_from_db()
+        self.assertIsNone(record.connection_id)
+        self.assertFalse(ImageLocation.objects.filter(pk=drive_location.pk).exists())
+        self.assertTrue(ImageLocation.objects.filter(pk=local_location.pk).exists())
+        self.assertTrue(Image.objects.filter(pk=image.pk).exists())
 
     def test_callback_cannot_steal_other_users_account(self):
         connect_user(
