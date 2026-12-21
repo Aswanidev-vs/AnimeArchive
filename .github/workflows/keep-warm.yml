@@ -1,0 +1,23 @@
+name: Keep Wasmer API warm
+
+# Wasmer Edge recycles idle instances after a few minutes; the first
+# request after that pays a full WASIX/Django cold start (seconds).
+# A lightweight authenticated-free ping every 5 minutes keeps an
+# instance warm for interactive use at ~9k requests/month (<1% of the
+# free-plan request quota). Schedules only run from the default branch.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping API (warms instance + DB connection pool)
+        run: curl -fsS --max-time 60 -o /dev/null https://animearchive-api.wasmer.app/api/anime/
