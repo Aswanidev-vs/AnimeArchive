@@ -241,32 +241,45 @@ class AdminActivityView(APIView):
             offset = 0
         limit = max(1, min(limit, ACTIVITY_MAX_LIMIT))
         offset = max(0, offset)
-        fetch = offset + limit
 
-        entries = []
+        sources = []
         total = 0
         if kind in ('all', 'upload'):
             qs = UploadRecord.objects.select_related('user').order_by('-started_at', '-pk')
-            total += qs.count()
-            entries.extend(_upload_entry(r) for r in qs[:fetch])
+            count = qs.count()
+            total += count
+            sources.append((qs, count, _upload_entry))
         if kind in ('all', 'sync'):
             qs = (
                 DriveSyncRecord.objects.select_related('connection__user')
                 .order_by('-started_at', '-pk')
             )
-            total += qs.count()
-            entries.extend(_sync_entry(r) for r in qs[:fetch])
+            count = qs.count()
+            total += count
+            sources.append((qs, count, _sync_entry))
         if kind in ('all', 'admin'):
             qs = (
                 LogEntry.objects.select_related('user', 'content_type')
                 .order_by('-action_time', '-pk')
             )
-            total += qs.count()
-            entries.extend(_admin_entry(e) for e in qs[:fetch])
+            count = qs.count()
+            total += count
+            sources.append((qs, count, _admin_entry))
 
-        entries.sort(key=lambda e: e['createdAt'], reverse=True)
+        if offset >= total:
+            entries = []
+        else:
+            # Each source only needs its top `offset + limit` rows, and no
+            # more than it actually has. Huge offsets already returned above,
+            # so client input can never trigger an unbounded slice.
+            fetch = offset + limit
+            entries = []
+            for qs, count, mapper in sources:
+                entries.extend(mapper(row) for row in qs[:min(fetch, count)])
+            entries.sort(key=lambda e: e['createdAt'], reverse=True)
+            entries = entries[offset:offset + limit]
         return Response({
-            'entries': entries[offset:offset + limit],
+            'entries': entries,
             'kind': kind,
             'limit': limit,
             'offset': offset,

@@ -1,5 +1,5 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
-import { useQuery, type QueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/vue-query'
 import { api } from './client'
 import type { ScreenshotFilters } from './types'
 
@@ -94,9 +94,18 @@ export function useAdminActivityQuery(
   kind: MaybeRefOrGetter<string>,
   limit: MaybeRefOrGetter<number>,
 ) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: computed(() => queryKeys.adminActivity(String(toValue(kind)), Number(toValue(limit)))),
-    queryFn: () => api.adminActivity(String(toValue(kind)), Number(toValue(limit))),
+    queryFn: ({ pageParam }) =>
+      api.adminActivity(String(toValue(kind)), Number(toValue(limit)), pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => {
+      const next = lastPage.offset + lastPage.entries.length
+      return lastPage.entries.length > 0 && next < lastPage.total ? next : undefined
+    },
+    // Keep the current rows visible while a new filter or page loads
+    // instead of flashing the empty/pending state.
+    placeholderData: keepPreviousData,
   })
 }
 

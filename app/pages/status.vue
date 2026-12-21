@@ -257,6 +257,9 @@ const issues = computed(() => {
   if (overview.value?.driveSync?.status === 'failed') {
     found.push('The latest Drive sync failed.')
   }
+  if (overview.value && !overview.value.storage.connected) {
+    found.push('Storage is disconnected — uploads are using the local fallback.')
+  }
   const backups = overview.value?.backups
   if (backups && backups.failed > 0) {
     found.push(`${backups.failed} backup ${backups.failed === 1 ? 'job has' : 'jobs have'} failed.`)
