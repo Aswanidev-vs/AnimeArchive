@@ -141,6 +141,15 @@ def list_active_sessions(request):
             continue
         if str(decoded.get('_auth_user_id')) != user_id:
             continue
+        if record.session_key != current_key and (
+            not decoded.get(DEVICE_SESSION_KEY)
+            or not isinstance(decoded.get(LAST_SEEN_SESSION_KEY), int)
+        ):
+            # Pre-tracking session rows (often orphaned by the old cross-site
+            # cookie drops, or admin logins never used again) have no device
+            # metadata. Hide them instead of guessing "Desktop" until their
+            # next authenticated request backfills the real category.
+            continue
         rows.append({
             'id': _session_id(record.session_key),
             'device': _session_device(decoded),
