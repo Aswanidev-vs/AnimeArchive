@@ -154,6 +154,14 @@ export interface AppUser {
   username: string
 }
 
+export interface UserSession {
+  id: string
+  device: 'mobile' | 'desktop'
+  current: boolean
+  startedAt: string | null
+  lastSeenAt: string | null
+}
+
 export interface GoogleStatus {
   connected: boolean
   googleAccountId: string | null

@@ -131,6 +131,72 @@
 
       <section class="panel card card--wide">
         <header class="card__head">
+          <h2 class="card__title">Active sessions</h2>
+          <span class="label">{{ sessionSummary }}</span>
+        </header>
+
+        <p v-if="!sessionUser" class="card__note">
+          Sign in above to see where your account is signed in.
+        </p>
+
+        <template v-else>
+          <div v-if="sessionsPending" class="session-list__loading" role="status" aria-live="polite">
+            <span class="sr-only">Loading active sessions…</span>
+            <span class="token-skeleton shimmer" aria-hidden="true" />
+            <span class="token-skeleton token-skeleton--short shimmer" aria-hidden="true" />
+          </div>
+
+          <div v-else-if="sessionsError" class="session-list__error" role="alert">
+            <p class="form-error">{{ errorMessage(sessionsError, 'Could not load active sessions.') }}</p>
+            <button type="button" class="btn btn--sm" @click="refetchSessions()">
+              <RefreshCw :size="14" aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+
+          <p v-else-if="!sessions.length" class="session-list__empty">No active sessions found.</p>
+
+          <ul v-else class="session-list">
+            <li
+              v-for="session in sessions"
+              :key="session.id"
+              class="session-row"
+              :class="{ 'session-row--current': session.current }"
+            >
+              <span class="session-row__icon" aria-hidden="true">
+                <component :is="session.device === 'mobile' ? Smartphone : Monitor" :size="18" />
+              </span>
+              <div class="session-row__main">
+                <div class="session-row__title">
+                  <span class="session-row__device">{{ sessionDeviceLabel(session.device) }}</span>
+                  <span v-if="session.current" class="session-badge">
+                    <span class="dot" aria-hidden="true" />
+                    Current session
+                  </span>
+                </div>
+                <div class="session-row__meta">
+                  <span class="session-row__meta-item">
+                    <template v-if="session.current">Active now</template>
+                    <template v-else-if="session.lastSeenAt">Last active {{ formatSessionTime(session.lastSeenAt) }}</template>
+                    <template v-else>Active session</template>
+                  </span>
+                  <span v-if="session.startedAt" class="session-row__meta-item">
+                    Started {{ formatSessionTime(session.startedAt) }}
+                  </span>
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <p class="card__note">
+            Each browser you sign in with appears here until you sign out or its session expires.
+            Use Sign out in the Account card to end this session.
+          </p>
+        </template>
+      </section>
+
+      <section class="panel card card--wide">
+        <header class="card__head">
           <h2 class="card__title">Google Drive</h2>
           <span class="label">
             {{ !sessionUser ? 'Sign in first' : google?.connected ? 'Connected' : 'Not connected' }}
@@ -457,14 +523,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Trash2, Upload } from '@lucide/vue'
+import { Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
-import type { ApiToken, ApiTokenCreated, ImportResult } from '~/services/api/types'
+import type { ApiToken, ApiTokenCreated, ImportResult, UserSession } from '~/services/api/types'
 import {
   invalidateGoogleData,
   queryKeys,
   useApiTokensQuery,
+  useAppSessionsQuery,
   useGoogleQuotaQuery,
   useGoogleStatusQuery,
   useSessionQuery,
@@ -487,6 +554,37 @@ const sessionUser = computed(() => sessionData.value ?? null)
 const username = ref('')
 const password = ref('')
 const authError = ref('')
+
+const sessionsEnabled = computed(() => Boolean(sessionUser.value))
+const {
+  data: sessionsData,
+  isPending: sessionsPending,
+  error: sessionsError,
+  refetch: refetchSessions,
+} = useAppSessionsQuery(sessionsEnabled)
+const sessions = computed<UserSession[]>(() => sessionsData.value ?? [])
+const sessionSummary = computed(() => {
+  if (!sessionUser.value) return 'Sign in first'
+  if (sessionsPending.value) return 'Loading…'
+  if (sessionsError.value) return 'Unavailable'
+  const count = sessions.value.length
+  if (!count) return 'None'
+  return `${count} ${count === 1 ? 'session' : 'sessions'}`
+})
+const sessionDeviceLabel = (device: UserSession['device']) =>
+  device === 'mobile' ? 'Phone / mobile' : 'Desktop'
+const formatSessionTime = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime())
+    ? 'Unknown'
+    : date.toLocaleString(undefined, {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+}
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -780,6 +878,7 @@ const signIn = async () => {
     tokenCreateError.value = ''
     tokenRevokeError.value = ''
     queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+    queryClient.removeQueries({ queryKey: queryKeys.appSessions })
     queryClient.setQueryData(queryKeys.session, user)
     queryClient.removeQueries({ queryKey: queryKeys.google })
     await queryClient.invalidateQueries({ queryKey: queryKeys.google })
@@ -805,6 +904,7 @@ const signOut = async () => {
   queryClient.setQueryData(queryKeys.session, null)
   queryClient.removeQueries({ queryKey: queryKeys.google })
   queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+  queryClient.removeQueries({ queryKey: queryKeys.appSessions })
   dismissNewToken()
   tokenName.value = ''
   tokenCreateError.value = ''
@@ -1361,6 +1461,110 @@ const disconnectGoogle = async () => {
 }
 .token-row__revoke {
   flex: 0 0 auto;
+}
+.session-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.session-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.session-row:first-child {
+  padding-top: 0;
+}
+.session-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.session-row__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  color: var(--text-muted);
+}
+.session-row--current .session-row__icon {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.session-row__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+.session-row__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.session-row__device {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.session-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.session-row__meta-item + .session-row__meta-item::before {
+  content: '·';
+  margin-right: 8px;
+}
+.session-list__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.session-list__empty {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.session-list__error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 @media (max-width: 599px) {
   .api-endpoint-row {
