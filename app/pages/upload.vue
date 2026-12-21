@@ -47,6 +47,22 @@
       wide
       @close="closeModal"
     >
+      <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
+        <button
+          v-for="item in queue"
+          :key="item.id"
+          type="button"
+          class="up-thumb"
+          :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
+          :aria-pressed="item.id === activeId"
+          :aria-label="`Edit ${item.file.name}`"
+          @click="activeId = item.id"
+        >
+          <img :src="item.previewUrl" alt="" />
+          <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
+        </button>
+      </div>
+
       <div v-if="activeItem" class="up-grid">
         <div class="up-preview-col">
           <div class="up-preview">
@@ -170,22 +186,6 @@
             Required: {{ missingFields(activeItem).join(', ') }}
           </p>
         </div>
-      </div>
-
-      <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
-        <button
-          v-for="item in queue"
-          :key="item.id"
-          type="button"
-          class="up-thumb"
-          :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
-          :aria-pressed="item.id === activeId"
-          :aria-label="`Edit ${item.file.name}`"
-          @click="activeId = item.id"
-        >
-          <img :src="item.previewUrl" alt="" />
-          <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
-        </button>
       </div>
 
       <template #actions>
@@ -587,11 +587,15 @@ const startUpload = async () => {
   color: var(--text-2);
 }
 
-/* Modal body: preview left, entry form right */
+/* Modal body: preview left, entry form right. Both the grid and the queue
+   strip must keep their natural height inside the scrollable modal body —
+   without flex-shrink: 0 a short viewport crushes the strip to a few pixels
+   and clips the thumbnails. */
 .up-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1fr);
   gap: 20px;
+  flex-shrink: 0;
 }
 .up-preview-col {
   display: flex;
@@ -622,6 +626,7 @@ const startUpload = async () => {
 }
 .up-strip {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;
