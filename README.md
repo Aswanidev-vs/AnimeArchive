@@ -67,9 +67,11 @@ Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
    `/api/anime/`, `/api/collections/`, …) and shares cached results across
    pages; mutations invalidate the affected keys.
 2. Gallery cards use locally cached thumbnails. The viewer streams originals:
-   local files via signed `/media/<path>?exp=...&sig=...` URLs and Drive files
-   via short-lived signed preview URLs (`?exp=...&sig=...`). Both require a
-   valid, unexpired signature.
+   local files via signed `/media/<path>?exp=...&sig=...` URLs (a valid,
+   unexpired signature is always required) and Drive files via short-lived
+   signed preview URLs (`?exp=...&sig=...`), which anonymous `<img>` loads
+   need; a signed-in gallery member can also stream Drive previews through
+   their session without a signature.
 3. Signed URLs stay stable within a time window so browsers can cache them
    (local media responses carry `Cache-Control: private`). The origin keeps a
    bounded disk cache of Drive preview bytes outside `MEDIA_ROOT` (default

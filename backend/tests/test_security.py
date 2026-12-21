@@ -395,6 +395,19 @@ class AnonymousWriteAttributionTests(ArchiveBase):
         )
         self.assertEqual(providers, {'local'})
 
+    def test_request_user_normalisation_never_passes_anonymous_users(self):
+        from types import SimpleNamespace
+
+        from django.contrib.auth.models import AnonymousUser
+
+        from archive.views import _authenticated_user
+
+        self.assertIsNone(_authenticated_user(SimpleNamespace(user=None)))
+        self.assertIsNone(_authenticated_user(SimpleNamespace(user=AnonymousUser())))
+        self.assertEqual(
+            _authenticated_user(SimpleNamespace(user=self.owner)), self.owner
+        )
+
     def test_anonymous_collection_cover_stays_local_and_ownerless(self):
         self._connect_owner_drive()
         with mock.patch('gdrive.services.upload_screenshot') as upload_screenshot:
