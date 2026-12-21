@@ -92,6 +92,24 @@ class OAuthEndpointTests(GDriveTestCase):
         response = self.client.get(LOGIN_URL)
         self.assertIn(response.status_code, (401, 403))
 
+    @override_settings(
+        SESSION_COOKIE_SAMESITE='None',
+        SESSION_COOKIE_SECURE=True,
+        CSRF_COOKIE_SAMESITE='None',
+        CSRF_COOKIE_SECURE=True,
+    )
+    def test_login_nonce_cookie_carries_cross_site_policy(self):
+        # Hosted web/API subdomains are cross-site; a Lax nonce cookie is
+        # dropped or never stored by the browser, so the callback's browser
+        # nonce check fails with "Invalid or expired OAuth state".
+        self.client.force_authenticate(user=self.haruki)
+        response = self.client.get(LOGIN_URL)
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        cookie = response.cookies['aa_google_oauth_nonce']
+        self.assertEqual(cookie['samesite'], 'None')
+        self.assertTrue(cookie['secure'])
+        self.assertIn('httponly', cookie)
+
     def test_callback_success_creates_connection_and_folder(self):
         state, _ = self.login_state(self.haruki)
         FakeFlow.next_refresh_token = 'rt-new'
