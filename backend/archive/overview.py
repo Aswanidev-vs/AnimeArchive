@@ -6,7 +6,10 @@ API's open-by-default posture, so it must never expose secrets: no Drive
 tokens, OAuth verifiers, sync page tokens or signing keys.
 """
 
+from django.contrib.admin.models import ADDITION, CHANGE, DELETION, LogEntry
+from django.db import connection as _db_connection
 from django.db.models import Count
+from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -14,7 +17,7 @@ from archive.models import Anime, Collection, Episode, Image, Profile
 from archive.serializers import ImageSerializer
 from archive.views import _authenticated_user, image_queryset, storage_summary
 from gdrive import services as gdrive_services
-from gdrive.models import DriveSyncRecord
+from gdrive.models import DriveSyncRecord, UploadRecord
 from storage.models import BackupJob
 
 RECENT_UPLOAD_LIMIT = 6
@@ -127,4 +130,145 @@ class AdminOverviewView(APIView):
             ).data,
             'driveSync': _latest_drive_sync(),
             'backups': _backup_summary(),
+        })
+
+
+class SystemStatusView(APIView):
+    """`GET /api/status/` — liveness + database reachability for /status.
+
+    Deliberately minimal: it proves the API process and its database are
+    answering without exposing hosts, keys, or configuration.
+    """
+
+    def get(self, request):
+        try:
+            with _db_connection.cursor() as cursor:
+                cursor.execute('SELECT 1')
+                cursor.fetchone()
+            database = 'ok'
+        except Exception:
+            database = 'error'
+        return Response({
+            'status': 'ok' if database == 'ok' else 'degraded',
+            'database': database,
+            'checkedAt': timezone.now(),
+        })
+
+
+def _upload_entry(record):
+    detail = (record.error_message or '')[:160]
+    if not detail:
+        detail = f'{record.mime_type or "image"} · {record.file_size or 0} bytes'
+    return {
+        'id': f'upload-{record.pk}',
+        'kind': 'upload',
+        'title': record.original_filename or 'Untitled upload',
+        'detail': detail,
+        'status': record.status,
+        'actor': record.user.username if record.user else '',
+        'createdAt': record.started_at,
+    }
+
+
+def _sync_entry(record):
+    connection = record.connection
+    who = ''
+    if connection is not None:
+        who = connection.google_email or connection.user.username
+    detail = (
+        f'{who} · {record.files_processed} files processed'
+        f' · {record.error_count} errors'
+    )
+    if record.status == DriveSyncRecord.FAILED and record.error_details:
+        detail += f' · {record.error_details}'[:200]
+    return {
+        'id': f'sync-{record.pk}',
+        'kind': 'sync',
+        'title': f'Drive sync ({record.sync_type})',
+        'detail': detail,
+        'status': record.status,
+        'actor': connection.user.username if connection is not None else '',
+        'createdAt': record.started_at,
+    }
+
+
+_ADMIN_ACTION_STATUS = {
+    ADDITION: 'created',
+    CHANGE: 'changed',
+    DELETION: 'deleted',
+}
+
+
+def _admin_entry(entry):
+    content_type = entry.content_type
+    model = f'{content_type.app_label}.{content_type.model}' if content_type else ''
+    status = _ADMIN_ACTION_STATUS.get(entry.action_flag, 'changed')
+    return {
+        'id': f'admin-{entry.pk}',
+        'kind': 'admin',
+        'title': (entry.object_repr or 'Admin action')[:120],
+        'detail': f'{status} · {model}',
+        'status': status,
+        'actor': entry.user.username if entry.user else '',
+        'createdAt': entry.action_time,
+    }
+
+
+ACTIVITY_KINDS = ('all', 'upload', 'sync', 'admin')
+ACTIVITY_MAX_LIMIT = 200
+ACTIVITY_DETAIL_MAX_LENGTH = 160
+
+
+class AdminActivityView(APIView):
+    """`GET /api/admin/activity/` — merged, newest-first activity ledger.
+
+    Combines Drive upload attempts, Drive sync runs, and Django admin
+    actions for the in-app `/log` page. Read-only like the overview: sync
+    page tokens and admin change payloads are never included.
+    """
+
+    def get(self, request):
+        kind = (request.query_params.get('kind') or 'all').strip().lower()
+        if kind not in ACTIVITY_KINDS:
+            kind = 'all'
+        try:
+            limit = int(request.query_params.get('limit') or 100)
+        except (TypeError, ValueError):
+            limit = 100
+        try:
+            offset = int(request.query_params.get('offset') or 0)
+        except (TypeError, ValueError):
+            offset = 0
+        limit = max(1, min(limit, ACTIVITY_MAX_LIMIT))
+        offset = max(0, offset)
+        fetch = offset + limit
+
+        entries = []
+        total = 0
+        if kind in ('all', 'upload'):
+            qs = UploadRecord.objects.select_related('user').order_by('-started_at', '-pk')
+            total += qs.count()
+            entries.extend(_upload_entry(r) for r in qs[:fetch])
+        if kind in ('all', 'sync'):
+            qs = (
+                DriveSyncRecord.objects.select_related('connection__user')
+                .order_by('-started_at', '-pk')
+            )
+            total += qs.count()
+            entries.extend(_sync_entry(r) for r in qs[:fetch])
+        if kind in ('all', 'admin'):
+            qs = (
+                LogEntry.objects.select_related('user', 'content_type')
+                .order_by('-action_time', '-pk')
+            )
+            total += qs.count()
+            entries.extend(_admin_entry(e) for e in qs[:fetch])
+
+        entries.sort(key=lambda e: e['createdAt'], reverse=True)
+        return Response({
+            'entries': entries[offset:offset + limit],
+            'kind': kind,
+            'limit': limit,
+            'offset': offset,
+            'total': total,
         })
