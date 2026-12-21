@@ -7,6 +7,7 @@
 
 import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
+  ActivityPage,
   AdminOverview,
   Anime,
   ApiToken,
@@ -28,6 +29,7 @@ import type {
   ScreenshotUpdate,
   SearchResult,
   StorageInfo,
+  SystemStatus,
   UploadItem,
   WipeResult,
 } from './types'
@@ -68,6 +70,8 @@ export interface ApiClient {
   bulkFavouriteScreenshots(ids: string[], favourite: boolean): Promise<BulkFavouriteResult>
   bulkTagScreenshots(ids: string[], tags: string[], mode: BulkTagMode): Promise<BulkTagResult>
   adminOverview(): Promise<AdminOverview>
+  systemStatus(): Promise<SystemStatus>
+  adminActivity(kind: string, limit: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -426,6 +430,16 @@ export const api: ApiClient = {
 
   async adminOverview() {
     return await request<AdminOverview>('/admin/overview/')
+  },
+
+  async systemStatus() {
+    return await request<SystemStatus>('/status/')
+  },
+
+  async adminActivity(kind, limit) {
+    return await request<ActivityPage>('/admin/activity/', {
+      query: { kind, limit: String(limit), offset: '0' },
+    })
   },
 
   async wipeArchive(confirm) {

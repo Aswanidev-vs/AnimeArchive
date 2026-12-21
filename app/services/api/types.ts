@@ -267,6 +267,32 @@ export interface AdminOverview {
   backups: AdminBackupSummary | null
 }
 
+export interface SystemStatus {
+  status: 'ok' | 'degraded'
+  database: 'ok' | 'error'
+  checkedAt: string
+}
+
+export type ActivityKind = 'upload' | 'sync' | 'admin'
+
+export interface ActivityEntry {
+  id: string
+  kind: ActivityKind
+  title: string
+  detail: string
+  status: string
+  actor: string
+  createdAt: string
+}
+
+export interface ActivityPage {
+  entries: ActivityEntry[]
+  kind: string
+  limit: number
+  offset: number
+  total: number
+}
+
 export interface WipeResult {
   deleted: number
   failed: DeleteFailure[]

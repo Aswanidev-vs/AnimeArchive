@@ -85,6 +85,28 @@
           <ShieldCheck :size="18" />
           <span v-if="!isCollapsed" class="nav-link__label">Admin overview</span>
         </NuxtLink>
+        <NuxtLink
+          to="/status"
+          class="nav-link"
+          :class="{ 'is-active': isActive('/status') }"
+          :aria-current="isActive('/status') ? 'page' : undefined"
+          :aria-label="isCollapsed ? 'System status' : undefined"
+          :title="isCollapsed ? 'System status' : undefined"
+        >
+          <HeartPulse :size="18" />
+          <span v-if="!isCollapsed" class="nav-link__label">System status</span>
+        </NuxtLink>
+        <NuxtLink
+          to="/log"
+          class="nav-link"
+          :class="{ 'is-active': isActive('/log') }"
+          :aria-current="isActive('/log') ? 'page' : undefined"
+          :aria-label="isCollapsed ? 'Activity log' : undefined"
+          :title="isCollapsed ? 'Activity log' : undefined"
+        >
+          <ScrollText :size="18" />
+          <span v-if="!isCollapsed" class="nav-link__label">Activity log</span>
+        </NuxtLink>
       </div>
     </nav>
 
@@ -133,7 +155,9 @@ import {
   Library,
   FolderKanban,
   Heart,
+  HeartPulse,
   Clock,
+  ScrollText,
   Settings,
   PanelLeft,
   Plus,
