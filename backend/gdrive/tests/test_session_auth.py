@@ -210,6 +210,24 @@ class AppSessionAuthTests(GDriveTestCase):
         self.assertEqual(session_cookie['samesite'], 'None')
         self.assertTrue(session_cookie['secure'])
 
+    def test_login_accepts_masked_csrf_token_from_session_body(self):
+        # Cross-subdomain SPAs cannot read the API-host cookie, so the SPA
+        # caches the masked token returned in the session body and echoes it
+        # as X-CSRFToken. The origin guard must unmask it before comparing
+        # with the raw cookie secret, or every hosted login 403s.
+        pre_login = self.client.get(SESSION_URL)
+        masked_token = pre_login.json()['csrfToken']
+        self.assertEqual(len(masked_token), 64)
+        response = self.client.post(
+            LOGIN_URL,
+            {'username': 'haruki', 'password': 'pw-test-123'},
+            format='json',
+            HTTP_ORIGIN=settings.FRONTEND_URL,
+            HTTP_X_CSRFTOKEN=masked_token,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()['username'], 'haruki')
+
     def test_login_with_csrf_cookie_but_no_token_header_rejected(self):
         # A trusted Origin alone is not enough once the client holds the
         # CSRF cookie: the token must be echoed back as a header.
