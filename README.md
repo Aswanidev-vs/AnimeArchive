@@ -148,6 +148,11 @@ Notes:
   back to WebP if a WASIX Pillow build lacks it.
 - `collectstatic` runs at remote-build time without runtime secrets, so settings
   use an ephemeral key for that one command only (it signs nothing).
+- GitHub Actions deploys automatically on merge to `main`
+  (`.github/workflows/deploy-api.yml` for `backend/**`, `deploy-web.yml` for
+  frontend paths; both also support manual `workflow_dispatch`). They require a
+  `WASMER_TOKEN` repository secret — set it once with
+  `gh secret set WASMER_TOKEN` using a Wasmer account token.
 
 ## Local development
 
