@@ -543,6 +543,25 @@ class CollectionVisibilityTests(ArchiveBase):
         self.client.force_authenticate(user=self.collab)
         self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
 
+    def test_import_malformed_visibility_falls_back_with_a_warning(self):
+        payload = {
+            'anime': [], 'episodes': [], 'tags': [], 'images': [],
+            'collections': [
+                {'name': 'List Visibility', 'visibility': ['private']},
+                {'name': 'Object Visibility', 'visibility': {'value': 'private'}},
+            ],
+        }
+        res = self.client.post('/api/import/', payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        for name in ('List Visibility', 'Object Visibility'):
+            collection = Collection.objects.get(name=name)
+            self.assertEqual(collection.visibility, Collection.SHARED)
+            self.assertIsNone(collection.owner_id)
+        self.assertEqual(
+            sum('unknown visibility' in warning for warning in body['warnings']), 2
+        )
+
     def test_import_visibility_rules(self):
         payload = {
             'anime': [], 'episodes': [], 'tags': [], 'images': [],

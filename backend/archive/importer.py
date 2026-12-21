@@ -466,9 +466,12 @@ def _import_collections(
         description = _clean_str(raw.get('description'))
         cover_url = _clean_collection_cover_url(raw.get('coverUrl'))
         raw_visibility = raw.get('visibility')
-        visibility = raw_visibility if raw_visibility in {
-            Collection.PRIVATE, Collection.SHARED,
-        } else None
+        visibility = (
+            raw_visibility
+            if isinstance(raw_visibility, str)
+            and raw_visibility in {Collection.PRIVATE, Collection.SHARED}
+            else None
+        )
         if raw_visibility is not None and visibility is None:
             warnings.append(
                 f'collections[{index}]: unknown visibility {raw_visibility!r}; '

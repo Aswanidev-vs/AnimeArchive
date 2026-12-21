@@ -337,8 +337,8 @@ the decisions themselves predate it.
   else's shared shelf private. Import keeps private collections for a signed-in
   importer, downgrades anonymous private rows to shared with a warning, and
   never matches hidden private shelves by name. The collections UI gains a
-  Shared/Private selector (disabled with a sign-in hint for anonymous users)
-  and Private badges on cards and the detail header.
+  Shared/Private selector (Private disabled with a sign-in hint for anonymous
+  users) and Private badges on cards and the detail header.
 - **Alternatives:** treat visibility as a display label only; make private
   collections visible to any signed-in member; add per-image visibility too.
 - **Why:** PRD non-goals already scoped visibility to private/shared between
