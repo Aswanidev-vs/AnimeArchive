@@ -1,0 +1,48 @@
+name: Deploy API to Wasmer
+
+# Deploys the Django API (backend/) to Wasmer Edge on every push to main
+# that touches the backend. Runtime secrets live in Wasmer app secrets
+# (created once with `wasmer app secrets create --from-file=…`); this
+# workflow only needs the WASMER_TOKEN repo secret for CLI login.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy-api.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: wasmer-api-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WASMER_TOKEN: ${{ secrets.WASMER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Wasmer token secret
+        run: |
+          if [ -z "$WASMER_TOKEN" ]; then
+            echo "::error::WASMER_TOKEN repo secret is missing. Add it with: gh secret set WASMER_TOKEN (value: a Wasmer account token, e.g. from 'wasmer login' locally)."
+            exit 1
+          fi
+
+      - name: Install Wasmer CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/wasmer"
+          curl -fsSL https://github.com/wasmerio/wasmer/releases/download/v7.6.0/wasmer-linux-amd64.tar.gz \
+            | tar -xz -C "$RUNNER_TEMP/wasmer"
+          echo "$RUNNER_TEMP/wasmer/bin" >> "$GITHUB_PATH"
+          wasmer --version
+
+      - name: Deploy API (remote build)
+        run: wasmer app deploy --build-remote --dir backend --non-interactive --no-persist-id

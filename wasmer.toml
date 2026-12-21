@@ -1,0 +1,11 @@
+[package]
+name = "aizen/animearchive-web"
+version = "0.1.0"
+description = "AnimeArchive static frontend (Nuxt SPA generated to .output/public)"
+
+[dependencies]
+"wasmer/static-web-server" = "1"
+
+[fs]
+public = ".output/public"
+settings = "settings"
