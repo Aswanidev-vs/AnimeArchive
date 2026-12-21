@@ -153,11 +153,12 @@ class EpisodeSerializer(serializers.ModelSerializer):
     animeId = serializers.SerializerMethodField()
     number = serializers.IntegerField()
     title = serializers.CharField(allow_blank=True)
+    airDate = serializers.DateField(source='air_date', allow_null=True)
     screenshotCount = serializers.SerializerMethodField()
 
     class Meta:
         model = Episode
-        fields = ['id', 'animeId', 'number', 'title', 'season', 'screenshotCount']
+        fields = ['id', 'animeId', 'number', 'title', 'season', 'airDate', 'screenshotCount']
 
     def get_id(self, obj):
         return str(obj.pk)
@@ -168,6 +169,81 @@ class EpisodeSerializer(serializers.ModelSerializer):
     def get_screenshotCount(self, obj):
         annotated = getattr(obj, 'annotated_screenshot_count', None)
         return annotated if annotated is not None else obj.images.count()
+
+
+class AnimeWriteSerializer(serializers.ModelSerializer):
+    """Write side of `/api/anime/` — manual series creation and editing."""
+
+    altTitle = serializers.CharField(
+        source='alt_title', required=False, allow_blank=True, max_length=255
+    )
+    mediaType = serializers.ChoiceField(
+        source='media_type', choices=Anime.MEDIA_TYPE_CHOICES, required=False
+    )
+    description = serializers.CharField(required=False, allow_blank=True)
+    coverUrl = serializers.URLField(
+        source='cover_url', required=False, allow_blank=True, max_length=500
+    )
+    coverImageId = serializers.PrimaryKeyRelatedField(
+        source='cover_image', queryset=Image.objects.all(), required=False, allow_null=True
+    )
+
+    class Meta:
+        model = Anime
+        fields = [
+            'title', 'altTitle', 'mediaType', 'description',
+            'coverUrl', 'coverImageId', 'favourite',
+        ]
+
+    def validate_title(self, value):
+        title = value.strip()
+        if not title:
+            raise serializers.ValidationError('A series needs a title.')
+        existing = Anime.objects.filter(title__iexact=title)
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError('A series with this title already exists.')
+        return title
+
+
+class EpisodeWriteSerializer(serializers.ModelSerializer):
+    """Write side of `/api/episodes/` — manual episode management."""
+
+    animeId = serializers.PrimaryKeyRelatedField(source='anime', queryset=Anime.objects.all())
+    title = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    season = serializers.IntegerField(required=False, min_value=1)
+    number = serializers.IntegerField(min_value=1)
+    airDate = serializers.DateField(source='air_date', required=False, allow_null=True)
+
+    class Meta:
+        model = Episode
+        fields = ['animeId', 'season', 'number', 'title', 'airDate']
+        # Uniqueness (series, season, number) is validated in `validate()` so
+        # the error lands on the `number` field and optional season defaults
+        # still work on create.
+        validators = []
+
+    def validate(self, attrs):
+        anime = attrs.get('anime', getattr(self.instance, 'anime', None))
+        if self.instance is not None and 'anime' in attrs:
+            if attrs['anime'] != self.instance.anime:
+                raise serializers.ValidationError(
+                    {'animeId': 'An episode cannot move to another series.'}
+                )
+        season = attrs.get('season', getattr(self.instance, 'season', 1))
+        number = attrs.get('number', getattr(self.instance, 'number', None))
+        if anime is not None and number is not None:
+            duplicate = Episode.objects.filter(
+                anime=anime, season=season, number=number
+            )
+            if self.instance is not None:
+                duplicate = duplicate.exclude(pk=self.instance.pk)
+            if duplicate.exists():
+                raise serializers.ValidationError(
+                    {'number': f'Season {season} already has an episode {number}.'}
+                )
+        return attrs
 
 
 class ImageSerializer(serializers.ModelSerializer):

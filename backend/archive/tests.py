@@ -282,6 +282,191 @@ class AnimeAndEpisodeTests(ArchiveBase):
         self.assertEqual(names, {'rain', 'night', 'neon', 'shrine'})
 
 
+class AnimeEpisodeCrudTests(ArchiveBase):
+    """Manual series and episode management through the archive API."""
+
+    def test_create_series_with_fields_and_defaults(self):
+        res = self.client.post('/api/anime/', {
+            'title': '  Moonlit Harbor  ',
+            'altTitle': 'Gekko Minato',
+            'mediaType': 'movie',
+            'description': 'A harbour at night.',
+            'coverUrl': 'https://example.com/cover.jpg',
+            'favourite': True,
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        body = res.json()
+        self.assertEqual(body['title'], 'Moonlit Harbor')
+        self.assertEqual(body['altTitle'], 'Gekko Minato')
+        self.assertEqual(body['mediaType'], 'movie')
+        self.assertEqual(body['description'], 'A harbour at night.')
+        self.assertEqual(body['coverUrl'], 'https://example.com/cover.jpg')
+        self.assertIs(body['favourite'], True)
+        self.assertEqual(body['screenshotCount'], 0)
+        self.assertEqual(body['episodeCount'], 0)
+        self.assertEqual(Anime.objects.get(pk=body['id']).title, 'Moonlit Harbor')
+
+    def test_create_series_validates_title(self):
+        for title in ('', '   '):
+            res = self.client.post('/api/anime/', {'title': title}, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+            self.assertIn('title', res.json())
+        res = self.client.post(
+            '/api/anime/', {'title': 'shadows of edo'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('title', res.json())
+        self.assertEqual(Anime.objects.count(), 3)
+
+    def test_create_series_rejects_bad_media_type_and_cover_url(self):
+        res = self.client.post(
+            '/api/anime/', {'title': 'Bad Type', 'mediaType': 'short'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('mediaType', res.json())
+        res = self.client.post(
+            '/api/anime/', {'title': 'Bad Cover', 'coverUrl': 'not-a-url'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('coverUrl', res.json())
+
+    def test_update_series_fields_and_cover_image(self):
+        res = self.client.patch(f'/api/anime/{self.garden.pk}/', {
+            'title': 'The Last Garden Renamed',
+            'altTitle': 'Saigo no Niwa',
+            'mediaType': 'ova',
+            'description': 'Updated description.',
+            'coverImageId': str(self.img_rain.pk),
+            'favourite': True,
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['title'], 'The Last Garden Renamed')
+        self.assertEqual(body['altTitle'], 'Saigo no Niwa')
+        self.assertEqual(body['mediaType'], 'ova')
+        self.assertEqual(body['description'], 'Updated description.')
+        self.assertIs(body['favourite'], True)
+        # The cover resolves through the chosen cut's thumbnail (external URL
+        # fixture), not the series' own cover_url.
+        self.assertEqual(body['coverUrl'], self.img_rain.thumb_url)
+        self.assertEqual(Anime.objects.get(pk=self.garden.pk).cover_image_id, self.img_rain.pk)
+
+    def test_update_series_rejects_duplicate_title_but_allows_same_title(self):
+        res = self.client.patch(
+            f'/api/anime/{self.garden.pk}/', {'title': 'Neon Kowloon'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('title', res.json())
+        res = self.client.patch(
+            f'/api/anime/{self.garden.pk}/', {'title': 'The Last Garden'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+
+    def test_delete_series_removes_cuts_episodes_and_files(self):
+        upload = self.upload_frame()
+        self.assertEqual(upload.status_code, status.HTTP_201_CREATED, upload.content)
+        image = Image.objects.get(pk=upload.json()['id'])
+        thumbnail_path = image.thumbnail.path
+        original_path = image.original.path
+        self.assertTrue(os.path.exists(thumbnail_path))
+        self.assertTrue(os.path.exists(original_path))
+
+        res = self.client.delete(f'/api/anime/{self.edo.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Anime.objects.filter(pk=self.edo.pk).exists())
+        self.assertFalse(Episode.objects.filter(anime_id=self.edo.pk).exists())
+        self.assertFalse(Image.objects.filter(pk=image.pk).exists())
+        self.assertFalse(os.path.exists(thumbnail_path))
+        self.assertFalse(os.path.exists(original_path))
+        # The unrelated series' cuts are untouched.
+        self.assertEqual(
+            set(Image.objects.values_list('pk', flat=True)),
+            {self.img_neon.pk, self.img_rooftop.pk},
+        )
+
+    def test_delete_empty_series_removes_its_episodes(self):
+        res = self.client.delete(f'/api/anime/{self.garden.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Anime.objects.filter(pk=self.garden.pk).exists())
+        self.assertFalse(Episode.objects.filter(pk=self.garden_ep1.pk).exists())
+
+    def test_create_episode(self):
+        res = self.client.post('/api/episodes/', {
+            'animeId': str(self.garden.pk),
+            'season': 2,
+            'number': 1,
+            'title': 'Second Cour',
+            'airDate': '2026-01-15',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        body = res.json()
+        self.assertEqual(body['animeId'], str(self.garden.pk))
+        self.assertEqual(body['season'], 2)
+        self.assertEqual(body['number'], 1)
+        self.assertEqual(body['title'], 'Second Cour')
+        self.assertEqual(body['airDate'], '2026-01-15')
+        self.assertEqual(body['screenshotCount'], 0)
+
+    def test_create_episode_defaults_and_validation(self):
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 5}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['season'], 1)
+        self.assertEqual(res.json()['title'], '')
+        self.assertIsNone(res.json()['airDate'])
+
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 1}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('number', res.json())
+        res = self.client.post(
+            '/api/episodes/', {'animeId': '999999', 'number': 2}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('animeId', res.json())
+        res = self.client.post('/api/episodes/', {'number': 2}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('animeId', res.json())
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 0}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('number', res.json())
+
+    def test_update_episode_and_validation(self):
+        res = self.client.patch(
+            f'/api/episodes/{self.garden_ep1.pk}/',
+            {'title': 'Garden Pilot', 'number': 3},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['title'], 'Garden Pilot')
+        self.assertEqual(res.json()['number'], 3)
+
+        res = self.client.patch(
+            f'/api/episodes/{self.edo_eps[0].pk}/', {'number': 2}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('number', res.json())
+        res = self.client.patch(
+            f'/api/episodes/{self.garden_ep1.pk}/',
+            {'animeId': str(self.edo.pk)},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('animeId', res.json())
+
+    def test_delete_episode_keeps_cuts_unfiled(self):
+        res = self.client.delete(f'/api/episodes/{self.edo_eps[0].pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Episode.objects.filter(pk=self.edo_eps[0].pk).exists())
+        image = Image.objects.get(pk=self.img_rain.pk)
+        self.assertIsNone(image.episode_id)
+        self.assertEqual(image.anime_id, self.edo.pk)
+
+
 class CollectionTests(ArchiveBase):
     def test_collections_list_with_screenshot_ids(self):
         collections = self.get_list('/api/collections/')
@@ -2413,7 +2598,7 @@ class AdminOverviewTests(ArchiveBase):
         data, body = self.overview()
         self.assertEqual(set(data['driveSync']), {
             'connection', 'syncType', 'status', 'startedAt', 'completedAt',
-            'filesProcessed', 'errorCount',
+            'filesProcessed', 'errorCount', 'errorDetails',
         })
         self.assertEqual(data['driveSync']['connection'], 'haruki@example.com')
         self.assertEqual(data['driveSync']['syncType'], 'incremental')
@@ -2421,6 +2606,7 @@ class AdminOverviewTests(ArchiveBase):
         self.assertEqual(data['driveSync']['filesProcessed'], 12)
         self.assertEqual(data['driveSync']['errorCount'], 1)
         self.assertIsInstance(data['driveSync']['startedAt'], str)
+        self.assertEqual(data['driveSyncs'], [data['driveSync']])
         self.assertNotIn('SECRET-PAGE-TOKEN', body)
         self.assertEqual(data['backups']['total'], 1)
         self.assertEqual(data['backups']['failed'], 1)
@@ -2434,7 +2620,222 @@ class AdminOverviewTests(ArchiveBase):
         self.assertEqual(latest['status'], 'failed')
         self.assertEqual(latest['attempts'], 2)
         self.assertEqual(len(latest['lastError']), 240)
+        self.assertEqual(latest['destination'], 'Local archive disk')
         self.assertTrue(latest['createdAt'])
+        self.assertEqual(data['backups']['jobs'], [latest])
+
+
+class AdminConsoleTests(ArchiveBase):
+    """In-app admin console actions: members, backup re-queue, Drive sync."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
+
+    def _staff(self, user=None):
+        self.client.force_authenticate(user=user or self.owner)
+
+    def _failed_backup(self, **extra):
+        location = ImageLocation.objects.filter(image=self.img_rain).first()
+        return BackupJob.objects.create(
+            image=self.img_rain,
+            source_location=location,
+            destination_account=self.account,
+            status=BackupJob.FAILED,
+            attempts=1,
+            last_error='drive down',
+            **extra,
+        )
+
+    def test_member_endpoints_require_staff_authentication(self):
+        for client_user, expected in (
+            (None, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)),
+            ('nonstaff', (status.HTTP_403_FORBIDDEN,)),
+        ):
+            if client_user == 'nonstaff':
+                self.collab.is_staff = False
+                self.collab.save(update_fields=['is_staff'])
+                self.client.force_authenticate(user=self.collab)
+            else:
+                self.client.force_authenticate(user=None)
+            res = self.client.get('/api/admin/members/')
+            self.assertIn(res.status_code, expected)
+            res = self.client.patch(
+                '/api/admin/members/u2/', {'role': 'owner'}, format='json'
+            )
+            self.assertIn(res.status_code, expected)
+
+        self._staff()
+        res = self.client.get('/api/admin/members/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        members = res.json()['members']
+        self.assertEqual([m['id'] for m in members], ['u1', 'u2'])
+
+    def test_member_patch_updates_role_name_and_staff(self):
+        self._staff()
+        res = self.client.patch(
+            '/api/admin/members/u2/',
+            {'role': 'owner', 'name': '  Miyu K.  ', 'isStaff': False},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['role'], 'owner')
+        self.assertEqual(body['name'], 'Miyu K.')
+        self.assertFalse(body['isStaff'])
+        self.collab.refresh_from_db()
+        self.assertEqual(self.collab.first_name, 'Miyu K.')
+        self.assertFalse(self.collab.is_staff)
+        self.assertEqual(Profile.objects.get(user=self.collab).role, Profile.OWNER)
+
+        # Restore staff and demote back to collaborator (another owner remains).
+        res = self.client.patch(
+            '/api/admin/members/u2/', {'role': 'collaborator', 'isStaff': True}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['role'], 'collaborator')
+
+    def test_member_patch_guards(self):
+        self._staff()
+        # Cannot demote the only owner.
+        res = self.client.patch('/api/admin/members/u1/', {'role': 'collaborator'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('role', res.json())
+        # Cannot remove your own staff access.
+        res = self.client.patch('/api/admin/members/u1/', {'isStaff': False}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('isStaff', res.json())
+        # Validation and unknown member.
+        res = self.client.patch('/api/admin/members/u2/', {'role': 'admin'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('role', res.json())
+        res = self.client.patch('/api/admin/members/u2/', {'isStaff': 'yes'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('isStaff', res.json())
+        res = self.client.patch('/api/admin/members/u2/', {'name': '   '}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('name', res.json())
+        res = self.client.patch('/api/admin/members/nope/', {'role': 'owner'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.is_staff)
+        self.assertEqual(Profile.objects.get(user=self.owner).role, Profile.OWNER)
+
+    def test_backup_requeue_requires_staff_and_requeues_failed(self):
+        failed = self._failed_backup()
+        location = ImageLocation.objects.filter(image=self.img_neon).first()
+        verified = BackupJob.objects.create(
+            image=self.img_neon,
+            source_location=location,
+            destination_account=self.account,
+            status=BackupJob.VERIFIED,
+        )
+
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.post('/api/admin/backups/requeue/', {}, format='json').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+        self.collab.is_staff = False
+        self.collab.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.collab)
+        self.assertEqual(
+            self.client.post('/api/admin/backups/requeue/', {}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        failed.refresh_from_db()
+        self.assertEqual(failed.status, BackupJob.FAILED)
+
+        self._staff()
+        res = self.client.post('/api/admin/backups/requeue/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'requeued': 1})
+        failed.refresh_from_db()
+        self.assertEqual(failed.status, BackupJob.QUEUED)
+        self.assertEqual(failed.last_error, '')
+        self.assertIsNone(failed.completed_at)
+        verified.refresh_from_db()
+        self.assertEqual(verified.status, BackupJob.VERIFIED)
+
+        # Targeted re-queue and payload validation.
+        first = self._failed_backup()
+        second = self._failed_backup()
+        res = self.client.post(
+            '/api/admin/backups/requeue/', {'ids': [second.pk]}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'requeued': 1})
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.status, BackupJob.FAILED)
+        self.assertEqual(second.status, BackupJob.QUEUED)
+        for payload in ({'ids': []}, {'ids': 'not-a-list'}):
+            res = self.client.post('/api/admin/backups/requeue/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, payload)
+
+    def test_drive_sync_trigger_requires_staff_and_connection(self):
+        from unittest import mock
+
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.post('/api/admin/drive/sync/', {}, format='json').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+        self._staff()
+        res = self.client.post('/api/admin/drive/sync/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(res.json()['code'], 'GOOGLE_NOT_CONNECTED')
+
+        res = self.client.post(
+            '/api/admin/drive/sync/', {'syncType': 'sideways'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('syncType', res.json())
+
+        from gdrive.models import DriveSyncRecord, GoogleDriveConnection
+
+        connection = GoogleDriveConnection.objects.create(
+            user=self.owner,
+            google_account_id='g-sync-console',
+            google_email='owner@example.com',
+            is_connected=True,
+        )
+        record = DriveSyncRecord.objects.create(
+            connection=connection,
+            sync_type='incremental',
+            status='completed',
+            files_processed=4,
+            files_updated=3,
+            error_count=0,
+        )
+        with mock.patch(
+            'archive.admin_console.gdrive_services.sync_connection',
+            return_value=record,
+        ) as sync_mock:
+            res = self.client.post(
+                '/api/admin/drive/sync/', {'syncType': 'incremental'}, format='json'
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        sync_mock.assert_called_once_with(connection, sync_type='incremental')
+        body = res.json()
+        self.assertEqual(body['connection'], 'owner@example.com')
+        self.assertEqual(body['syncType'], 'incremental')
+        self.assertEqual(body['status'], 'completed')
+        self.assertEqual(body['filesProcessed'], 4)
+        self.assertEqual(set(body), {
+            'connection', 'syncType', 'status', 'startedAt', 'completedAt',
+            'filesProcessed', 'errorCount', 'errorDetails',
+        })
+
+        connection.reauth_required = True
+        connection.save(update_fields=['reauth_required'])
+        res = self.client.post('/api/admin/drive/sync/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED, res.content)
+        self.assertEqual(res.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
 
 
 class ArchiveImportTests(ArchiveBase):

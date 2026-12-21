@@ -122,6 +122,10 @@ separate.
   leaving the viewer.
 - As either user, I browse the anime library, open a series, filter by episode
   reel, and open any frame from there.
+- As either user, I create a series by hand, edit its title, alternative
+  title, type, description, cover or favourite flag, delete a series with its
+  cuts, and add, edit or delete its episodes (deleting an episode leaves its
+  cuts unfiled). *(added 2026-12-21)*
 
 **Curate**
 - As either user, I create a collection with a name and description, add frames
@@ -140,6 +144,9 @@ separate.
   connection state and recent uploads, and jump into Django admin for model
   edits. Bulk favourite and bulk tag are available from the gallery selection
   bar. *(added 2026-12-20)*
+- As a signed-in staff member, I edit member roles, names and admin access,
+  re-queue failed backup jobs and trigger a Drive sync for my own connection
+  from the Admin console. *(added 2026-12-21)*
 
 ## Success Criteria
 

@@ -352,3 +352,38 @@ the decisions themselves predate it.
   Django admin stay shared or invisible if legacy rows are private). Other
   deferred #70 items (in-app series/episode CRUD, backup/sync console, member
   management UI) remain open.
+
+## 2026-12-21 — In-app series/episode CRUD, admin console actions and member management (#70)
+
+- **Decision:** finish the remaining #70 deferrals in the archive itself.
+  `AnimeViewSet`/`EpisodeViewSet` become writable (`AnimeWriteSerializer`,
+  `EpisodeWriteSerializer`): series create/edit covers title, alt title, media
+  type, description, cover URL or a cut as cover, favourite; titles are unique
+  case-insensitively; deleting a series removes its cuts through `remove_image`
+  (Drive + local bytes) and deleting an episode keeps its cuts unfiled
+  (`Image.episode` SET_NULL). `(anime, season, number)` is validated on the
+  `number` field, and an episode cannot move to another series. The admin
+  overview gains recent Drive-sync rows and backup-job rows; new staff-only
+  endpoints (`IsAuthenticated` + `IsAdminUser`) handle member edits
+  (`GET /api/admin/members/`, `PATCH /api/admin/members/<public_id>/` —
+  role, display name, staff access, with last-owner, own-staff and last-staff
+  guards), backup re-queue (`POST /api/admin/backups/requeue/`, failed jobs
+  only, optional `ids`) and a Drive sync trigger
+  (`POST /api/admin/drive/sync/`, the calling member's own connection via
+  `gdrive.services.sync_connection`). The library gets a New-series modal, the
+  series page gets edit/delete plus an episode management panel, and the
+  `/admin` page gets a member edit modal, backup job list with re-queue
+  buttons and a Drive sync console.
+- **Alternatives:** leave series/episode edits and member management in Django
+  admin only; leave admin mutations open to anonymous requests like the rest
+  of the API; build the backup worker before exposing a console.
+- **Why:** these were the last workflows that still forced a member to switch
+  to Django admin for routine curation (renaming a series, fixing a reel,
+  changing a cover or role). The console actions build on the existing
+  `sync_connection` service and the Django admin re-queue logic rather than a
+  new worker, and staff gating keeps those mutations deliberate while the
+  read-only overview stays open like the rest of the archive API.
+- **Consequence:** deleting a series is destructive (its cuts and Drive/local
+  bytes go with it) and the UI confirms it before calling; re-queued backup
+  jobs still wait for the future worker to run them. No DB migration ships;
+  episodes serialize `airDate`.

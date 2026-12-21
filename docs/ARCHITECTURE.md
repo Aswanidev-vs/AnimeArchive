@@ -24,7 +24,7 @@ Two things live in this file and they must not be confused:
 | Database | SQLite locally; Neon PostgreSQL via `DATABASE_URL` (dj-database-url + psycopg) |
 | Storage providers | Phase 1: local disk (`MEDIA_ROOT`) behind `ImageLocation` rows. B2 and Drive are target |
 | Backup subsystem | `BackupJob` model built (attempts/last_error included); worker still target |
-| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false) with an origin/CSRF guard on anonymous browser mutations and anonymous writes kept local-only/ownerless; management via Django admin (`/admin/`) plus the read-only in-app Admin overview (`/admin`, backed by `GET /api/admin/overview/`). `DJANGO_SECRET_KEY` is required (no fallback) and signs sessions, CSRF and all capability URLs |
+| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false) with an origin/CSRF guard on anonymous browser mutations and anonymous writes kept local-only/ownerless; management via Django admin (`/admin/`) plus the in-app Admin console (`/admin`: open read-only overview from `GET /api/admin/overview/`, staff-gated member/backup/sync actions, and in-app series/episode management in the anime library). `DJANGO_SECRET_KEY` is required (no fallback) and signs sessions, CSRF and all capability URLs |
 
 ## Stack
 
@@ -339,10 +339,12 @@ components exist for clarity and for relative siblings.
 Screenshots: `listScreenshots(filters)`, `getScreenshot`, `updateScreenshot`,
 `deleteScreenshot`, `toggleFavourite`, `upload`, `bulkDeleteScreenshots`,
 `bulkFavouriteScreenshots`, `bulkTagScreenshots`, `wipeArchive`.
-Anime/episodes: `listAnime`, `getAnime`, `listEpisodes`.
+Anime/episodes: `listAnime`, `getAnime`, `createAnime`, `updateAnime`,
+`deleteAnime`, `listEpisodes`, `createEpisode`, `updateEpisode`, `deleteEpisode`.
 Collections: `listCollections`, `getCollection`, `createCollection`,
 `updateCollection`, `deleteCollection`, `addToCollection`, `removeFromCollection`.
-Other: `search(query)`, `getStorageInfo`, `adminOverview`, `exportArchive`,
+Other: `search(query)`, `getStorageInfo`, `adminOverview`, `updateAdminMember`,
+`requeueBackups`, `triggerDriveSync`, `exportArchive`,
 `importArchive`, `listApiTokens`, `createApiToken`, `revokeApiToken`,
 `appSession`, `appLogin`, `appLogout`, `appChangePassword`, `googleStatus`,
 `googleLoginUrl`, `googleDisconnect`, `driveStorage`.
@@ -404,12 +406,19 @@ no endpoint is invented that is not already a method here.
 
 - Persistence is real (database + local-disk media), but phase 1 storage is a
   single local disk behind `ImageLocation` rows — B2/Drive adapters and the
-  backup worker are still target, so `BackupJob` rows have no runner yet.
+  backup worker are still target, so `BackupJob` rows have no runner yet (the
+  in-app admin console can list and re-queue them, and trigger Drive syncs via
+  `gdrive.services.sync_connection`).
 - No auth wired, deliberately: the API is open by default (`API_REQUIRE_AUTH`,
   default false) because only two members use it; management is via Django
-  admin (`/admin/`) and the read-only in-app Admin overview (`/admin`, backed by
-  `GET /api/admin/overview/` — no write paths, no tokens or OAuth secrets;
-  editing happens in Django admin, which the overview deep-links into).
+  admin (`/admin/`) plus the in-app Admin console (`/admin`, backed by
+  `GET /api/admin/overview/` for the open read-only summary; member role/staff
+  edits, backup re-queue and Drive sync trigger live in
+  `backend/archive/admin_console.py` and require a signed-in staff member), and
+  series/episode CRUD plus collection visibility management happen directly in
+  the archive UI. The overview exposes no tokens or OAuth secrets; bulk model
+  edits also remain available in Django admin, which the overview deep-links
+  into.
   Anonymous writes never inherit a member: uploads, covers and imports stay on
   local disk and ownerless, and a Drive upload only happens for the signed-in
   member's own connection. Anonymous cross-origin browser mutations are

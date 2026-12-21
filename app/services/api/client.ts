@@ -7,11 +7,17 @@
 
 import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
+  AdminDriveSync,
+  AdminMember,
+  AdminMemberUpdate,
   AdminOverview,
   Anime,
+  AnimeCreateInput,
+  AnimeUpdateInput,
   ApiToken,
   ApiTokenCreated,
   AppUser,
+  BackupRequeueResult,
   BulkDeleteResult,
   BulkFavouriteResult,
   BulkTagMode,
@@ -21,6 +27,8 @@ import type {
   CollectionUpdateInput,
   DriveQuota,
   Episode,
+  EpisodeCreateInput,
+  EpisodeUpdateInput,
   GoogleStatus,
   ImportResult,
   Screenshot,
@@ -41,7 +49,13 @@ export interface ApiClient {
   upload(item: UploadItem): Promise<Screenshot>
   listAnime(): Promise<Anime[]>
   getAnime(id: string): Promise<Anime | null>
+  createAnime(data: AnimeCreateInput): Promise<Anime>
+  updateAnime(id: string, patch: AnimeUpdateInput): Promise<Anime | null>
+  deleteAnime(id: string): Promise<void>
   listEpisodes(animeId: string): Promise<Episode[]>
+  createEpisode(data: EpisodeCreateInput): Promise<Episode>
+  updateEpisode(id: string, patch: EpisodeUpdateInput): Promise<Episode | null>
+  deleteEpisode(id: string): Promise<void>
   listCollections(): Promise<Collection[]>
   getCollection(id: string): Promise<Collection | null>
   createCollection(data: CollectionCreateInput): Promise<Collection>
@@ -68,6 +82,9 @@ export interface ApiClient {
   bulkFavouriteScreenshots(ids: string[], favourite: boolean): Promise<BulkFavouriteResult>
   bulkTagScreenshots(ids: string[], tags: string[], mode: BulkTagMode): Promise<BulkTagResult>
   adminOverview(): Promise<AdminOverview>
+  updateAdminMember(publicId: string, patch: AdminMemberUpdate): Promise<AdminMember>
+  requeueBackups(ids?: number[]): Promise<BackupRequeueResult>
+  triggerDriveSync(syncType?: 'full' | 'incremental'): Promise<AdminDriveSync>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -215,8 +232,42 @@ export const api: ApiClient = {
     return await requestOrNull<Anime>(`/anime/${id}/`)
   },
 
+  async createAnime(data) {
+    return await request<Anime>('/anime/', { method: 'POST', body: data })
+  },
+
+  async updateAnime(id, patch) {
+    try {
+      return await request<Anime>(`/anime/${id}/`, { method: 'PATCH', body: patch })
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
+  },
+
+  async deleteAnime(id) {
+    await request(`/anime/${id}/`, { method: 'DELETE' })
+  },
+
   async listEpisodes(animeId) {
     return await request<Episode[]>(`/anime/${animeId}/episodes/`)
+  },
+
+  async createEpisode(data) {
+    return await request<Episode>('/episodes/', { method: 'POST', body: data })
+  },
+
+  async updateEpisode(id, patch) {
+    try {
+      return await request<Episode>(`/episodes/${id}/`, { method: 'PATCH', body: patch })
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
+  },
+
+  async deleteEpisode(id) {
+    await request(`/episodes/${id}/`, { method: 'DELETE' })
   },
 
   async listCollections() {
@@ -426,6 +477,27 @@ export const api: ApiClient = {
 
   async adminOverview() {
     return await request<AdminOverview>('/admin/overview/')
+  },
+
+  async updateAdminMember(publicId, patch) {
+    return await request<AdminMember>(`/admin/members/${encodeURIComponent(publicId)}/`, {
+      method: 'PATCH',
+      body: patch,
+    })
+  },
+
+  async requeueBackups(ids) {
+    return await request<BackupRequeueResult>('/admin/backups/requeue/', {
+      method: 'POST',
+      body: ids ? { ids } : {},
+    })
+  },
+
+  async triggerDriveSync(syncType = 'full') {
+    return await request<AdminDriveSync>('/admin/drive/sync/', {
+      method: 'POST',
+      body: { syncType },
+    })
   },
 
   async wipeArchive(confirm) {

@@ -31,9 +31,11 @@ from archive.ingest import (
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
 from archive.serializers import (
     AnimeSerializer,
+    AnimeWriteSerializer,
     CollectionSerializer,
     CollectionWriteSerializer,
     EpisodeSerializer,
+    EpisodeWriteSerializer,
     ImageSerializer,
     ImageUpdateSerializer,
     ImageUploadSerializer,
@@ -459,16 +461,50 @@ class ImageViewSet(viewsets.ModelViewSet):
         return Response({'deleted': len(deleted), 'failed': failed})
 
 
-class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
-    """`listAnime`, `getAnime`."""
+class AnimeViewSet(viewsets.ModelViewSet):
+    """`listAnime`, `getAnime`, plus manual series creation and editing."""
 
-    serializer_class = AnimeSerializer
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
         queryset = anime_queryset()
         if self.action == 'list' and _truthy(self.request.query_params.get('favourite')):
             queryset = queryset.filter(favourite=True)
         return queryset
+
+    def get_serializer_class(self):
+        if self.action in {'create', 'update', 'partial_update'}:
+            return AnimeWriteSerializer
+        return AnimeSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = AnimeWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        anime = serializer.save()
+        fresh = anime_queryset().get(pk=anime.pk)
+        return Response(
+            AnimeSerializer(fresh, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        anime = self.get_object()
+        serializer = AnimeWriteSerializer(anime, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        fresh = anime_queryset().get(pk=anime.pk)
+        return Response(AnimeSerializer(fresh, context=self.get_serializer_context()).data)
+
+    def perform_destroy(self, instance):
+        # Deleting a series removes its cuts (and their Drive/local bytes) the
+        # same way deleting each cut individually does. remove_image prunes the
+        # now-empty series itself, so the final delete only clears leftovers.
+        for image in list(instance.images.all()):
+            remove_image(image)
+        instance.delete()
 
     @action(detail=True, methods=['get'])
     def episodes(self, request, pk=None):
@@ -478,8 +514,14 @@ class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(EpisodeSerializer(episodes, many=True).data)
 
 
-class EpisodeViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = EpisodeSerializer
+class EpisodeViewSet(viewsets.ModelViewSet):
+    """`listEpisodes` / `getEpisode` plus manual episode management.
+
+    Deleting an episode leaves its cuts in the archive with no reel
+    (`Image.episode` is SET_NULL).
+    """
+
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
         queryset = episode_queryset()
@@ -487,6 +529,31 @@ class EpisodeViewSet(viewsets.ReadOnlyModelViewSet):
         if anime_id:
             queryset = queryset.filter(anime_id=anime_id)
         return queryset
+
+    def get_serializer_class(self):
+        if self.action in {'create', 'update', 'partial_update'}:
+            return EpisodeWriteSerializer
+        return EpisodeSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = EpisodeWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        episode = serializer.save()
+        fresh = episode_queryset().get(pk=episode.pk)
+        return Response(
+            EpisodeSerializer(fresh).data, status=status.HTTP_201_CREATED
+        )
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        episode = self.get_object()
+        serializer = EpisodeWriteSerializer(episode, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        fresh = episode_queryset().get(pk=episode.pk)
+        return Response(EpisodeSerializer(fresh).data)
 
 
 class CollectionViewSet(viewsets.ModelViewSet):

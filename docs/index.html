@@ -549,14 +549,14 @@ for cut in res.json():
                 </tr>
                 <tr class="group-row"><th colspan="3">Series, episodes, tags</th></tr>
                 <tr>
-                  <td><span class="method method--get">GET</span></td>
+                  <td><span class="method method--get">GET</span> <span class="method method--post">POST</span> <span class="method method--patch">PATCH</span> <span class="method method--delete">DELETE</span></td>
                   <td><code>/api/anime/</code> · <code>/api/anime/&lt;id&gt;/</code> · <code>/api/anime/&lt;id&gt;/episodes/</code></td>
-                  <td>List series, read one series, or list its episodes.</td>
+                  <td>List, read, create, edit or delete series (<code>title</code>, <code>altTitle</code>, <code>mediaType</code>, <code>description</code>, <code>coverUrl</code>, <code>coverImageId</code>, <code>favourite</code>); deleting a series removes its cuts and their Drive/local files.</td>
                 </tr>
                 <tr>
-                  <td><span class="method method--get">GET</span></td>
-                  <td><code>/api/episodes/</code> · <code>/api/tags/</code></td>
-                  <td>List episodes (filter with <code>?animeId=</code>) and tags.</td>
+                  <td><span class="method method--get">GET</span> <span class="method method--post">POST</span> <span class="method method--patch">PATCH</span> <span class="method method--delete">DELETE</span></td>
+                  <td><code>/api/episodes/</code> · <code>/api/episodes/&lt;id&gt;/</code> · <code>/api/tags/</code></td>
+                  <td>List episodes (filter with <code>?animeId=</code>), create/edit/delete them (<code>animeId</code>, <code>season</code>, <code>number</code>, <code>title</code>, <code>airDate</code>), and list tags. Deleting an episode leaves its cuts unfiled.</td>
                 </tr>
                 <tr class="group-row"><th colspan="3">Collections</th></tr>
                 <tr>
@@ -583,7 +583,12 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span></td>
                   <td><code>/api/admin/overview/</code></td>
-                  <td>Read-only admin summary for the in-app <code>/admin</code> page: totals, storage headroom, per-member Drive state, recent uploads, and sync/backup status when present.</td>
+                  <td>Admin summary for the in-app <code>/admin</code> page: totals, storage headroom, per-member Drive state, recent uploads, recent Drive syncs and backup jobs when present.</td>
+                </tr>
+                <tr>
+                  <td><span class="method method--get">GET</span> <span class="method method--post">POST</span> <span class="method method--patch">PATCH</span></td>
+                  <td><code>/api/admin/members/</code> · <code>/api/admin/members/&lt;public_id&gt;/</code> · <code>/api/admin/backups/requeue/</code> · <code>/api/admin/drive/sync/</code></td>
+                  <td>Admin console actions (signed-in staff only): list/edit member role, name and staff access; re-queue failed backup jobs (optional <code>{"ids": [...]}</code>); run a Drive sync for the signed-in member's own connection (<code>{"syncType": "full"|"incremental"}</code>).</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span></td>

@@ -120,6 +120,15 @@ export async function invalidateScreenshotData(queryClient: QueryClient) {
   ])
 }
 
+export async function invalidateAnimeData(queryClient: QueryClient) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.anime }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview }),
+  ])
+}
+
 export async function invalidateCollectionData(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.collections }),

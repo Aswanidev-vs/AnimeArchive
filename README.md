@@ -263,8 +263,12 @@ before they can be previewed or deleted again.
   chrome) without triggering browser/OS fullscreen; Esc or the exit button
   returns to the normal viewer. Moving a cut to a new series/episode prunes
   empty parents and creates/updates the series with its media type and cover art.
-- **Anime library** — series detail page with episode reels and per-series
-  counts; series types (Series / Movie / OVA / ONA). Series cover art comes
+- **Anime library** — series detail page with episode reels, per-series counts
+  and in-app series/episode management: create a series by hand, edit its
+  title/alt title/type/description/cover/favourite, delete it (with its cuts
+  and Drive/local files), and add, edit or delete episodes (season, number,
+  title, air date; deleting an episode keeps its cuts, unfiled). Series types
+  are Series / Movie / OVA / ONA. Series cover art comes
   from AniList: selecting a suggestion stores its cover URL on the series, and
   missing covers are backfilled/resolved from AniList (cards fall back to an
   on-demand AniList lookup when `coverUrl` is empty).
@@ -394,8 +398,14 @@ docker compose exec api python manage.py prune_empty_drive_folders
   `favourite: true|false`, `bulk_tag` takes `tags: [...]` plus
   `mode: "add"|"remove"` (default `add`; removing detaches links, never deletes
   the tags) — both return `updated` and `missing` ids.
-- `GET /api/anime/`, `GET /api/anime/<id>/`, `GET /api/anime/<id>/episodes/`
-- `GET /api/episodes/`, `GET /api/tags/`
+- `GET/POST /api/anime/`, `GET/PATCH/DELETE /api/anime/<id>/`,
+  `GET /api/anime/<id>/episodes/` (series write fields: `title`, `altTitle`,
+  `mediaType`, `description`, `coverUrl`, `coverImageId`, `favourite`;
+  deleting a series removes its cuts and their Drive/local files)
+- `GET/POST /api/episodes/`, `GET/PATCH/DELETE /api/episodes/<id>/`,
+  `GET /api/tags/` (episode write fields: `animeId`, `season`, `number`,
+  `title`, `airDate`; `(anime, season, number)` is unique and deleting an
+  episode keeps its cuts unfiled)
 - `GET/POST /api/collections/`; `GET/PATCH/DELETE /api/collections/<id>/`;
   `POST /api/collections/<id>/add_image/`, `POST /api/collections/<id>/remove_image/`
   (multipart `POST`/`PATCH` accepts a `cover` image file to set/replace the
@@ -409,9 +419,18 @@ docker compose exec api python manage.py prune_empty_drive_folders
   admin count for everyone else (404), and making an ownerless shared shelf
   private claims it for the signed-in member.
 - `GET /api/search/?q=`, `GET /api/storage/`
-- `GET /api/admin/overview/` (read-only summary for the in-app Admin page:
+- `GET /api/admin/overview/` (admin summary for the in-app `/admin` page:
   counts, storage headroom, each member's Drive connection state, recent
-  uploads, and Drive sync / backup status only when rows exist — never tokens)
+  uploads, recent Drive syncs and backup-job rows when present — never tokens)
+- `GET /api/admin/members/`, `PATCH /api/admin/members/<public_id>/` (signed-in
+  staff only: edit a member's role, display name and staff/admin access; the
+  last owner, your own staff access and the last staff account are protected)
+- `POST /api/admin/backups/requeue/` (signed-in staff only: re-queue failed
+  backup jobs — all of them, or `{"ids": [...]}`; clears last error and
+  completion time)
+- `POST /api/admin/drive/sync/` (signed-in staff only: run a sync for the
+  calling member's own Drive connection; body `{"syncType": "full"|"incremental"}`,
+  default `full`)
 - `GET /api/export/` (streamed metadata JSON), `POST /api/import/`
   (multipart `file` or raw JSON; metadata-only, idempotent, transactional)
 

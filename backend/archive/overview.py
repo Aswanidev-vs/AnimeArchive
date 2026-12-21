@@ -1,9 +1,10 @@
 """Read-only Admin overview for the in-app `/admin` page.
 
-Django admin stays the write back-office (see docs/DECISIONS.md, 2026-12-20);
-this endpoint only summarises what the archive already knows. It follows the
-API's open-by-default posture, so it must never expose secrets: no Drive
-tokens, OAuth verifiers, sync page tokens or signing keys.
+Django admin stays the write back-office for low-level model edits (see
+docs/DECISIONS.md); this endpoint summarises what the archive already knows
+and feeds the in-app admin console. It follows the API's open-by-default
+posture, so it must never expose secrets: no Drive tokens, OAuth verifiers,
+sync page tokens or signing keys.
 """
 
 from django.db.models import Count
@@ -19,6 +20,7 @@ from storage.models import BackupJob
 
 RECENT_UPLOAD_LIMIT = 6
 BACKUP_ERROR_MAX_LENGTH = 240
+CONSOLE_ROW_LIMIT = 10
 
 
 def _drive_state(user):
@@ -40,29 +42,24 @@ def _drive_state(user):
     }
 
 
-def _member_rows():
-    rows = []
-    for profile in Profile.objects.select_related('user').order_by('pk'):
-        user = profile.user
-        rows.append({
-            'id': profile.public_id,
-            'username': user.username,
-            'name': profile.display_name,
-            'role': profile.role,
-            'isStaff': bool(user.is_staff),
-            'drive': _drive_state(user),
-        })
-    return rows
+def member_row(profile):
+    user = profile.user
+    return {
+        'id': profile.public_id,
+        'username': user.username,
+        'name': profile.display_name,
+        'role': profile.role,
+        'isStaff': bool(user.is_staff),
+        'drive': _drive_state(user),
+    }
 
 
-def _latest_drive_sync():
-    record = (
-        DriveSyncRecord.objects.select_related('connection', 'connection__user')
-        .order_by('-started_at', '-pk')
-        .first()
-    )
-    if record is None:
-        return None
+def member_rows():
+    profiles = Profile.objects.select_related('user').order_by('pk')
+    return [member_row(profile) for profile in profiles]
+
+
+def sync_row(record):
     connection = record.connection
     return {
         'connection': connection.google_email or connection.user.username,
@@ -72,6 +69,29 @@ def _latest_drive_sync():
         'completedAt': record.completed_at,
         'filesProcessed': record.files_processed,
         'errorCount': record.error_count,
+        'errorDetails': (record.error_details or '')[:BACKUP_ERROR_MAX_LENGTH],
+    }
+
+
+def recent_drive_syncs(limit=CONSOLE_ROW_LIMIT):
+    records = (
+        DriveSyncRecord.objects.select_related('connection', 'connection__user')
+        .order_by('-started_at', '-pk')[:limit]
+    )
+    return [sync_row(record) for record in records]
+
+
+def backup_job_row(job):
+    return {
+        'id': job.pk,
+        'imageId': str(job.image_id),
+        'imageTitle': job.image.title,
+        'destination': job.destination_account.account_label,
+        'status': job.status,
+        'attempts': job.attempts,
+        'lastError': (job.last_error or '')[:BACKUP_ERROR_MAX_LENGTH],
+        'createdAt': job.created_at,
+        'completedAt': job.completed_at,
     }
 
 
@@ -83,24 +103,19 @@ def _backup_summary():
     total = sum(counts.values())
     if not total:
         return None
-    latest = (
-        BackupJob.objects.select_related('image').order_by('-created_at', '-pk').first()
+    jobs = (
+        BackupJob.objects.select_related('image', 'destination_account')
+        .order_by('-created_at', '-pk')[:CONSOLE_ROW_LIMIT]
     )
+    rows = [backup_job_row(job) for job in jobs]
     return {
         'total': total,
         'queued': counts.get(BackupJob.QUEUED, 0),
         'running': counts.get(BackupJob.RUNNING, 0),
         'verified': counts.get(BackupJob.VERIFIED, 0),
         'failed': counts.get(BackupJob.FAILED, 0),
-        'latest': {
-            'id': latest.pk,
-            'imageId': str(latest.image_id),
-            'imageTitle': latest.image.title,
-            'status': latest.status,
-            'attempts': latest.attempts,
-            'lastError': (latest.last_error or '')[:BACKUP_ERROR_MAX_LENGTH],
-            'createdAt': latest.created_at,
-        },
+        'latest': rows[0],
+        'jobs': rows,
     }
 
 
@@ -109,6 +124,7 @@ class AdminOverviewView(APIView):
 
     def get(self, request):
         recent = image_queryset()[:RECENT_UPLOAD_LIMIT]
+        syncs = recent_drive_syncs()
         return Response({
             'counts': {
                 'cuts': Image.objects.count(),
@@ -121,10 +137,11 @@ class AdminOverviewView(APIView):
                 'members': Profile.objects.count(),
             },
             'storage': storage_summary(),
-            'members': _member_rows(),
+            'members': member_rows(),
             'recentUploads': ImageSerializer(
                 recent, many=True, context={'request': request}
             ).data,
-            'driveSync': _latest_drive_sync(),
+            'driveSync': syncs[0] if syncs else None,
+            'driveSyncs': syncs,
             'backups': _backup_summary(),
         })
