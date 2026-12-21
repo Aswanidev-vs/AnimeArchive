@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.backends.db import SessionStore
+from django.middleware.csrf import CSRF_TOKEN_LENGTH, _unmask_cipher_token
 from django.test import override_settings
 from rest_framework import status
 
@@ -30,6 +31,14 @@ class AppSessionAuthTests(GDriveTestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(response.json()['code'], 'NOT_AUTHENTICATED')
         self.assertIn('csrftoken', response.cookies)
+        # Cross-subdomain SPAs cannot read the API-host cookie, so the token
+        # also travels in the body for http.ts to cache and echo as a header.
+        # Body tokens are masked and cookie values are the raw secret, so
+        # compare the underlying secrets rather than the strings.
+        body_token = response.json()['csrfToken']
+        cookie_token = response.cookies['csrftoken'].value
+        body_secret = _unmask_cipher_token(body_token) if len(body_token) == CSRF_TOKEN_LENGTH else body_token
+        self.assertEqual(body_secret, cookie_token)
 
     def test_login_success_then_session_reports_user(self):
         response = self.client.post(
@@ -40,6 +49,12 @@ class AppSessionAuthTests(GDriveTestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()['username'], 'haruki')
         self.assertIn('sessionid', response.cookies)
+        # login() rotates the CSRF token; the body carries the fresh value
+        # (masked form of the same secret the cookie holds).
+        body_token = response.json()['csrfToken']
+        cookie_token = response.cookies['csrftoken'].value
+        body_secret = _unmask_cipher_token(body_token) if len(body_token) == CSRF_TOKEN_LENGTH else body_token
+        self.assertEqual(body_secret, cookie_token)
 
         session = self.client.get(SESSION_URL)
         self.assertEqual(session.status_code, status.HTTP_200_OK)

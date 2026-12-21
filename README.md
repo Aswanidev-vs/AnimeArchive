@@ -564,7 +564,7 @@ bun run build
 ```
 app/
   pages/                 home, gallery, recent, favourites, upload,
-                         settings, anime/*, collections/*
+                         settings, status, log, admin/*, anime/*, collections/*
   components/            app shell, gallery, viewer, collections, ui, search
   composables/           useGallery, useAnimeIndex, useSidebar, useTheme
   plugins/               vue-query.client.ts, api-unreachable.client.ts

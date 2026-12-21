@@ -25,6 +25,8 @@ export const queryKeys = {
   apiTokens: ['apiTokens'] as const,
   storage: ['storage'] as const,
   adminOverview: ['adminOverview'] as const,
+  systemStatus: ['systemStatus'] as const,
+  adminActivity: (kind: string, limit: number) => ['adminActivity', kind, limit] as const,
   session: ['session'] as const,
   google: ['google'] as const,
   googleStatus: ['google', 'status'] as const,
@@ -82,6 +84,20 @@ export function useStorageQuery() {
 
 export function useAdminOverviewQuery() {
   return useQuery({ queryKey: queryKeys.adminOverview, queryFn: () => api.adminOverview() })
+}
+
+export function useSystemStatusQuery() {
+  return useQuery({ queryKey: queryKeys.systemStatus, queryFn: () => api.systemStatus() })
+}
+
+export function useAdminActivityQuery(
+  kind: MaybeRefOrGetter<string>,
+  limit: MaybeRefOrGetter<number>,
+) {
+  return useQuery({
+    queryKey: computed(() => queryKeys.adminActivity(String(toValue(kind)), Number(toValue(limit)))),
+    queryFn: () => api.adminActivity(String(toValue(kind)), Number(toValue(limit))),
+  })
 }
 
 export function useSessionQuery() {

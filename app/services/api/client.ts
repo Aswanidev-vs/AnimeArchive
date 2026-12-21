@@ -5,8 +5,9 @@
  * composable keeps calling `api.*` and never learns where the data lives.
  */
 
-import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
+import { apiBase, ensureCsrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
+  ActivityPage,
   AdminOverview,
   Anime,
   ApiToken,
@@ -28,6 +29,7 @@ import type {
   ScreenshotUpdate,
   SearchResult,
   StorageInfo,
+  SystemStatus,
   UploadItem,
   WipeResult,
 } from './types'
@@ -68,6 +70,8 @@ export interface ApiClient {
   bulkFavouriteScreenshots(ids: string[], favourite: boolean): Promise<BulkFavouriteResult>
   bulkTagScreenshots(ids: string[], tags: string[], mode: BulkTagMode): Promise<BulkTagResult>
   adminOverview(): Promise<AdminOverview>
+  systemStatus(): Promise<SystemStatus>
+  adminActivity(kind: string, limit: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -94,12 +98,15 @@ function appendList(form: FormData, key: string, value: unknown) {
   if (list && list.length) form.append(key, JSON.stringify(list))
 }
 
-function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+async function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+  // Resolve the CSRF token before opening the request: cross-subdomain
+  // deployments cannot read the API cookie, so the token comes from the
+  // session/login response cached by http.ts.
+  const token = await ensureCsrfToken()
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${apiBase()}/screenshots/`)
     xhr.withCredentials = true
-    const token = csrfToken()
     if (token) xhr.setRequestHeader('X-CSRFToken', token)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
@@ -426,6 +433,16 @@ export const api: ApiClient = {
 
   async adminOverview() {
     return await request<AdminOverview>('/admin/overview/')
+  },
+
+  async systemStatus() {
+    return await request<SystemStatus>('/status/')
+  },
+
+  async adminActivity(kind, limit) {
+    return await request<ActivityPage>('/admin/activity/', {
+      query: { kind, limit: String(limit), offset: '0' },
+    })
   },
 
   async wipeArchive(confirm) {

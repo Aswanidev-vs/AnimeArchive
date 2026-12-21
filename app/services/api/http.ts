@@ -87,7 +87,12 @@ export function errorMessage(error: unknown, fallback = 'The archive request fai
     // Structured errors carry a code next to the prose; the prose is the message.
     for (const key of ['message', 'detail']) {
       const value = body[key]
-      if (typeof value === 'string' && value.trim()) return value
+      if (typeof value === 'string' && value.trim()) {
+        // DRF's default 401 wording leaks framework jargon into the UI.
+        return value === 'Authentication credentials were not provided.'
+          ? 'Your session has expired. Sign in again.'
+          : value
+      }
     }
     const parts: string[] = []
     for (const value of Object.values(body)) {
@@ -99,22 +104,63 @@ export function errorMessage(error: unknown, fallback = 'The archive request fai
   return (error as Error | null)?.message || fallback
 }
 
-/** Django's CSRF cookie, echoed back as a header on unsafe methods. */
+/**
+ * Django's CSRF token, echoed back as a header on unsafe methods.
+ *
+ * Same-origin deployments read it from the cookie. Cross-subdomain ones
+ * (Wasmer web/API apps) cannot — the cookie is host-only to the API — so
+ * the session/login endpoints also return it in the body (`csrfToken`),
+ * which this module caches from every response that carries one.
+ */
+let cachedCsrfToken: string | null = null
+let csrfTokenFetch: Promise<string | null> | null = null
+
+function captureCsrfToken(data: unknown): void {
+  if (data && typeof data === 'object') {
+    const value = (data as Record<string, unknown>).csrfToken
+    if (typeof value === 'string' && value) cachedCsrfToken = value
+  }
+}
+
 export function csrfToken(): string | null {
+  if (cachedCsrfToken) return cachedCsrfToken
   if (!import.meta.client) return null
   const value = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]*)/)?.[1]
   return value ? decodeURIComponent(value) : null
+}
+
+/** Resolve a CSRF token before an unsafe request, fetching one if needed. */
+export async function ensureCsrfToken(): Promise<string | null> {
+  const existing = csrfToken()
+  if (existing || !import.meta.client) return existing
+  csrfTokenFetch ??= (async () => {
+    try {
+      const data = await $fetch('/auth/app-session/', {
+        baseURL: apiBase(),
+        credentials: 'include',
+      })
+      captureCsrfToken(data)
+    } catch (error) {
+      captureCsrfToken((error as { data?: unknown } | null)?.data)
+    }
+    return csrfToken()
+  })()
+  try {
+    return await csrfTokenFetch
+  } finally {
+    csrfTokenFetch = null
+  }
 }
 
 export async function request<T>(path: string, options: Record<string, unknown> = {}): Promise<T> {
   const method = String(options.method ?? 'GET').toUpperCase()
   const headers: Record<string, string> = { ...((options.headers as Record<string, string>) || {}) }
   if (method !== 'GET' && method !== 'HEAD') {
-    const token = csrfToken()
+    const token = await ensureCsrfToken()
     if (token) headers['X-CSRFToken'] = token
   }
   try {
-    return await $fetch<T>(path, {
+    const result = await $fetch<T>(path, {
       baseURL: apiBase(),
       ...options,
       // Session cookie rides along so Drive/OAuth endpoints know which
@@ -122,7 +168,10 @@ export async function request<T>(path: string, options: Record<string, unknown> 
       credentials: 'include',
       headers,
     }) as T
+    captureCsrfToken(result)
+    return result
   } catch (error) {
+    captureCsrfToken((error as { data?: unknown } | null)?.data)
     if (isNetworkError(error)) throw new ApiUnreachableError(apiBase())
     throw error
   }
