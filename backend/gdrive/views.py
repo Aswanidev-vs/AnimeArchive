@@ -39,6 +39,7 @@ from api_access.origin import (
     origin_is_trusted as _origin_is_trusted,
     trusted_origins as _trusted_login_origins,
 )
+from api_access.sessions import list_active_sessions, remember_session_metadata
 from gdrive import services
 from gdrive.exceptions import (
     FileTooLarge,
@@ -232,9 +233,24 @@ class AppLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
         login(request, user)
+        remember_session_metadata(request, force=True)
         # login() rotates the CSRF token; hand the SPA the fresh value in
         # the body for the same cross-subdomain reason as AppSessionView.
         return Response({'id': user.id, 'username': user.username, 'csrfToken': get_token(request)})
+
+
+class AppSessionsView(APIView):
+    """`GET auth/app-sessions/` — the signed-in user's active sessions.
+
+    Read-only list for Settings: device category (phone/mobile or desktop),
+    a current-session marker and activity timestamps. Session keys, payloads
+    and raw User-Agent strings never leave the server.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(list_active_sessions(request))
 
 
 class AppLogoutView(APIView):

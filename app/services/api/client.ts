@@ -31,6 +31,7 @@ import type {
   StorageInfo,
   SystemStatus,
   UploadItem,
+  UserSession,
   WipeResult,
 } from './types'
 
@@ -56,6 +57,7 @@ export interface ApiClient {
   appSession(): Promise<AppUser | null>
   appLogin(username: string, password: string): Promise<AppUser>
   appLogout(): Promise<void>
+  listAppSessions(): Promise<UserSession[]>
   appChangePassword(currentPassword: string, newPassword: string, confirmPassword: string): Promise<void>
   listApiTokens(): Promise<ApiToken[]>
   createApiToken(name: string): Promise<ApiTokenCreated>
@@ -333,6 +335,10 @@ export const api: ApiClient = {
 
   async appLogout() {
     await request('/auth/app-logout/', { method: 'POST' })
+  },
+
+  async listAppSessions() {
+    return await request<UserSession[]>('/auth/app-sessions/')
   },
 
   async appChangePassword(currentPassword, newPassword, confirmPassword) {

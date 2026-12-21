@@ -74,6 +74,9 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # Records the device category / last-seen time for signed-in sessions
+    # shown in Settings → Active sessions.
+    'api_access.middleware.SessionActivityMiddleware',
     # DRF views are CSRF-exempt and anonymous writes have no session CSRF
     # check, so cross-origin browser mutations are rejected here.
     'api_access.middleware.ApiOriginGuardMiddleware',

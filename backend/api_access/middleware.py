@@ -13,6 +13,7 @@ working. Session-authenticated requests are left to DRF's own CSRF check.
 from django.http import JsonResponse
 
 from api_access.origin import CSRF_FAILED_BODY, UNSAFE_METHODS, fails_csrf_protection
+from api_access.sessions import remember_session_metadata
 
 
 def _is_authenticated(request) -> bool:
@@ -32,4 +33,21 @@ class ApiOriginGuardMiddleware:
             and fails_csrf_protection(request)
         ):
             return JsonResponse(CSRF_FAILED_BODY, status=403)
+        return self.get_response(request)
+
+
+class SessionActivityMiddleware:
+    """Keep signed-in sessions stamped with device category and activity time.
+
+    Runs after AuthenticationMiddleware so ``request.user`` is resolved from
+    the session. Throttled inside ``remember_session_metadata`` so it does not
+    write the session row on every request.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if _is_authenticated(request) and hasattr(request, 'session'):
+            remember_session_metadata(request)
         return self.get_response(request)
