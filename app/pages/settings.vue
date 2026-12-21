@@ -63,19 +63,20 @@
           <h3 class="api-section__title">Profile photo</h3>
           <div class="profile-section__row">
             <span class="profile-photo" aria-hidden="true">
-              <img v-if="profile?.avatarUrl" :src="profile.avatarUrl" alt="" />
+              <img v-if="profileAvatar" :src="profileAvatar" alt="" @error="markProfileAvatarFailed" />
               <span v-else>{{ profileInitial }}</span>
             </span>
             <div class="profile-section__body">
-              <p class="profile-section__name">{{ profile?.name || sessionUser.username }}</p>
-              <p class="card__note">
-                Shown with your collaborator avatar in the header. JPG, PNG, WebP or GIF up to 5 MB.
+              <p class="profile-section__name">{{ profileDisplayName }}</p>
+              <p id="profile-photo-hint" class="card__note">
+                Shown with your collaborator avatar in the header. Stored in this browser only — never
+                uploaded to Google Drive or the archive. JPG, PNG, WebP or GIF up to 5 MB.
               </p>
               <input
                 ref="avatarInput"
                 type="file"
                 accept="image/png,image/jpeg,image/webp,image/gif"
-                class="sr-only"
+                hidden
                 @change="onAvatarPick"
               />
               <div class="profile-section__actions">
@@ -83,13 +84,14 @@
                   type="button"
                   class="btn btn--sm btn--primary"
                   :disabled="avatarSaving"
+                  :aria-describedby="profilePhotoDescribedBy"
                   @click="openAvatarPicker"
                 >
                   <Camera :size="14" aria-hidden="true" />
-                  {{ avatarSaving ? 'Uploading…' : profile?.avatarUrl ? 'Change photo' : 'Upload photo' }}
+                  {{ avatarSaving ? 'Saving…' : profileAvatar ? 'Change photo' : 'Upload photo' }}
                 </button>
                 <button
-                  v-if="profile?.avatarUrl"
+                  v-if="profileAvatar"
                   type="button"
                   class="btn btn--sm btn--ghost btn--danger"
                   :disabled="avatarSaving"
@@ -100,7 +102,9 @@
                 </button>
               </div>
               <p v-if="avatarNotice" class="form-note" role="status">{{ avatarNotice }}</p>
-              <p v-if="avatarError" class="form-error" role="alert">{{ avatarError }}</p>
+              <p v-if="avatarError" id="profile-photo-error" class="form-error" role="alert">
+                {{ avatarError }}
+              </p>
             </div>
           </div>
         </div>
@@ -572,18 +576,26 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
-import type { ApiToken, ApiTokenCreated, ImportResult, UserSession } from '~/services/api/types'
+import type {
+  ApiToken,
+  ApiTokenCreated,
+  ImportResult,
+  MemberProfile,
+  UserSession,
+} from '~/services/api/types'
 import {
   invalidateGoogleData,
   queryKeys,
   useApiTokensQuery,
-  useAppProfileQuery,
   useAppSessionsQuery,
   useGoogleQuotaQuery,
   useGoogleStatusQuery,
+  useMembersQuery,
   useSessionQuery,
   useStorageQuery,
 } from '~/services/api/queries'
+import { useLocalAvatars } from '~/composables/useLocalAvatars'
+import { AVATAR_MAX_BYTES, isAvatarType, loadAvatarDataUrl } from '~/utils/avatar'
 import { formatBytes, shortDate } from '~/utils/catalog'
 
 const { theme } = useTheme()
@@ -602,18 +614,36 @@ const username = ref('')
 const password = ref('')
 const authError = ref('')
 
-const profileEnabled = computed(() => Boolean(sessionUser.value))
-const { data: profileData } = useAppProfileQuery(profileEnabled)
-const profile = computed(() => profileData.value ?? null)
+const { data: membersData } = useMembersQuery()
+const members = computed<MemberProfile[]>(() => membersData.value ?? [])
+const currentMember = computed(
+  () => members.value.find((member) => member.username === sessionUser.value?.username) ?? null,
+)
+const profileDisplayName = computed(
+  () => currentMember.value?.name || sessionUser.value?.username || '',
+)
+const { avatarFor, setAvatar, removeAvatar: removeLocalAvatar } = useLocalAvatars()
+const localAvatar = computed(() =>
+  sessionUser.value ? avatarFor(sessionUser.value.username) : '',
+)
+const avatarLoadFailedUrl = ref('')
+const profileAvatar = computed(() =>
+  localAvatar.value && avatarLoadFailedUrl.value !== localAvatar.value ? localAvatar.value : '',
+)
+const markProfileAvatarFailed = () => {
+  avatarLoadFailedUrl.value = localAvatar.value
+}
 const profileInitial = computed(() => {
-  const name = (profile.value?.name || sessionUser.value?.username || '?').trim()
+  const name = (profileDisplayName.value || '?').trim()
   return (name.charAt(0) || '?').toUpperCase()
 })
 const avatarInput = ref<HTMLInputElement | null>(null)
 const avatarSaving = ref(false)
 const avatarNotice = ref('')
 const avatarError = ref('')
-const AVATAR_MAX_BYTES = 5 * 1024 * 1024
+const profilePhotoDescribedBy = computed(() =>
+  avatarError.value ? 'profile-photo-hint profile-photo-error' : 'profile-photo-hint',
+)
 
 const sessionsEnabled = computed(() => Boolean(sessionUser.value))
 const {
@@ -938,7 +968,6 @@ const signIn = async () => {
     tokenCreateError.value = ''
     tokenRevokeError.value = ''
     queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
-    queryClient.removeQueries({ queryKey: queryKeys.appProfile })
     queryClient.removeQueries({ queryKey: queryKeys.appSessions })
     queryClient.setQueryData(queryKeys.session, user)
     queryClient.removeQueries({ queryKey: queryKeys.google })
@@ -958,11 +987,11 @@ const onAvatarPick = async (event: Event) => {
   const input = event.target as HTMLInputElement | null
   const file = input?.files?.[0] ?? null
   if (input) input.value = ''
-  if (!file || avatarSaving.value) return
+  if (!file || avatarSaving.value || !sessionUser.value) return
   avatarNotice.value = ''
   avatarError.value = ''
-  if (!file.type.startsWith('image/')) {
-    avatarError.value = 'Choose an image file (JPG, PNG, WebP or GIF).'
+  if (!isAvatarType(file.type)) {
+    avatarError.value = 'Choose a JPG, PNG, WebP or GIF image.'
     return
   }
   if (file.size > AVATAR_MAX_BYTES) {
@@ -971,29 +1000,28 @@ const onAvatarPick = async (event: Event) => {
   }
   avatarSaving.value = true
   try {
-    const updated = await api.uploadProfileAvatar(file)
-    queryClient.setQueryData(queryKeys.appProfile, updated)
-    avatarNotice.value = 'Profile photo updated.'
-    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+    const dataUrl = await loadAvatarDataUrl(file)
+    setAvatar(sessionUser.value.username, dataUrl)
+    avatarLoadFailedUrl.value = ''
+    avatarNotice.value = 'Profile photo saved in this browser.'
   } catch (error) {
-    avatarError.value = errorMessage(error, 'Could not upload the profile photo.')
+    avatarError.value = error instanceof Error ? error.message : 'Could not save the profile photo.'
   } finally {
     avatarSaving.value = false
   }
 }
 
 const removeAvatar = async () => {
-  if (avatarSaving.value) return
+  if (avatarSaving.value || !sessionUser.value) return
   avatarNotice.value = ''
   avatarError.value = ''
   avatarSaving.value = true
   try {
-    const updated = await api.removeProfileAvatar()
-    queryClient.setQueryData(queryKeys.appProfile, updated)
-    avatarNotice.value = 'Profile photo removed.'
-    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+    removeLocalAvatar(sessionUser.value.username)
+    avatarLoadFailedUrl.value = ''
+    avatarNotice.value = 'Profile photo removed from this browser.'
   } catch (error) {
-    avatarError.value = errorMessage(error, 'Could not remove the profile photo.')
+    avatarError.value = error instanceof Error ? error.message : 'Could not remove the profile photo.'
   } finally {
     avatarSaving.value = false
   }
@@ -1014,7 +1042,6 @@ const signOut = async () => {
   queryClient.setQueryData(queryKeys.session, null)
   queryClient.removeQueries({ queryKey: queryKeys.google })
   queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
-  queryClient.removeQueries({ queryKey: queryKeys.appProfile })
   queryClient.removeQueries({ queryKey: queryKeys.appSessions })
   dismissNewToken()
   tokenName.value = ''

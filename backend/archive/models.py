@@ -41,7 +41,6 @@ class Profile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     public_id = models.CharField(max_length=32, unique=True)
     role = models.CharField(max_length=20, choices=ROLE_CHOICES, default=COLLABORATOR)
-    avatar = models.FileField(upload_to='avatars/', blank=True)
     avatar_url = models.URLField(blank=True)
 
     def __str__(self) -> str:
