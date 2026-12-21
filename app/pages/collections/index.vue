@@ -78,6 +78,11 @@
           :disabled="creating"
         />
       </label>
+      <CollectionVisibilityField
+        v-model="newVisibility"
+        :signed-in="signedIn"
+        :disabled="creating"
+      />
       <CollectionCoverField
         v-model="newCover"
         v-model:remove="newCoverRemove"
@@ -109,6 +114,11 @@
         <span class="form-label">Description</span>
         <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
       </label>
+      <CollectionVisibilityField
+        v-model="editVisibility"
+        :signed-in="signedIn"
+        :disabled="saving"
+      />
       <CollectionCoverField
         :key="editing ?? 'edit'"
         v-model="editCover"
@@ -157,8 +167,13 @@ import {
   invalidateCollectionData,
   queryKeys,
   useCollectionsQuery,
+  useSessionQuery,
 } from '~/services/api/queries'
-import type { Collection, CollectionUpdateInput } from '~/services/api/types'
+import type {
+  Collection,
+  CollectionUpdateInput,
+  CollectionVisibility,
+} from '~/services/api/types'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 
@@ -169,10 +184,13 @@ const {
   isError: collectionsFailed,
   refetch,
 } = useCollectionsQuery()
+const { data: sessionData } = useSessionQuery()
+const signedIn = computed(() => Boolean(sessionData.value))
 const collections = computed<Collection[]>(() => collectionsData.value ?? [])
 const showCreate = ref(false)
 const newName = ref('')
 const newDesc = ref('')
+const newVisibility = ref<CollectionVisibility>('shared')
 const newCover = ref<File | null>(null)
 const newCoverRemove = ref(false)
 const creating = ref(false)
@@ -180,6 +198,7 @@ const createError = ref('')
 const editing = ref<string | null>(null)
 const editName = ref('')
 const editDesc = ref('')
+const editVisibility = ref<CollectionVisibility>('shared')
 const editCoverUrl = ref('')
 const editCover = ref<File | null>(null)
 const editRemoveCover = ref(false)
@@ -190,6 +209,7 @@ const deleteTarget = ref<Collection | null>(null)
 const resetCreate = () => {
   newName.value = ''
   newDesc.value = ''
+  newVisibility.value = 'shared'
   newCover.value = null
   newCoverRemove.value = false
   createError.value = ''
@@ -211,6 +231,7 @@ const create = async () => {
     await api.createCollection({
       name: newName.value.trim(),
       description: newDesc.value,
+      visibility: newVisibility.value,
       cover: newCover.value,
     })
     await queryClient.invalidateQueries({ queryKey: queryKeys.collections })
@@ -226,6 +247,7 @@ const resetEdit = () => {
   editing.value = null
   editName.value = ''
   editDesc.value = ''
+  editVisibility.value = 'shared'
   editCoverUrl.value = ''
   editCover.value = null
   editRemoveCover.value = false
@@ -234,6 +256,7 @@ const resetEdit = () => {
 const startEdit = (c: Collection) => {
   editName.value = c.name
   editDesc.value = c.description ?? ''
+  editVisibility.value = c.visibility ?? 'shared'
   editCoverUrl.value = c.coverUrl ?? ''
   editCover.value = null
   editRemoveCover.value = false
@@ -252,6 +275,7 @@ const saveEdit = async () => {
     const payload: CollectionUpdateInput = {
       name: editName.value.trim(),
       description: editDesc.value,
+      visibility: editVisibility.value,
       ...(editCover.value ? { cover: editCover.value } : {}),
       ...(!editCover.value && editRemoveCover.value ? { removeCover: true } : {}),
     }

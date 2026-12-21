@@ -233,6 +233,7 @@ export const api: ApiClient = {
       form.append('name', data.name)
       form.append('description', data.description ?? '')
       if (data.coverUrl !== undefined) form.append('coverUrl', data.coverUrl)
+      if (data.visibility) form.append('visibility', data.visibility)
       form.append('cover', data.cover, data.cover.name || 'cover')
       return await request<Collection>('/collections/', { method: 'POST', body: form })
     }
@@ -242,6 +243,7 @@ export const api: ApiClient = {
         name: data.name,
         description: data.description ?? '',
         coverUrl: data.coverUrl ?? '',
+        ...(data.visibility ? { visibility: data.visibility } : {}),
       },
     })
   },
@@ -252,6 +254,7 @@ export const api: ApiClient = {
       if (patch.name !== undefined) form.append('name', patch.name)
       if (patch.description !== undefined) form.append('description', patch.description)
       if (patch.coverUrl !== undefined) form.append('coverUrl', patch.coverUrl)
+      if (patch.visibility !== undefined) form.append('visibility', patch.visibility)
       form.append('cover', patch.cover, patch.cover.name || 'cover')
       try {
         return await request<Collection>(`/collections/${id}/`, { method: 'PATCH', body: form })
@@ -266,6 +269,7 @@ export const api: ApiClient = {
     if (patch.description !== undefined) body.description = patch.description
     if (patch.coverUrl !== undefined) body.coverUrl = patch.coverUrl
     if (patch.removeCover) body.removeCover = true
+    if (patch.visibility !== undefined) body.visibility = patch.visibility
 
     try {
       return await request<Collection>(`/collections/${id}/`, { method: 'PATCH', body })

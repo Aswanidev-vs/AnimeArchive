@@ -323,3 +323,32 @@ the decisions themselves predate it.
   legacy `MEDIA_ROOT/drive-cache` directory (the prefix is refused by `/media/`
   regardless); uploads only go to Drive when a member is signed in, otherwise
   they stay on local disk with `uploaded_by` unset.
+
+## 2026-12-21 — Collection visibility is owner-only for private shelves
+
+- **Decision:** `collection.visibility` is enforced in the API. `shared`
+  collections are visible to both members and to the archive's open anonymous
+  readers; `private` collections are visible and editable only by their
+  signed-in owner — every other requester gets a 404, and private shelves are
+  excluded from the list, `collectionId` screenshot filters, search, export and
+  the admin overview count. Creating or switching a shelf to private requires a
+  signed-in owner (anonymous requests get a 400); an ownerless shared shelf is
+  claimed by the member who makes it private; a member cannot make someone
+  else's shared shelf private. Import keeps private collections for a signed-in
+  importer, downgrades anonymous private rows to shared with a warning, and
+  never matches hidden private shelves by name. The collections UI gains a
+  Shared/Private selector (Private disabled with a sign-in hint for anonymous
+  users) and Private badges on cards and the detail header.
+- **Alternatives:** treat visibility as a display label only; make private
+  collections visible to any signed-in member; add per-image visibility too.
+- **Why:** PRD non-goals already scoped visibility to private/shared between
+  the two members, so a collection is the right boundary; owner-only is the
+  least surprising reading of "private" and requires no roles beyond the two
+  fixed accounts. Leaving `image` shared keeps search/gallery behavior simple —
+  cuts in a private shelf are still archive cuts, only the shelf's name,
+  membership and cover are hidden.
+- **Consequence:** anonymous requests cannot own collections, so private
+  shelves always have an owner (ownerless collections from the open API or
+  Django admin stay shared or invisible if legacy rows are private). Other
+  deferred #70 items (in-app series/episode CRUD, backup/sync console, member
+  management UI) remain open.

@@ -562,12 +562,12 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span></td>
                   <td><code>/api/collections/</code></td>
-                  <td>List shelves or create one. Multipart accepts <code>name</code>, <code>description</code>, and a <code>cover</code> image file.</td>
+                  <td>List shelves or create one. Multipart accepts <code>name</code>, <code>description</code>, <code>visibility</code> (<code>shared</code> default, or <code>private</code> for a signed-in owner), and a <code>cover</code> image file.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--patch">PATCH</span> <span class="method method--delete">DELETE</span></td>
                   <td><code>/api/collections/&lt;id&gt;/</code></td>
-                  <td>Read, update or delete a shelf. PATCH accepts <code>cover</code> (multipart) to replace the cover or <code>removeCover: true</code> to clear it.</td>
+                  <td>Read, update or delete a shelf. PATCH accepts <code>cover</code> (multipart) to replace the cover, <code>removeCover: true</code> to clear it, or <code>visibility</code>. Private shelves are owner-only — everyone else gets 404.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--post">POST</span></td>

@@ -135,7 +135,8 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 STORAGES = {
     'default': {
-        'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        # Tolerates ENOSYS from flock on Wasmer Edge volumes (see config.storage).
+        'BACKEND': 'config.storage.VolumeFileSystemStorage',
     },
     'staticfiles': {
         # Non-manifest variant: admin templates must never 500 over a

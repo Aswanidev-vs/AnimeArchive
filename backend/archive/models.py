@@ -198,6 +198,18 @@ class ImageTag(models.Model):
         ]
 
 
+class CollectionQuerySet(models.QuerySet):
+    """Visibility-aware collection lookups: private means owner-only."""
+
+    def visible_to(self, user):
+        """Shared collections for everyone, plus private ones for their owner."""
+        if user is None or not getattr(user, 'is_authenticated', False):
+            return self.filter(visibility=Collection.SHARED)
+        return self.filter(
+            models.Q(visibility=Collection.SHARED) | models.Q(owner=user)
+        )
+
+
 class Collection(models.Model):
     PRIVATE = 'private'
     SHARED = 'shared'
@@ -221,6 +233,8 @@ class Collection(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = CollectionQuerySet.as_manager()
 
     class Meta:
         ordering = ['-updated_at', '-id']

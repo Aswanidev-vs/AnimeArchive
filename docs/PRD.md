@@ -127,6 +127,10 @@ separate.
 - As either user, I create a collection with a name and description, add frames
   to it from the viewer, rename or re-describe it later, and delete it knowing
   the frames stay in the archive.
+- As either user, I can mark a collection private so only I see and edit it, or
+  keep it shared so both members (and the archive's open readers) can. A
+  signed-in import can create private collections; an anonymous import cannot.
+  *(added 2026-12-21)*
 
 **Administer**
 - As either user, I check storage headroom per account (not one fake total),

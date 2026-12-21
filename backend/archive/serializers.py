@@ -295,7 +295,7 @@ class CollectionSerializer(serializers.ModelSerializer):
         model = Collection
         fields = [
             'id', 'name', 'description', 'coverUrl', 'screenshotIds',
-            'createdAt', 'updatedAt',
+            'visibility', 'createdAt', 'updatedAt',
         ]
 
     def get_id(self, obj):
@@ -330,7 +330,7 @@ class CollectionWriteSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Collection
-        fields = ['name', 'description', 'coverUrl', 'cover', 'removeCover']
+        fields = ['name', 'description', 'coverUrl', 'cover', 'removeCover', 'visibility']
 
     def validate_name(self, value):
         if not value.strip():

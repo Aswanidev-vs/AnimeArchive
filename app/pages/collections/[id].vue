@@ -12,6 +12,10 @@
         :description="collection.description || `${shots.length} cuts on this shelf`"
       >
         <template #actions>
+          <span v-if="collection.visibility === 'private'" class="chip shelf-private">
+            <Lock :size="12" aria-hidden="true" />
+            Private
+          </span>
           <span v-if="selected.size" class="selection">
             <span class="selection__count">{{ selected.size }} selected</span>
             <button type="button" class="btn btn--sm btn--danger" :disabled="removing" @click="removeSelected">
@@ -95,6 +99,11 @@
         <span class="form-label">Description</span>
         <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
       </label>
+      <CollectionVisibilityField
+        v-model="editVisibility"
+        :signed-in="signedIn"
+        :disabled="saving"
+      />
       <CollectionCoverField
         :key="collection?.id ?? 'edit'"
         v-model="editCover"
@@ -141,7 +150,7 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, Pencil, Trash2, RefreshCw } from '@lucide/vue'
+import { ArrowLeft, Lock, Pencil, Trash2, RefreshCw } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -150,8 +159,14 @@ import {
   toggleFavouriteAndInvalidate,
   useCollectionQuery,
   useScreenshotsQuery,
+  useSessionQuery,
 } from '~/services/api/queries'
-import type { Collection, CollectionUpdateInput, Screenshot } from '~/services/api/types'
+import type {
+  Collection,
+  CollectionUpdateInput,
+  CollectionVisibility,
+  Screenshot,
+} from '~/services/api/types'
 import GalleryGrid from '~/components/gallery/GalleryGrid.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
@@ -176,6 +191,8 @@ const {
   refetch: refetchShots,
 } = useScreenshotsQuery({ collectionId })
 const collection = computed<Collection | null>(() => collectionData.value ?? null)
+const { data: sessionData } = useSessionQuery()
+const signedIn = computed(() => Boolean(sessionData.value))
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
 const loading = computed(() => collectionPending.value || shotsPending.value)
 const selected = ref<Set<string>>(new Set())
@@ -185,6 +202,7 @@ const viewerStart = ref('')
 const showEdit = ref(false)
 const editName = ref('')
 const editDesc = ref('')
+const editVisibility = ref<CollectionVisibility>('shared')
 const editCoverUrl = ref('')
 const editCover = ref<File | null>(null)
 const editRemoveCover = ref(false)
@@ -235,6 +253,7 @@ const removeSelected = async () => {
 const resetEdit = () => {
   editName.value = ''
   editDesc.value = ''
+  editVisibility.value = 'shared'
   editCoverUrl.value = ''
   editCover.value = null
   editRemoveCover.value = false
@@ -245,6 +264,7 @@ const startEdit = () => {
   if (!collection.value) return
   editName.value = collection.value.name
   editDesc.value = collection.value.description ?? ''
+  editVisibility.value = collection.value.visibility ?? 'shared'
   editCoverUrl.value = collection.value.coverUrl ?? ''
   editCover.value = null
   editRemoveCover.value = false
@@ -266,6 +286,7 @@ const saveEdit = async () => {
     const payload: CollectionUpdateInput = {
       name: editName.value.trim(),
       description: editDesc.value,
+      visibility: editVisibility.value,
       ...(editCover.value ? { cover: editCover.value } : {}),
       ...(!editCover.value && editRemoveCover.value ? { removeCover: true } : {}),
     }

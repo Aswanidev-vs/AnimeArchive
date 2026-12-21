@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 
 from archive.models import Anime, Collection, Episode, Image, Profile
 from archive.serializers import ImageSerializer
-from archive.views import image_queryset, storage_summary
+from archive.views import _authenticated_user, image_queryset, storage_summary
 from gdrive import services as gdrive_services
 from gdrive.models import DriveSyncRecord
 from storage.models import BackupJob
@@ -114,7 +114,9 @@ class AdminOverviewView(APIView):
                 'cuts': Image.objects.count(),
                 'series': Anime.objects.count(),
                 'episodes': Episode.objects.count(),
-                'collections': Collection.objects.count(),
+                'collections': Collection.objects.visible_to(
+                    _authenticated_user(request)
+                ).count(),
                 'favourites': Image.objects.filter(favourite=True).count(),
                 'members': Profile.objects.count(),
             },
