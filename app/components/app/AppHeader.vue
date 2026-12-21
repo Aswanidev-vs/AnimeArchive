@@ -45,22 +45,21 @@
 import { computed, ref } from 'vue'
 import { Search, Plus } from '@lucide/vue'
 import { useMembersQuery } from '~/services/api/queries'
-import { useLocalAvatars } from '~/composables/useLocalAvatars'
 import type { MemberProfile } from '~/services/api/types'
 
 const { data: membersData } = useMembersQuery()
 const members = computed<MemberProfile[]>(() => membersData.value ?? [])
-const { avatarFor } = useLocalAvatars()
 const failedAvatars = ref<Record<string, string>>({})
 
-const avatarForMember = (member: MemberProfile) => {
-  const url = avatarFor(member.username)
-  return failedAvatars.value[member.username] === url ? '' : url
-}
+const avatarForMember = (member: MemberProfile) =>
+  member.avatarUrl && failedAvatars.value[member.id] !== member.avatarUrl
+    ? member.avatarUrl
+    : ''
 
 const markAvatarFailed = (member: MemberProfile) => {
-  const url = avatarFor(member.username)
-  if (url) failedAvatars.value = { ...failedAvatars.value, [member.username]: url }
+  if (member.avatarUrl) {
+    failedAvatars.value = { ...failedAvatars.value, [member.id]: member.avatarUrl }
+  }
 }
 
 const initial = (member: MemberProfile) => {
