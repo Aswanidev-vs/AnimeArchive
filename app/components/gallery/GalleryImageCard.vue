@@ -8,12 +8,13 @@
         @click="emit('open', item.id)"
       >
         <img
-          v-if="item.thumbUrl"
+          v-if="item.thumbUrl && !imageFailed"
           :src="item.thumbUrl"
           :alt="item.title || 'Anime screenshot'"
           loading="lazy"
           decoding="async"
           class="plate__img"
+          @error="imageFailed = true"
         />
         <span v-else class="plate__empty" aria-hidden="true">
           <Images :size="26" />
@@ -67,7 +68,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
@@ -90,6 +91,13 @@ const emit = defineEmits<{
 }>()
 
 const { seriesName } = useAnimeIndex()
+const imageFailed = ref(false)
+watch(
+  () => props.item.thumbUrl,
+  () => {
+    imageFailed.value = false
+  },
+)
 
 const subtitle = computed(
   () => props.item.notes || props.item.description || props.item.sceneTitle || '',

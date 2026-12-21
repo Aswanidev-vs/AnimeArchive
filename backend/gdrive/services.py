@@ -24,7 +24,7 @@ from django.conf import settings
 from django.core import signing
 from django.db import transaction
 from django.utils import timezone
-from google.auth.exceptions import RefreshError
+from google.auth.exceptions import GoogleAuthError, RefreshError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
 from google.oauth2.credentials import Credentials
@@ -720,7 +720,18 @@ def get_credentials(connection) -> Credentials:
 
     access_token = connection.get_access_token()
     refresh_token = connection.get_refresh_token()
-    creds = Credentials(
+
+    class _ConnectionCredentials(Credentials):
+        """Mark the connection when a lazy token refresh fails mid-request."""
+
+        def refresh(self, request):
+            try:
+                return super().refresh(request)
+            except (RefreshError, GoogleAuthError) as exc:
+                _mark_reauth_required(connection)
+                raise GoogleReauthRequired() from exc
+
+    creds = _ConnectionCredentials(
         token=access_token or None,
         refresh_token=refresh_token or None,
         token_uri=_TOKEN_URI,
@@ -735,6 +746,8 @@ def get_credentials(connection) -> Credentials:
             raise GoogleReauthRequired()
         try:
             creds.refresh(GoogleRequest())
+        except GoogleReauthRequired:
+            raise
         except (RefreshError, GoogleAuthError) as exc:
             _mark_reauth_required(connection)
             raise GoogleReauthRequired() from exc
@@ -1263,7 +1276,11 @@ def download_screenshot(screenshot):
     downloader = MediaIoBaseDownload(sink, request, chunksize=1024 * 1024)
     offset = 0
     while True:
-        _status, done = downloader.next_chunk()
+        try:
+            _status, done = downloader.next_chunk()
+        except (RefreshError, GoogleAuthError) as exc:
+            _mark_reauth_required(screenshot.connection)
+            raise GoogleReauthRequired() from exc
         buffered = sink.getvalue()
         data = buffered[offset:]
         offset = len(buffered)
