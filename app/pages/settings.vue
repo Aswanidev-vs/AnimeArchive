@@ -59,6 +59,52 @@
           </div>
         </div>
 
+        <div v-if="sessionUser" class="profile-section api-section">
+          <h3 class="api-section__title">Profile photo</h3>
+          <div class="profile-section__row">
+            <span class="profile-photo" aria-hidden="true">
+              <img v-if="profile?.avatarUrl" :src="profile.avatarUrl" alt="" />
+              <span v-else>{{ profileInitial }}</span>
+            </span>
+            <div class="profile-section__body">
+              <p class="profile-section__name">{{ profile?.name || sessionUser.username }}</p>
+              <p class="card__note">
+                Shown with your collaborator avatar in the header. JPG, PNG, WebP or GIF up to 5 MB.
+              </p>
+              <input
+                ref="avatarInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                class="sr-only"
+                @change="onAvatarPick"
+              />
+              <div class="profile-section__actions">
+                <button
+                  type="button"
+                  class="btn btn--sm btn--primary"
+                  :disabled="avatarSaving"
+                  @click="openAvatarPicker"
+                >
+                  <Camera :size="14" aria-hidden="true" />
+                  {{ avatarSaving ? 'Uploading…' : profile?.avatarUrl ? 'Change photo' : 'Upload photo' }}
+                </button>
+                <button
+                  v-if="profile?.avatarUrl"
+                  type="button"
+                  class="btn btn--sm btn--ghost btn--danger"
+                  :disabled="avatarSaving"
+                  @click="removeAvatar"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                  Remove
+                </button>
+              </div>
+              <p v-if="avatarNotice" class="form-note" role="status">{{ avatarNotice }}</p>
+              <p v-if="avatarError" class="form-error" role="alert">{{ avatarError }}</p>
+            </div>
+          </div>
+        </div>
+
         <form v-if="sessionUser" class="password-form api-section" @submit.prevent="changePassword">
           <h3 class="api-section__title">Change password</h3>
           <label class="password-form__field">
@@ -523,7 +569,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
+import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
 import type { ApiToken, ApiTokenCreated, ImportResult, UserSession } from '~/services/api/types'
@@ -531,6 +577,7 @@ import {
   invalidateGoogleData,
   queryKeys,
   useApiTokensQuery,
+  useAppProfileQuery,
   useAppSessionsQuery,
   useGoogleQuotaQuery,
   useGoogleStatusQuery,
@@ -554,6 +601,19 @@ const sessionUser = computed(() => sessionData.value ?? null)
 const username = ref('')
 const password = ref('')
 const authError = ref('')
+
+const profileEnabled = computed(() => Boolean(sessionUser.value))
+const { data: profileData } = useAppProfileQuery(profileEnabled)
+const profile = computed(() => profileData.value ?? null)
+const profileInitial = computed(() => {
+  const name = (profile.value?.name || sessionUser.value?.username || '?').trim()
+  return (name.charAt(0) || '?').toUpperCase()
+})
+const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarSaving = ref(false)
+const avatarNotice = ref('')
+const avatarError = ref('')
+const AVATAR_MAX_BYTES = 5 * 1024 * 1024
 
 const sessionsEnabled = computed(() => Boolean(sessionUser.value))
 const {
@@ -878,6 +938,7 @@ const signIn = async () => {
     tokenCreateError.value = ''
     tokenRevokeError.value = ''
     queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+    queryClient.removeQueries({ queryKey: queryKeys.appProfile })
     queryClient.removeQueries({ queryKey: queryKeys.appSessions })
     queryClient.setQueryData(queryKeys.session, user)
     queryClient.removeQueries({ queryKey: queryKeys.google })
@@ -886,6 +947,55 @@ const signIn = async () => {
     authError.value = errorMessage(error, 'Sign-in failed.')
   } finally {
     busy.value = false
+  }
+}
+
+const openAvatarPicker = () => {
+  if (!avatarSaving.value) avatarInput.value?.click()
+}
+
+const onAvatarPick = async (event: Event) => {
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0] ?? null
+  if (input) input.value = ''
+  if (!file || avatarSaving.value) return
+  avatarNotice.value = ''
+  avatarError.value = ''
+  if (!file.type.startsWith('image/')) {
+    avatarError.value = 'Choose an image file (JPG, PNG, WebP or GIF).'
+    return
+  }
+  if (file.size > AVATAR_MAX_BYTES) {
+    avatarError.value = 'Choose an image smaller than 5 MB.'
+    return
+  }
+  avatarSaving.value = true
+  try {
+    const updated = await api.uploadProfileAvatar(file)
+    queryClient.setQueryData(queryKeys.appProfile, updated)
+    avatarNotice.value = 'Profile photo updated.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+  } catch (error) {
+    avatarError.value = errorMessage(error, 'Could not upload the profile photo.')
+  } finally {
+    avatarSaving.value = false
+  }
+}
+
+const removeAvatar = async () => {
+  if (avatarSaving.value) return
+  avatarNotice.value = ''
+  avatarError.value = ''
+  avatarSaving.value = true
+  try {
+    const updated = await api.removeProfileAvatar()
+    queryClient.setQueryData(queryKeys.appProfile, updated)
+    avatarNotice.value = 'Profile photo removed.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+  } catch (error) {
+    avatarError.value = errorMessage(error, 'Could not remove the profile photo.')
+  } finally {
+    avatarSaving.value = false
   }
 }
 
@@ -904,12 +1014,15 @@ const signOut = async () => {
   queryClient.setQueryData(queryKeys.session, null)
   queryClient.removeQueries({ queryKey: queryKeys.google })
   queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+  queryClient.removeQueries({ queryKey: queryKeys.appProfile })
   queryClient.removeQueries({ queryKey: queryKeys.appSessions })
   dismissNewToken()
   tokenName.value = ''
   tokenCreateError.value = ''
   tokenRevokeError.value = ''
   googleError.value = ''
+  avatarNotice.value = ''
+  avatarError.value = ''
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
@@ -1461,6 +1574,53 @@ const disconnectGoogle = async () => {
 }
 .token-row__revoke {
   flex: 0 0 auto;
+}
+.profile-section__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.profile-photo {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text-2);
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+}
+.profile-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-section__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+}
+.profile-section__name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.profile-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 .session-list {
   display: flex;

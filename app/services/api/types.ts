@@ -154,6 +154,14 @@ export interface AppUser {
   username: string
 }
 
+export interface MemberProfile {
+  id: string
+  username: string
+  name: string
+  avatarUrl: string
+  role: 'owner' | 'collaborator'
+}
+
 export interface UserSession {
   id: string
   device: 'mobile' | 'desktop'
