@@ -1,0 +1,35 @@
+"""Origin/CSRF guard for anonymous unsafe API requests.
+
+Django's CSRF middleware does not cover DRF views, and DRF's session CSRF
+check only applies to an already-authenticated user. With the archive API open
+by default (API_REQUIRE_AUTH=false), an anonymous cross-site form POST would
+otherwise reach mutating endpoints. This middleware rejects such requests
+before any view runs, but only when the request looks like a browser request
+from an untrusted origin (or carries a ``csrftoken`` cookie without the
+matching ``X-CSRFToken`` header), so curl, API tokens and the SPA keep
+working. Session-authenticated requests are left to DRF's own CSRF check.
+"""
+
+from django.http import JsonResponse
+
+from api_access.origin import CSRF_FAILED_BODY, UNSAFE_METHODS, fails_csrf_protection
+
+
+def _is_authenticated(request) -> bool:
+    user = getattr(request, 'user', None)
+    return bool(user is not None and getattr(user, 'is_authenticated', False))
+
+
+class ApiOriginGuardMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if (
+            request.method in UNSAFE_METHODS
+            and (request.path or '').startswith('/api/')
+            and not _is_authenticated(request)
+            and fails_csrf_protection(request)
+        ):
+            return JsonResponse(CSRF_FAILED_BODY, status=403)
+        return self.get_response(request)

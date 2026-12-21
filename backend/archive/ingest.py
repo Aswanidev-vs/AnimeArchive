@@ -15,7 +15,7 @@ from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
 
-from archive.models import Anime, Episode, Image, Profile, Tag
+from archive.models import Anime, Episode, Image, Tag
 from gdrive import services as drive_services
 from gdrive.exceptions import GoogleReauthRequired
 from gdrive.models import Screenshot as DriveScreenshot
@@ -34,15 +34,6 @@ STORAGE_FORMATS = (
     ('AVIF', 'image/avif', '.avif', {'quality': AVIF_QUALITY}),
     ('WEBP', 'image/webp', '.webp', {'quality': WEBP_QUALITY, 'method': 4}),
 )
-
-
-def default_uploader() -> User | None:
-    """No auth layer yet, so uploaded_by comes from the archive's owner profile."""
-    owner = Profile.objects.filter(role=Profile.OWNER).select_related('user').first()
-    if owner is not None:
-        return owner.user
-    fallback = Profile.objects.select_related('user').first()
-    return fallback.user if fallback else None
 
 
 def local_account() -> StorageAccount:

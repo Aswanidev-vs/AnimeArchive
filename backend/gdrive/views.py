@@ -14,9 +14,8 @@ member's — so a screenshot can never be written into someone else's Drive
 account by mistake.
 """
 
-import hmac
 import time
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
@@ -32,6 +31,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from api_access.origin import (
+    CSRF_FAILED_BODY,
+    fails_csrf_protection,
+    normalized_origin as _normalized_origin,
+    origin_is_trusted as _origin_is_trusted,
+    trusted_origins as _trusted_login_origins,
+)
 from gdrive import services
 from gdrive.exceptions import (
     FileTooLarge,
@@ -169,107 +175,17 @@ class AppSessionView(APIView):
         )
 
 
-def _normalized_origin(value):
-    """Reduce a URL or Origin value to ``scheme://host[:port]``, or None.
-
-    Default ports are dropped so ``http://example.com`` and
-    ``http://example.com:80`` — the same origin to a browser — compare
-    equal. Anything without an http(s) scheme and host (including the
-    literal ``null`` a sandboxed document sends) is not a trusted origin.
-    """
-    if not value:
-        return None
-    parsed = urlparse(value.strip())
-    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
-        return None
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    scheme = parsed.scheme.lower()
-    host = parsed.hostname.lower()
-    if ':' in host:  # An IPv6 literal needs its brackets back.
-        host = f'[{host}]'
-    if port is None or (scheme, port) in {('http', 80), ('https', 443)}:
-        return f'{scheme}://{host}'
-    return f'{scheme}://{host}:{port}'
-
-
-def _trusted_login_origins(request):
-    """Origins allowed to start a login: configured frontends + this host."""
-    candidates = [
-        *settings.CORS_ALLOWED_ORIGINS,
-        *settings.CSRF_TRUSTED_ORIGINS,
-        settings.FRONTEND_URL,
-        # Same-origin requests (SPA and API served together) carry this
-        # host/scheme via the validated Host header.
-        f'{request.scheme}://{request.get_host()}',
-    ]
-    trusted = set()
-    for candidate in candidates:
-        normalized = _normalized_origin(candidate)
-        if normalized is not None:
-            trusted.add(normalized)
-    return trusted
-
-
-def _origin_is_trusted(origin, trusted_origins):
-    if origin in trusted_origins:
-        return True
-    parsed = urlparse(origin)
-    for trusted in trusted_origins:
-        trusted_parsed = urlparse(trusted)
-        host_pattern = trusted_parsed.hostname or ''
-        # Django's CSRF_TRUSTED_ORIGINS wildcard, e.g. https://*.example.com
-        # (subdomains only — the apex does not end with ".example.com").
-        if (
-            host_pattern.startswith('*.')
-            and trusted_parsed.scheme == parsed.scheme
-            and trusted_parsed.port == parsed.port
-            and (parsed.hostname or '').endswith(host_pattern[1:])
-        ):
-            return True
-    return False
-
-
 def _login_csrf_rejection(request):
     """Return a 403 response if this login POST fails CSRF checks, else None.
 
     DRF views are exempt from Django's CSRF middleware by design, and
     session CSRF enforcement only runs for an already-authenticated user —
-    exactly the gap a cross-site login form exploited. So the checks run
-    explicitly here, before any credential check or ``login()``.
+    exactly the gap a cross-site login form exploited. The shared origin /
+    double-submit checks in `api_access.origin` run before any credential
+    check or ``login()``.
     """
-    rejected = False
-
-    origin = request.headers.get('Origin')
-    referer = request.headers.get('Referer')
-    if origin or referer:
-        # Browsers set Origin on POSTs; Referer is the fallback signal.
-        normalized = _normalized_origin(origin or referer)
-        rejected = normalized is None or not _origin_is_trusted(
-            normalized, _trusted_login_origins(request)
-        )
-
-    if not rejected:
-        # Double-submit: once a client holds a csrftoken cookie (the SPA
-        # gets one from AppSessionView on every visit) it must echo it as
-        # a header, which a cross-site form cannot do. Clients without the
-        # cookie are not browsers being ridden cross-site, so they keep
-        # working through the JSON-only parser instead of a hard Origin
-        # requirement.
-        cookie_token = request.COOKIES.get('csrftoken')
-        if cookie_token is not None:
-            supplied_token = request.headers.get('X-CSRFToken') or ''
-            rejected = not hmac.compare_digest(
-                cookie_token.encode(), supplied_token.encode()
-            )
-
-    if rejected:
-        return Response(
-            {'code': 'CSRF_FAILED', 'message': 'CSRF verification failed.'},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+    if fails_csrf_protection(request):
+        return Response(CSRF_FAILED_BODY, status=status.HTTP_403_FORBIDDEN)
     return None
 
 
@@ -677,7 +593,9 @@ class DriveFilePreviewView(APIView):
 
     Two ways in: a signed URL minted by the archive serializer (gallery
     ``<img>`` tags send no cookies cross-origin), or a signed-in gallery
-    member's session. The signature is bound to this one file id.
+    member's session. A signed request needs both an explicit, unexpired
+    ``exp`` and a ``sig`` bound to this file id and expiry; dropping ``exp``
+    from a minted URL rejects it.
     """
 
     permission_classes = [AllowAny]
@@ -685,18 +603,15 @@ class DriveFilePreviewView(APIView):
     def get(self, request, file_id):
         token = request.query_params.get('sig', '')
         expires_param = request.query_params.get('exp')
-        verified = False
-        max_age = None
-        if token:
-            if expires_param is None:
-                verified = services.verify_drive_preview(file_id, token)
-            elif services.verify_drive_preview(file_id, token, expires_at=expires_param):
-                verified = True
-                try:
-                    max_age = max(0, int(expires_param) - int(time.time()))
-                except (TypeError, ValueError):
-                    max_age = 0
-        if verified:
+        if (
+            token
+            and expires_param is not None
+            and services.verify_drive_preview(file_id, token, expires_at=expires_param)
+        ):
+            try:
+                max_age = max(0, int(expires_param) - int(time.time()))
+            except (TypeError, ValueError):
+                max_age = 0
             shot = (
                 Screenshot.objects.filter(google_file_id=file_id, status='available')
                 .select_related('connection')

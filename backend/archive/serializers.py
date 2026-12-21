@@ -13,6 +13,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from archive.ingest import lock_series_name
+from archive.media_access import build_media_path
 from archive.models import Anime, Collection, Episode, Image, Tag
 from gdrive.services import build_drive_preview_path
 from storage.models import ImageLocation, StorageAccount
@@ -26,12 +27,13 @@ def public_user_id(user: User | None) -> str:
 
 
 def existing_file_url(field, request=None) -> str:
-    """Absolute URL for a local storage field only when its file actually exists.
+    """Absolute signed URL for a local storage field only when its file exists.
 
     Metadata lives in shared Neon while MEDIA_ROOT is per-instance, so a
     thumbnail/original written by another member's machine (or a deleted
     volume) can be missing here; callers fall back instead of emitting a URL
-    that renders as a broken image.
+    that renders as a broken image. The URL carries an expiring signature
+    because `/media/` only serves signed links (see `archive.media_access`).
     """
     if not field or not field.name:
         return ''
@@ -40,7 +42,7 @@ def existing_file_url(field, request=None) -> str:
             return ''
     except (OSError, ValueError):
         return ''
-    url = field.url
+    url = build_media_path(field.name)
     return request.build_absolute_uri(url) if request else url
 
 

@@ -129,31 +129,34 @@ def preview_expiry(now=None) -> int:
     return (current // window + 2) * window
 
 
+# Domain-separated salt for signed preview capabilities. v2 keeps current
+# tokens apart from the retired TimestampSigner format, which shared the old
+# salt and let a token dropped of its `exp` query parameter verify forever.
+_PREVIEW_SIGNER_SALT = 'gdrive.preview.v2'
+
+
 def sign_drive_preview(google_file_id: str, expires_at: int | None = None) -> str:
     """Signature for one file's preview URL, bound to an explicit expiry.
 
     ``expires_at`` is bucketed by :func:`preview_expiry` so repeated API
     responses hand out the exact same URL for hours and browser caches can
-    reuse the image. The legacy ``TimestampSigner`` format is still accepted
-    by :func:`verify_drive_preview` for links already in flight.
+    reuse the image.
     """
     expires = int(expires_at if expires_at is not None else preview_expiry())
-    return signing.Signer(salt='gdrive.preview').sign(f'{google_file_id}:{expires}')
+    return signing.Signer(salt=_PREVIEW_SIGNER_SALT).sign(f'{google_file_id}:{expires}')
 
 
 def verify_drive_preview(
     google_file_id: str, token: str, expires_at: int | str | None = None
 ) -> bool:
-    if not token:
+    """Verify a signed preview token against an explicit, unexpired `exp`.
+
+    The expiry is mandatory and checked on our clock: a token without one, an
+    expired one, a token signed under a different key (a rotated or default
+    SECRET_KEY), or one in the retired timestamp-signature format is rejected.
+    """
+    if not token or expires_at is None:
         return False
-    if expires_at is None:
-        try:
-            signed = signing.TimestampSigner(salt='gdrive.preview').unsign(
-                token, max_age=60 * 60 * 24,
-            )
-        except signing.BadSignature:
-            return False
-        return signed == google_file_id
     try:
         expires = int(expires_at)
     except (TypeError, ValueError):
@@ -161,7 +164,7 @@ def verify_drive_preview(
     if expires <= int(time.time()):
         return False
     try:
-        signed = signing.Signer(salt='gdrive.preview').unsign(token)
+        signed = signing.Signer(salt=_PREVIEW_SIGNER_SALT).unsign(token)
     except signing.BadSignature:
         return False
     return signed == f'{google_file_id}:{expires}'
@@ -179,7 +182,9 @@ def _preview_cache_dir() -> Path:
     configured = _setting('DRIVE_PREVIEW_CACHE_DIR', '') or ''
     if configured:
         return Path(configured)
-    return Path(settings.MEDIA_ROOT) / 'drive-cache'
+    # Never under MEDIA_ROOT: cached Drive bytes must not be reachable through
+    # the local-media route.
+    return Path(settings.BASE_DIR) / 'drive-cache'
 
 
 def _preview_cache_path(google_file_id: str) -> Path:

@@ -23,7 +23,6 @@ from rest_framework.views import APIView
 from archive import covers
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
-    default_uploader,
     ingest_image,
     lock_series_name,
     prune_empty_parents,
@@ -52,6 +51,20 @@ def _truthy(value: str | None) -> bool | None:
     if value is None or value == '':
         return None
     return value.strip().lower() in {'1', 'true', 'yes'}
+
+
+def _authenticated_user(request):
+    """The signed-in member making this request, or None when anonymous.
+
+    Attribution and Drive selection need a real ``User`` or ``None`` — never
+    Django's ``AnonymousUser`` (which foreign keys reject). DRF already hands
+    us ``None`` while ``UNAUTHENTICATED_USER`` is ``None``; normalising here
+    keeps that contract explicit even if the global setting changes.
+    """
+    user = getattr(request, 'user', None)
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return None
+    return user
 
 
 def image_queryset():
@@ -165,7 +178,7 @@ class ImageViewSet(viewsets.ModelViewSet):
             serializer.is_valid(raise_exception=True)
             uploaded = ingest_image(
                 validated_data=dict(serializer.validated_data),
-                uploader=request.user or default_uploader(),
+                uploader=_authenticated_user(request),
             )
             data = ImageSerializer(
                 uploaded, context=self.get_serializer_context()
@@ -486,7 +499,7 @@ class CollectionViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         cover = serializer.validated_data.pop('cover', None)
         remove_cover = serializer.validated_data.pop('removeCover', False)
-        uploader = request.user or default_uploader()
+        uploader = _authenticated_user(request)
         with transaction.atomic():
             collection = serializer.save(owner=uploader)
             if cover is not None:
@@ -509,7 +522,7 @@ class CollectionViewSet(viewsets.ModelViewSet):
         data = dict(serializer.validated_data)
         cover = data.pop('cover', None)
         remove_cover = data.pop('removeCover', False)
-        uploader = request.user or default_uploader()
+        uploader = _authenticated_user(request)
         with transaction.atomic():
             for field, value in data.items():
                 setattr(collection, field, value)
@@ -839,9 +852,7 @@ class ArchiveImportView(APIView):
             )
 
         try:
-            result = import_archive(
-                payload, user=request.user or default_uploader()
-            )
+            result = import_archive(payload, user=_authenticated_user(request))
         except ArchiveImportError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)

@@ -8,7 +8,7 @@ services:
       dockerfile: Dockerfile.backend
     environment:
       DJANGO_DEBUG: "0"
-      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-change-me-in-production}
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY is required - generate one with get_random_secret_key and set it in .env}
       DJANGO_ALLOWED_HOSTS: "*"
       DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/db.sqlite3}
       DJANGO_MEDIA_ROOT: /app/media
@@ -21,10 +21,12 @@ services:
       GOOGLE_OAUTH_ENVIRONMENT: ${GOOGLE_OAUTH_ENVIRONMENT:-production}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
       DRIVE_PREVIEW_URL_TTL_SECONDS: ${DRIVE_PREVIEW_URL_TTL_SECONDS:-21600}
-      DRIVE_PREVIEW_CACHE_DIR: ${DRIVE_PREVIEW_CACHE_DIR:-}
+      # Preview cache lives under the data volume, outside /app/media.
+      DRIVE_PREVIEW_CACHE_DIR: ${DRIVE_PREVIEW_CACHE_DIR:-/app/data/drive-cache}
       DRIVE_PREVIEW_CACHE_MAX_BYTES: ${DRIVE_PREVIEW_CACHE_MAX_BYTES:-3221225472}
       DRIVE_PREVIEW_CACHE_TTL_SECONDS: ${DRIVE_PREVIEW_CACHE_TTL_SECONDS:-604800}
       DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES: ${DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES:-26214400}
+      MEDIA_URL_TTL_SECONDS: ${MEDIA_URL_TTL_SECONDS:-21600}
       # Public API base reachable from e.g. http://localhost:8000/api
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       CORS_ALLOW_CREDENTIALS: ${CORS_ALLOW_CREDENTIALS:-true}
