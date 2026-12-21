@@ -89,12 +89,15 @@ export interface ScreenshotFilters {
   collectionId?: string
 }
 
+export type CollectionVisibility = 'private' | 'shared'
+
 export interface Collection {
   id: string
   name: string
   description?: string
   coverUrl?: string
   screenshotIds: string[]
+  visibility: CollectionVisibility
   createdAt: string
   updatedAt: string
 }
@@ -104,6 +107,7 @@ export interface CollectionCreateInput {
   description?: string
   coverUrl?: string
   cover?: File | null
+  visibility?: CollectionVisibility
 }
 
 export interface CollectionUpdateInput {
@@ -112,6 +116,7 @@ export interface CollectionUpdateInput {
   coverUrl?: string
   cover?: File | null
   removeCover?: boolean
+  visibility?: CollectionVisibility
 }
 
 export interface ApiToken {

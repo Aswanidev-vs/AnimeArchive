@@ -10,7 +10,13 @@
         <NuxtLink :to="`/collections/${collection.id}`">{{ collection.name }}</NuxtLink>
       </h3>
       <p v-if="collection.description" class="shelf__desc">{{ collection.description }}</p>
-      <p class="shelf__count">{{ collection.screenshotIds.length }} cuts</p>
+      <p class="shelf__count">
+        {{ collection.screenshotIds.length }} cuts
+        <span v-if="collection.visibility === 'private'" class="shelf__private">
+          <Lock :size="11" aria-hidden="true" />
+          Private
+        </span>
+      </p>
       <div v-if="$slots.actions" class="shelf__actions">
         <slot name="actions" />
       </div>
@@ -19,7 +25,7 @@
 </template>
 
 <script setup lang="ts">
-import { FolderKanban } from '@lucide/vue'
+import { FolderKanban, Lock } from '@lucide/vue'
 import type { Collection } from '~/services/api/types'
 import { collectionNo } from '~/utils/catalog'
 
@@ -86,6 +92,13 @@ defineProps<{ collection: Collection }>()
   line-height: 14px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+.shelf__private {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 8px;
+  color: var(--text-2);
 }
 .shelf__actions {
   display: flex;

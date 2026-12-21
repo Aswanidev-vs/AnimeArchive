@@ -245,10 +245,15 @@ replicating Drive-sourced content to another provider.
 
 Recorded because the design depends on the answers and they are not yet decided.
 
-1. **Visibility.** Can both users see everything, or does each image/collection
-   carry private/shared visibility? `collection.visibility` exists; `image` has
-   no equivalent. Connect-a-storage-account must not grant the other user access
-   by construction.
+1. **Visibility (resolved 2026-12-21).** `collection.visibility` is enforced by
+   the API: `shared` collections are visible to both members and anonymous
+   readers, while `private` ones are visible only to their signed-in owner
+   (404 for everyone else, and excluded from list, `collectionId` filters,
+   search, export and the admin count). Creating or switching to private
+   requires an authenticated owner; an ownerless shared shelf is claimed by the
+   member who makes it private. `image` still has no visibility — cuts remain
+   shared. Connect-a-storage-account must not grant the other user access by
+   construction.
 2. **Identity of `user`.** The ERD defines a `user` table that duplicates
    Django's `auth_user`. Either make it the `AUTH_USER_MODEL` or drop it and use
    `auth_user` for `uploaded_by` / `owner_id`.

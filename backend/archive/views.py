@@ -144,7 +144,17 @@ class ImageViewSet(viewsets.ModelViewSet):
 
         collection_id = params.get('collectionId')
         if collection_id:
-            queryset = queryset.filter(collection_entries__collection_id=collection_id)
+            # Private collections are owner-only: filtering by an invisible
+            # collection id must not reveal its members.
+            visible_collections = (
+                Collection.objects.visible_to(_authenticated_user(self.request))
+                .filter(pk=collection_id)
+                if collection_id.isdigit()
+                else Collection.objects.none()
+            )
+            queryset = queryset.filter(
+                collection_entries__collection__in=visible_collections
+            )
 
         if params.get('q'):
             term = params['q']
@@ -487,7 +497,7 @@ class CollectionViewSet(viewsets.ModelViewSet):
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
-        return collection_queryset()
+        return collection_queryset().visible_to(_authenticated_user(self.request))
 
     def get_serializer_class(self):
         if self.action in {'create', 'update', 'partial_update'}:
@@ -500,6 +510,13 @@ class CollectionViewSet(viewsets.ModelViewSet):
         cover = serializer.validated_data.pop('cover', None)
         remove_cover = serializer.validated_data.pop('removeCover', False)
         uploader = _authenticated_user(request)
+        if (
+            serializer.validated_data.get('visibility') == Collection.PRIVATE
+            and uploader is None
+        ):
+            raise ValidationError(
+                {'visibility': 'Sign in to make a collection private.'}
+            )
         with transaction.atomic():
             collection = serializer.save(owner=uploader)
             if cover is not None:
@@ -523,6 +540,19 @@ class CollectionViewSet(viewsets.ModelViewSet):
         cover = data.pop('cover', None)
         remove_cover = data.pop('removeCover', False)
         uploader = _authenticated_user(request)
+        if data.get('visibility', collection.visibility) == Collection.PRIVATE:
+            if uploader is None:
+                raise ValidationError(
+                    {'visibility': 'Sign in to make a collection private.'}
+                )
+            if collection.owner_id is not None and collection.owner_id != uploader.pk:
+                raise ValidationError(
+                    {'visibility': 'Only the owner can make this collection private.'}
+                )
+            if collection.owner_id is None:
+                # An ownerless shared shelf becomes owned by the member who
+                # makes it private, so "private" always has an owner.
+                data['owner'] = uploader
         with transaction.atomic():
             for field, value in data.items():
                 setattr(collection, field, value)
@@ -618,7 +648,8 @@ class SearchView(APIView):
                 }
             )
 
-        for collection in Collection.objects.filter(name__icontains=term)[: self.RESULT_LIMIT]:
+        visible_collections = Collection.objects.visible_to(_authenticated_user(request))
+        for collection in visible_collections.filter(name__icontains=term)[: self.RESULT_LIMIT]:
             results.append(
                 {
                     'type': 'collection',
@@ -774,7 +805,11 @@ class ArchiveExportView(APIView):
             ('anime', AnimeSerializer, anime_queryset()),
             ('episodes', EpisodeSerializer, episode_queryset()),
             ('tags', TagSerializer, Tag.objects.all()),
-            ('collections', CollectionSerializer, collection_queryset()),
+            (
+                'collections',
+                CollectionSerializer,
+                collection_queryset().visible_to(_authenticated_user(request)),
+            ),
             ('images', ImageSerializer, image_queryset()),
         )
         yield '{\n'

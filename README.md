@@ -223,7 +223,9 @@ before they can be previewed or deleted again.
   from AniList: selecting a suggestion stores its cover URL on the series, and
   missing covers are backfilled/resolved from AniList (cards fall back to an
   on-demand AniList lookup when `coverUrl` is empty).
-- **Collections** — create/edit/delete shelves, custom cover upload/replace/remove
+- **Collections** — create/edit/delete shelves, private/shared visibility
+  (private shelves are visible only to their signed-in owner), custom cover
+  upload/replace/remove
   (stored in the uploader's Drive when connected, local disk fallback),
   detail page with gallery and viewer, add from viewer, bulk remove from shelf.
 - **Favourites** and **Recently added** views.
@@ -354,7 +356,13 @@ docker compose exec api python manage.py prune_empty_drive_folders
   (multipart `POST`/`PATCH` accepts a `cover` image file to set/replace the
   collection cover and `removeCover=true` to clear it; covers upload to the
   uploader's Drive under `ScreenshotLibrary/Collection Covers/` when connected
-  and fall back to local disk only without a Drive connection)
+  and fall back to local disk only without a Drive connection). Collections
+  carry `visibility`: `"shared"` (default — both members and anonymous readers)
+  or `"private"` (only the signed-in owner). Creating or switching to private
+  requires an owner, so anonymous requests get a 400; a private collection is
+  excluded from list/detail, `collectionId` filters, search, export and the
+  admin count for everyone else (404), and making an ownerless shared shelf
+  private claims it for the signed-in member.
 - `GET /api/search/?q=`, `GET /api/storage/`
 - `GET /api/admin/overview/` (read-only summary for the in-app Admin page:
   counts, storage headroom, each member's Drive connection state, recent

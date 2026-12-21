@@ -465,18 +465,40 @@ def _import_collections(
             continue
         description = _clean_str(raw.get('description'))
         cover_url = _clean_collection_cover_url(raw.get('coverUrl'))
+        raw_visibility = raw.get('visibility')
+        visibility = raw_visibility if raw_visibility in {
+            Collection.PRIVATE, Collection.SHARED,
+        } else None
+        if raw_visibility is not None and visibility is None:
+            warnings.append(
+                f'collections[{index}]: unknown visibility {raw_visibility!r}; '
+                'ignored.'
+            )
 
+        # Only collections visible to the importer participate: a private shelf
+        # owned by someone else must not be matched (or mutated) by name.
         collection = (
-            Collection.objects.filter(name__iexact=name).order_by('id').first()
+            Collection.objects.visible_to(owner)
+            .filter(name__iexact=name)
+            .order_by('id')
+            .first()
         )
         is_new = collection is None
         changed = False
         if is_new:
+            create_visibility = visibility or Collection.SHARED
+            if create_visibility == Collection.PRIVATE and owner is None:
+                warnings.append(
+                    f'collections[{index}]: private visibility requires a signed-in '
+                    'owner; imported as shared.'
+                )
+                create_visibility = Collection.SHARED
             collection = Collection.objects.create(
                 owner=owner,
                 name=name,
                 description=description,
                 cover_url=cover_url,
+                visibility=create_visibility,
             )
             result['collections']['created'] += 1
         else:
@@ -486,6 +508,21 @@ def _import_collections(
             if cover_url and collection.cover_url != cover_url:
                 collection.cover_url = cover_url
                 changed = True
+            if visibility and collection.visibility != visibility:
+                can_own = (
+                    owner is not None
+                    and collection.owner_id in {None, owner.pk}
+                )
+                if visibility == Collection.PRIVATE and not can_own:
+                    warnings.append(
+                        f'collections[{index}]: private visibility requires the '
+                        'signed-in owner; kept as is.'
+                    )
+                else:
+                    collection.visibility = visibility
+                    if visibility == Collection.PRIVATE and collection.owner_id is None:
+                        collection.owner = owner
+                    changed = True
 
         raw_screenshot_ids = raw.get('screenshotIds')
         if raw_screenshot_ids is not None and not isinstance(raw_screenshot_ids, list):

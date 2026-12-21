@@ -334,6 +334,259 @@ class CollectionTests(ArchiveBase):
         self.assertEqual(res.json()['screenshotIds'], [])
 
 
+class CollectionVisibilityTests(ArchiveBase):
+    """Private collections are owner-only; shared ones are visible to both members."""
+
+    def _names(self, query=''):
+        res = self.client.get(f'/api/collections/{query}')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        return {item['name'] for item in res.json()}
+
+    def _create_private(self, name='Secret Vault'):
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.post(
+            '/api/collections/',
+            {'name': name, 'visibility': 'private'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        return res.json()
+
+    def test_collections_payload_includes_visibility_defaulting_shared(self):
+        collections = self.get_list('/api/collections/')
+        self.assertEqual(
+            {c['visibility'] for c in collections}, {'shared'}
+        )
+
+    def test_anonymous_private_create_is_rejected(self):
+        res = self.client.post(
+            '/api/collections/',
+            {'name': 'Hidden Vault', 'visibility': 'private'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('visibility', res.json())
+        self.assertFalse(Collection.objects.filter(name='Hidden Vault').exists())
+
+    def test_private_collection_is_visible_only_to_its_owner(self):
+        created = self._create_private()
+        self.assertEqual(created['visibility'], 'private')
+        collection = Collection.objects.get(pk=created['id'])
+        self.assertEqual(collection.owner_id, self.owner.pk)
+
+        self.assertIn('Secret Vault', self._names())
+        self.assertIn('Favourite Cinematic Cuts', self._names())
+
+        self.client.force_authenticate(user=self.collab)
+        self.assertNotIn('Secret Vault', self._names())
+        self.assertIn('Favourite Cinematic Cuts', self._names())
+
+        self.client.force_authenticate(user=self.owner)
+        self.assertIn('Secret Vault', self._names())
+
+    def test_private_collection_is_hidden_from_other_member_and_anonymous_detail(self):
+        created = self._create_private()
+        path = f"/api/collections/{created['id']}/"
+
+        for user in (None, self.collab):
+            self.client.force_authenticate(user=user)
+            self.assertEqual(
+                self.client.get(path).status_code, status.HTTP_404_NOT_FOUND
+            )
+            self.assertEqual(
+                self.client.patch(path, {'name': 'Nope'}, format='json').status_code,
+                status.HTTP_404_NOT_FOUND,
+            )
+            self.assertEqual(
+                self.client.delete(path).status_code, status.HTTP_404_NOT_FOUND
+            )
+            self.assertEqual(
+                self.client.post(
+                    f'{path}add_image/',
+                    {'imageId': str(self.img_shrine.pk)},
+                    format='json',
+                ).status_code,
+                status.HTTP_404_NOT_FOUND,
+            )
+        self.assertTrue(Collection.objects.filter(pk=created['id']).exists())
+
+    def test_owner_can_edit_and_share_a_private_collection(self):
+        created = self._create_private()
+        path = f"/api/collections/{created['id']}/"
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.patch(
+            path, {'name': 'Renamed Vault', 'visibility': 'shared'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['name'], 'Renamed Vault')
+        self.assertEqual(body['visibility'], 'shared')
+
+        # Now visible to the other member and to anonymous requests.
+        self.client.force_authenticate(user=self.collab)
+        self.assertIn('Renamed Vault', self._names())
+        self.client.force_authenticate(user=None)
+        self.assertIn('Renamed Vault', self._names())
+
+        # And the owner can make it private again.
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.patch(path, {'visibility': 'private'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['visibility'], 'private')
+
+    def test_other_member_cannot_privatise_a_members_shared_collection(self):
+        path = f'/api/collections/{self.cinematic.pk}/'
+        self.client.force_authenticate(user=self.collab)
+        res = self.client.patch(path, {'visibility': 'private'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('visibility', res.json())
+        self.cinematic.refresh_from_db()
+        self.assertEqual(self.cinematic.visibility, Collection.SHARED)
+        self.assertEqual(self.cinematic.owner_id, self.owner.pk)
+
+    def test_member_making_an_ownerless_shared_collection_private_claims_it(self):
+        created = self.client.post(
+            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
+        ).json()
+        path = f"/api/collections/{created['id']}/"
+
+        self.client.force_authenticate(user=self.collab)
+        res = self.client.patch(path, {'visibility': 'private'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        collection = Collection.objects.get(pk=created['id'])
+        self.assertEqual(collection.visibility, Collection.PRIVATE)
+        self.assertEqual(collection.owner_id, self.collab.pk)
+
+        self.client.force_authenticate(user=None)
+        self.assertNotIn('Ownerless Shelf', self._names())
+        self.client.force_authenticate(user=self.owner)
+        self.assertNotIn('Ownerless Shelf', self._names())
+
+    def test_anonymous_cannot_privatise_an_ownerless_collection(self):
+        created = self.client.post(
+            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
+        ).json()
+        res = self.client.patch(
+            f"/api/collections/{created['id']}/",
+            {'visibility': 'private'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        collection = Collection.objects.get(pk=created['id'])
+        self.assertEqual(collection.visibility, Collection.SHARED)
+        self.assertIsNone(collection.owner_id)
+
+    def test_invalid_visibility_value_is_rejected(self):
+        res = self.client.post(
+            '/api/collections/',
+            {'name': 'Bad Visibility', 'visibility': 'secret'},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertFalse(Collection.objects.filter(name='Bad Visibility').exists())
+
+    def test_screenshot_collection_filter_hides_private_membership(self):
+        created = self._create_private('Private Reel')
+        collection_id = created['id']
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.post(
+            f'/api/collections/{collection_id}/add_image/',
+            {'imageId': str(self.img_shrine.pk)},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+
+        url = f'/api/screenshots/?collectionId={collection_id}'
+        self.assertEqual(len(self.client.get(url).json()), 1)
+
+        self.client.force_authenticate(user=self.collab)
+        self.assertEqual(self.client.get(url).json(), [])
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(url).json(), [])
+
+        # Shared collection membership stays visible to everyone.
+        shared_url = f'/api/screenshots/?collectionId={self.cinematic.pk}'
+        self.assertEqual(
+            {s['id'] for s in self.client.get(shared_url).json()},
+            {str(self.img_rain.pk), str(self.img_neon.pk)},
+        )
+
+    def test_search_and_export_exclude_private_collections_for_non_owners(self):
+        self._create_private('Secret Search Shelf')
+
+        self.client.force_authenticate(user=None)
+        hits = self.client.get('/api/search/?q=Secret').json()
+        self.assertNotIn('collection', {hit['type'] for hit in hits})
+        res = self.client.get('/api/export/')
+        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
+        self.assertNotIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
+
+        self.client.force_authenticate(user=self.collab)
+        hits = self.client.get('/api/search/?q=Secret').json()
+        self.assertNotIn('collection', {hit['type'] for hit in hits})
+
+        self.client.force_authenticate(user=self.owner)
+        hits = self.client.get('/api/search/?q=Secret').json()
+        self.assertIn('Secret Search Shelf', {
+            hit['title'] for hit in hits if hit['type'] == 'collection'
+        })
+        res = self.client.get('/api/export/')
+        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
+        self.assertIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
+
+    def test_admin_overview_collection_count_matches_visibility(self):
+        self._create_private('Secret Count Shelf')
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
+        self.client.force_authenticate(user=self.owner)
+        self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 3)
+        self.client.force_authenticate(user=self.collab)
+        self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
+
+    def test_import_visibility_rules(self):
+        payload = {
+            'anime': [], 'episodes': [], 'tags': [], 'images': [],
+            'collections': [
+                {'name': 'Imported Private', 'description': 'mine', 'visibility': 'private'},
+            ],
+        }
+        # Anonymous imports cannot create private collections: shared + warning.
+        res = self.client.post('/api/import/', payload, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        imported = Collection.objects.get(name='Imported Private')
+        self.assertEqual(imported.visibility, Collection.SHARED)
+        self.assertIsNone(imported.owner_id)
+        self.assertTrue(
+            any('private visibility requires a signed-in owner' in w for w in res.json()['warnings'])
+        )
+
+        # A signed-in import keeps the collection private and owned.
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.post('/api/import/', {
+            **payload,
+            'collections': [
+                {'name': 'Owner Private Import', 'description': 'mine', 'visibility': 'private'},
+            ],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        owned = Collection.objects.get(name='Owner Private Import')
+        self.assertEqual(owned.visibility, Collection.PRIVATE)
+        self.assertEqual(owned.owner_id, self.owner.pk)
+
+        # An anonymous import cannot match or mutate a member's private shelf.
+        self.client.force_authenticate(user=None)
+        res = self.client.post('/api/import/', {
+            **payload,
+            'collections': [
+                {'name': 'Owner Private Import', 'description': 'tampered', 'visibility': 'shared'},
+            ],
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        owned.refresh_from_db()
+        self.assertEqual(owned.description, 'mine')
+        self.assertEqual(owned.visibility, Collection.PRIVATE)
+
+
 class CollectionCoverTests(ArchiveBase):
     """Collection cover upload, replace, remove and cleanup paths."""
 
