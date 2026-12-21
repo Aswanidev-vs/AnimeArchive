@@ -81,9 +81,14 @@
         />
       </div>
 
-      <div v-if="entries.length < total" class="log__more">
-        <button type="button" class="btn btn--sm" :disabled="isFetching" @click="loadMore">
-          {{ isFetching ? 'Loading…' : 'Load more' }}
+      <div v-if="hasNextPage" class="log__more">
+        <button
+          type="button"
+          class="btn btn--sm"
+          :disabled="isFetchingNextPage || isFetching"
+          @click="loadMore"
+        >
+          {{ isFetchingNextPage ? 'Loading…' : 'Load more' }}
         </button>
       </div>
     </template>
@@ -100,6 +105,8 @@ import EmptyState from '~/components/gallery/EmptyState.vue'
 
 type KindFilter = 'all' | ActivityKind
 
+const PAGE_SIZE = 50
+
 const kindOptions: { value: KindFilter; label: string }[] = [
   { value: 'all', label: 'All activity' },
   { value: 'upload', label: 'Uploads' },
@@ -108,20 +115,26 @@ const kindOptions: { value: KindFilter; label: string }[] = [
 ]
 
 const kind = ref<KindFilter>('all')
-const limit = ref(50)
 
-const { data, isPending: pending, isError: failed, isFetching, refetch } =
-  useAdminActivityQuery(kind, limit)
+const {
+  data,
+  isPending: pending,
+  isError: failed,
+  isFetching,
+  isFetchingNextPage,
+  hasNextPage,
+  fetchNextPage,
+  refetch,
+} = useAdminActivityQuery(kind, PAGE_SIZE)
 
-const entries = computed(() => data.value?.entries ?? [])
-const total = computed(() => data.value?.total ?? 0)
+const entries = computed(() => data.value?.pages.flatMap((page) => page.entries) ?? [])
+const total = computed(() => data.value?.pages[0]?.total ?? 0)
 
 const selectKind = (value: KindFilter) => {
   kind.value = value
-  limit.value = 50
 }
 const loadMore = () => {
-  limit.value += 50
+  if (hasNextPage.value && !isFetchingNextPage.value) void fetchNextPage()
 }
 
 const kindIcon = (entryKind: ActivityKind) => {

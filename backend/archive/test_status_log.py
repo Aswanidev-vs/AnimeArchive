@@ -93,3 +93,15 @@ class AdminActivityTests(ArchiveBase):
         self.assertEqual(data['kind'], 'all')
         self.assertEqual(data['limit'], 200)
         self.assertEqual(data['offset'], 0)
+
+    def test_activity_huge_offset_returns_empty_without_unbounded_slice(self):
+        connection = self.make_connection(self.owner, 'haruki@example.com')
+        UploadRecord.objects.create(
+            user=self.owner, connection=connection,
+            original_filename='rain.png', status=UploadRecord.COMPLETED,
+        )
+        with self.assertNumQueries(3):  # three source counts, no row fetches
+            data, _ = self.activity('?offset=1000000000')
+        self.assertEqual(data['entries'], [])
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['offset'], 1000000000)

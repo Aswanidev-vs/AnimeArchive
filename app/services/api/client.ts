@@ -71,7 +71,7 @@ export interface ApiClient {
   bulkTagScreenshots(ids: string[], tags: string[], mode: BulkTagMode): Promise<BulkTagResult>
   adminOverview(): Promise<AdminOverview>
   systemStatus(): Promise<SystemStatus>
-  adminActivity(kind: string, limit: number): Promise<ActivityPage>
+  adminActivity(kind: string, limit: number, offset?: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -439,9 +439,9 @@ export const api: ApiClient = {
     return await request<SystemStatus>('/status/')
   },
 
-  async adminActivity(kind, limit) {
+  async adminActivity(kind, limit, offset = 0) {
     return await request<ActivityPage>('/admin/activity/', {
-      query: { kind, limit: String(limit), offset: '0' },
+      query: { kind, limit: String(limit), offset: String(offset) },
     })
   },
 
