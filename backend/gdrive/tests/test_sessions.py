@@ -131,6 +131,30 @@ class AppSessionsTests(GDriveTestCase):
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]['device'], 'mobile')
 
+    def test_legacy_session_without_metadata_hidden_until_next_active(self):
+        phone = self.login(client=self.client_class(), agent=MOBILE_UA)
+        phone_key = phone.cookies['sessionid'].value
+        store = SessionStore(session_key=phone_key)
+        store.load()
+        for key in ('aa_device', 'aa_started_at', 'aa_last_seen_at'):
+            store.pop(key, None)
+        store.save()
+
+        desktop = self.login(client=self.client_class(), agent=DESKTOP_UA)
+        sessions, _ = self.list_sessions(desktop)
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue(sessions[0]['current'])
+
+        # Once the phone uses its session again, the middleware backfills it
+        # and the desktop view lists it as a real mobile session.
+        phone_response = phone.get('/api/status/', HTTP_USER_AGENT=MOBILE_UA)
+        self.assertEqual(phone_response.status_code, status.HTTP_200_OK)
+        sessions, _ = self.list_sessions(desktop)
+        self.assertEqual(len(sessions), 2)
+        phone_row = next(row for row in sessions if not row['current'])
+        self.assertEqual(phone_row['device'], 'mobile')
+        self.assertIsNotNone(phone_row['lastSeenAt'])
+
     @override_settings(SESSION_COOKIE_AGE=3600)
     def test_session_stays_listed_until_expiry(self):
         self.login()
