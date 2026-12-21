@@ -18,8 +18,12 @@ export default defineNuxtPlugin((nuxtApp) => {
     }),
     defaultOptions: {
       queries: {
-        staleTime: 30_000,
-        gcTime: 5 * 60_000,
+        // Catalogue data changes only through this app's own mutations, which
+        // invalidate explicitly — a five-minute freshness window keeps repeat
+        // navigations off the API (request-budget friendly on Edge hosting)
+        // without serving stale lists after edits.
+        staleTime: 300_000,
+        gcTime: 30 * 60_000,
         refetchOnWindowFocus: false,
         retry: (failureCount, error) => {
           if (isApiUnreachable(error)) return false

@@ -204,7 +204,7 @@ watch(q, (value) => {
     } finally {
       if (id === requestId) loading.value = false
     }
-  }, 120)
+  }, 300)
 })
 
 let returnFocus: HTMLElement | null = null
