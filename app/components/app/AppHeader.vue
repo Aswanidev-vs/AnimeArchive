@@ -19,7 +19,7 @@
         <Plus :size="15" />
         Upload
       </NuxtLink>
-      <div v-if="members.length" class="avatars" aria-label="Collaborators">
+      <div v-if="members.length" class="avatars" role="group" aria-label="Collaborators">
         <span
           v-for="member in members"
           :key="member.id"
@@ -28,7 +28,12 @@
           :aria-label="member.name"
           :title="member.name"
         >
-          <img v-if="member.avatarUrl" :src="member.avatarUrl" alt="" />
+          <img
+            v-if="avatarForMember(member)"
+            :src="avatarForMember(member)"
+            alt=""
+            @error="markAvatarFailed(member)"
+          />
           <template v-else>{{ initial(member) }}</template>
         </span>
       </div>
@@ -37,13 +42,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Search, Plus } from '@lucide/vue'
 import { useMembersQuery } from '~/services/api/queries'
+import { useLocalAvatars } from '~/composables/useLocalAvatars'
 import type { MemberProfile } from '~/services/api/types'
 
 const { data: membersData } = useMembersQuery()
 const members = computed<MemberProfile[]>(() => membersData.value ?? [])
+const { avatarFor } = useLocalAvatars()
+const failedAvatars = ref<Record<string, string>>({})
+
+const avatarForMember = (member: MemberProfile) => {
+  const url = avatarFor(member.username)
+  return failedAvatars.value[member.username] === url ? '' : url
+}
+
+const markAvatarFailed = (member: MemberProfile) => {
+  const url = avatarFor(member.username)
+  if (url) failedAvatars.value = { ...failedAvatars.value, [member.username]: url }
+}
 
 const initial = (member: MemberProfile) => {
   const name = (member.name || member.username || '?').trim()

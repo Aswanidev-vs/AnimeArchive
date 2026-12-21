@@ -158,7 +158,6 @@ export interface MemberProfile {
   id: string
   username: string
   name: string
-  avatarUrl: string
   role: 'owner' | 'collaborator'
 }
 

@@ -59,9 +59,6 @@ export interface ApiClient {
   appLogin(username: string, password: string): Promise<AppUser>
   appLogout(): Promise<void>
   listMembers(): Promise<MemberProfile[]>
-  appProfile(): Promise<MemberProfile>
-  uploadProfileAvatar(file: File): Promise<MemberProfile>
-  removeProfileAvatar(): Promise<MemberProfile>
   listAppSessions(): Promise<UserSession[]>
   appChangePassword(currentPassword: string, newPassword: string, confirmPassword: string): Promise<void>
   listApiTokens(): Promise<ApiToken[]>
@@ -344,20 +341,6 @@ export const api: ApiClient = {
 
   async listMembers() {
     return await request<MemberProfile[]>('/members/')
-  },
-
-  async appProfile() {
-    return await request<MemberProfile>('/auth/profile/')
-  },
-
-  async uploadProfileAvatar(file) {
-    const form = new FormData()
-    form.append('avatar', file, file.name || 'avatar')
-    return await request<MemberProfile>('/auth/profile/', { method: 'POST', body: form })
-  },
-
-  async removeProfileAvatar() {
-    return await request<MemberProfile>('/auth/profile/', { method: 'DELETE' })
   },
 
   async listAppSessions() {
