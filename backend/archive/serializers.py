@@ -89,7 +89,9 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_avatarUrl(self, obj):
         profile = getattr(obj, 'profile', None)
-        return profile.avatar_url if profile else ''
+        if not profile:
+            return ''
+        return existing_file_url(profile.avatar, self.context.get('request')) or profile.avatar_url
 
     def get_role(self, obj):
         profile = getattr(obj, 'profile', None)
@@ -97,19 +99,23 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class MemberProfileSerializer(serializers.ModelSerializer):
-    """Public collaborator list: name and archive id only, no credentials."""
+    """Public collaborator/profile card: never exposes email or credentials."""
 
     id = serializers.CharField(source='public_id', read_only=True)
     username = serializers.CharField(source='user.username', read_only=True)
     name = serializers.SerializerMethodField()
+    avatarUrl = serializers.SerializerMethodField()
     role = serializers.CharField(read_only=True)
 
     class Meta:
         model = Profile
-        fields = ['id', 'username', 'name', 'role']
+        fields = ['id', 'username', 'name', 'avatarUrl', 'role']
 
     def get_name(self, obj):
         return obj.display_name
+
+    def get_avatarUrl(self, obj):
+        return existing_file_url(obj.avatar, self.context.get('request')) or obj.avatar_url
 
 
 class TagSerializer(serializers.ModelSerializer):

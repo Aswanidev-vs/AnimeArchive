@@ -69,8 +69,8 @@
             <div class="profile-section__body">
               <p class="profile-section__name">{{ profileDisplayName }}</p>
               <p id="profile-photo-hint" class="card__note">
-                Shown with your collaborator avatar in the header. Stored in this browser only — never
-                uploaded to Google Drive or the archive. JPG, PNG, WebP or GIF up to 5 MB.
+                Shown with your collaborator avatar in the header. Uploaded to the archive media
+                volume — never to Google Drive. JPG, PNG, WebP or GIF up to 5 MB.
               </p>
               <input
                 ref="avatarInput"
@@ -594,8 +594,7 @@ import {
   useSessionQuery,
   useStorageQuery,
 } from '~/services/api/queries'
-import { useLocalAvatars } from '~/composables/useLocalAvatars'
-import { AVATAR_MAX_BYTES, isAvatarType, loadAvatarDataUrl } from '~/utils/avatar'
+import { AVATAR_MAX_BYTES, isAvatarType } from '~/utils/avatar'
 import { formatBytes, shortDate } from '~/utils/catalog'
 
 const { theme } = useTheme()
@@ -622,16 +621,15 @@ const currentMember = computed(
 const profileDisplayName = computed(
   () => currentMember.value?.name || sessionUser.value?.username || '',
 )
-const { avatarFor, setAvatar, removeAvatar: removeLocalAvatar } = useLocalAvatars()
-const localAvatar = computed(() =>
-  sessionUser.value ? avatarFor(sessionUser.value.username) : '',
-)
+const profileAvatarUrl = computed(() => currentMember.value?.avatarUrl || '')
 const avatarLoadFailedUrl = ref('')
 const profileAvatar = computed(() =>
-  localAvatar.value && avatarLoadFailedUrl.value !== localAvatar.value ? localAvatar.value : '',
+  profileAvatarUrl.value && avatarLoadFailedUrl.value !== profileAvatarUrl.value
+    ? profileAvatarUrl.value
+    : '',
 )
 const markProfileAvatarFailed = () => {
-  avatarLoadFailedUrl.value = localAvatar.value
+  avatarLoadFailedUrl.value = profileAvatarUrl.value
 }
 const profileInitial = computed(() => {
   const name = (profileDisplayName.value || '?').trim()
@@ -1000,12 +998,15 @@ const onAvatarPick = async (event: Event) => {
   }
   avatarSaving.value = true
   try {
-    const dataUrl = await loadAvatarDataUrl(file)
-    setAvatar(sessionUser.value.username, dataUrl)
+    const updated = await api.uploadProfileAvatar(file)
+    queryClient.setQueryData<MemberProfile[]>(queryKeys.members, (current) =>
+      current?.map((member) => (member.id === updated.id ? updated : member)),
+    )
     avatarLoadFailedUrl.value = ''
-    avatarNotice.value = 'Profile photo saved in this browser.'
+    avatarNotice.value = 'Profile photo updated.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
   } catch (error) {
-    avatarError.value = error instanceof Error ? error.message : 'Could not save the profile photo.'
+    avatarError.value = errorMessage(error, 'Could not upload the profile photo.')
   } finally {
     avatarSaving.value = false
   }
@@ -1017,11 +1018,15 @@ const removeAvatar = async () => {
   avatarError.value = ''
   avatarSaving.value = true
   try {
-    removeLocalAvatar(sessionUser.value.username)
+    const updated = await api.removeProfileAvatar()
+    queryClient.setQueryData<MemberProfile[]>(queryKeys.members, (current) =>
+      current?.map((member) => (member.id === updated.id ? updated : member)),
+    )
     avatarLoadFailedUrl.value = ''
-    avatarNotice.value = 'Profile photo removed from this browser.'
+    avatarNotice.value = 'Profile photo removed.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
   } catch (error) {
-    avatarError.value = error instanceof Error ? error.message : 'Could not remove the profile photo.'
+    avatarError.value = errorMessage(error, 'Could not remove the profile photo.')
   } finally {
     avatarSaving.value = false
   }

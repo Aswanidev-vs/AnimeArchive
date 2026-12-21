@@ -1,4 +1,4 @@
-"""Public archive member list used for collaborator names and local avatars."""
+"""Public archive member list used for collaborator names and header avatars."""
 
 from django.contrib.auth.models import User
 from rest_framework import status
@@ -17,12 +17,24 @@ class MemberListTests(ArchiveBase):
         self.assertEqual(
             members,
             [
-                {'id': 'u1', 'username': 'haruki', 'name': 'Haruki', 'role': 'owner'},
-                {'id': 'u2', 'username': 'miyu', 'name': 'Miyu', 'role': 'collaborator'},
+                {
+                    'id': 'u1',
+                    'username': 'haruki',
+                    'name': 'Haruki',
+                    'avatarUrl': '',
+                    'role': 'owner',
+                },
+                {
+                    'id': 'u2',
+                    'username': 'miyu',
+                    'name': 'Miyu',
+                    'avatarUrl': '',
+                    'role': 'collaborator',
+                },
             ],
         )
 
     def test_members_list_exposes_no_sensitive_fields(self):
         body = self.client.get(MEMBERS_URL).content.decode()
-        for forbidden in ('password', 'email', 'token', 'avatarUrl'):
+        for forbidden in ('password', 'email', 'token'):
             self.assertNotIn(forbidden, body)
