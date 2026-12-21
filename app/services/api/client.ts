@@ -5,7 +5,7 @@
  * composable keeps calling `api.*` and never learns where the data lives.
  */
 
-import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
+import { apiBase, ensureCsrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
   ActivityPage,
   AdminOverview,
@@ -98,12 +98,15 @@ function appendList(form: FormData, key: string, value: unknown) {
   if (list && list.length) form.append(key, JSON.stringify(list))
 }
 
-function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+async function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+  // Resolve the CSRF token before opening the request: cross-subdomain
+  // deployments cannot read the API cookie, so the token comes from the
+  // session/login response cached by http.ts.
+  const token = await ensureCsrfToken()
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${apiBase()}/screenshots/`)
     xhr.withCredentials = true
-    const token = csrfToken()
     if (token) xhr.setRequestHeader('X-CSRFToken', token)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
