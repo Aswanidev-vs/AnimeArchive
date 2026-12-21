@@ -14,7 +14,7 @@ from rest_framework import serializers
 
 from archive.ingest import lock_series_name
 from archive.media_access import build_media_path
-from archive.models import Anime, Collection, Episode, Image, Tag
+from archive.models import Anime, Collection, Episode, Image, Profile, Tag
 from gdrive.services import build_drive_preview_path
 from storage.models import ImageLocation, StorageAccount
 
@@ -89,11 +89,33 @@ class UserSerializer(serializers.ModelSerializer):
 
     def get_avatarUrl(self, obj):
         profile = getattr(obj, 'profile', None)
-        return profile.avatar_url if profile else ''
+        if not profile:
+            return ''
+        return existing_file_url(profile.avatar, self.context.get('request')) or profile.avatar_url
 
     def get_role(self, obj):
         profile = getattr(obj, 'profile', None)
         return profile.role if profile else 'collaborator'
+
+
+class MemberProfileSerializer(serializers.ModelSerializer):
+    """Public collaborator/profile card: never exposes email or credentials."""
+
+    id = serializers.CharField(source='public_id', read_only=True)
+    username = serializers.CharField(source='user.username', read_only=True)
+    name = serializers.SerializerMethodField()
+    avatarUrl = serializers.SerializerMethodField()
+    role = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Profile
+        fields = ['id', 'username', 'name', 'avatarUrl', 'role']
+
+    def get_name(self, obj):
+        return obj.display_name
+
+    def get_avatarUrl(self, obj):
+        return existing_file_url(obj.avatar, self.context.get('request')) or obj.avatar_url
 
 
 class TagSerializer(serializers.ModelSerializer):

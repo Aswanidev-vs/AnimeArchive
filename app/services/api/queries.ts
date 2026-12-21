@@ -28,6 +28,8 @@ export const queryKeys = {
   systemStatus: ['systemStatus'] as const,
   adminActivity: (kind: string, limit: number) => ['adminActivity', kind, limit] as const,
   session: ['session'] as const,
+  appProfile: ['appProfile'] as const,
+  members: ['members'] as const,
   appSessions: ['appSessions'] as const,
   google: ['google'] as const,
   googleStatus: ['google', 'status'] as const,
@@ -116,6 +118,23 @@ export function useSessionQuery() {
     queryFn: async () => (await api.appSession()) ?? null,
     staleTime: Infinity,
     retry: false,
+  })
+}
+
+export function useMembersQuery() {
+  return useQuery({
+    queryKey: queryKeys.members,
+    queryFn: () => api.listMembers(),
+    staleTime: 60_000,
+  })
+}
+
+export function useAppProfileQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.appProfile,
+    queryFn: () => api.appProfile(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+    staleTime: 60_000,
   })
 }
 

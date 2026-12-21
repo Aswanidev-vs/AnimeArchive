@@ -17,10 +17,11 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from archive import covers
+from archive import avatars, covers
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
     ingest_image,
@@ -28,7 +29,7 @@ from archive.ingest import (
     prune_empty_parents,
     remove_image,
 )
-from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
+from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
 from archive.serializers import (
     AnimeSerializer,
     CollectionSerializer,
@@ -37,6 +38,7 @@ from archive.serializers import (
     ImageSerializer,
     ImageUpdateSerializer,
     ImageUploadSerializer,
+    MemberProfileSerializer,
     TagSerializer,
 )
 from gdrive.exceptions import GoogleAPIError, GoogleReauthRequired
@@ -770,6 +772,72 @@ def storage_summary():
         'usedBytes': used_bytes,
         'volumes': volumes,
     }
+
+
+class MemberListView(APIView):
+    """`listMembers()` — public archive member profiles for the header avatars."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        profiles = Profile.objects.select_related('user').order_by('pk')
+        return Response(
+            MemberProfileSerializer(
+                profiles, many=True, context={'request': request}
+            ).data
+        )
+
+
+def _member_profile(user):
+    profile, _ = Profile.objects.select_related('user').get_or_create(
+        user=user,
+        defaults={'public_id': f'u{user.pk}', 'role': Profile.COLLABORATOR},
+    )
+    return profile
+
+
+class CurrentProfileView(APIView):
+    """`GET/POST/DELETE /api/auth/profile/` — the signed-in member's profile.
+
+    POST uploads a new avatar image (multipart field ``avatar``); DELETE
+    removes the avatar. Responses use the same shape as `/api/members/`.
+    """
+
+    permission_classes = [IsAuthenticated]
+    parser_classes = [JSONParser, MultiPartParser, FormParser]
+
+    def get(self, request):
+        profile = _member_profile(request.user)
+        return Response(
+            MemberProfileSerializer(profile, context={'request': request}).data
+        )
+
+    def post(self, request):
+        profile = _member_profile(request.user)
+        upload = request.FILES.get('avatar')
+        if upload is None:
+            return Response(
+                {'code': 'AVATAR_REQUIRED', 'message': 'Choose an image to upload.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            avatars.apply_avatar(profile, upload)
+        except avatars.AvatarError as exc:
+            return Response(
+                {'code': 'INVALID_AVATAR', 'message': str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        profile = _member_profile(request.user)
+        return Response(
+            MemberProfileSerializer(profile, context={'request': request}).data
+        )
+
+    def delete(self, request):
+        profile = _member_profile(request.user)
+        avatars.clear_avatar(profile)
+        return Response(
+            MemberProfileSerializer(profile, context={'request': request}).data
+        )
 
 
 class StorageInfoView(APIView):

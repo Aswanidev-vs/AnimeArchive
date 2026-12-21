@@ -19,16 +19,36 @@
         <Plus :size="15" />
         Upload
       </NuxtLink>
-      <div class="avatars" aria-label="Collaborators">
-        <span class="avatar" title="Haruki">H</span>
-        <span class="avatar" title="Miyu">M</span>
+      <div v-if="members.length" class="avatars" aria-label="Collaborators">
+        <span
+          v-for="member in members"
+          :key="member.id"
+          class="avatar"
+          role="img"
+          :aria-label="member.name"
+          :title="member.name"
+        >
+          <img v-if="member.avatarUrl" :src="member.avatarUrl" alt="" />
+          <template v-else>{{ initial(member) }}</template>
+        </span>
       </div>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Search, Plus } from '@lucide/vue'
+import { useMembersQuery } from '~/services/api/queries'
+import type { MemberProfile } from '~/services/api/types'
+
+const { data: membersData } = useMembersQuery()
+const members = computed<MemberProfile[]>(() => membersData.value ?? [])
+
+const initial = (member: MemberProfile) => {
+  const name = (member.name || member.username || '?').trim()
+  return (name.charAt(0) || '?').toUpperCase()
+}
 
 const openSearch = () => {
   window.dispatchEvent(new CustomEvent('aa:open-search'))
@@ -142,12 +162,19 @@ const openSearch = () => {
   place-items: center;
   width: 30px;
   height: 30px;
+  overflow: hidden;
   border-radius: var(--r-pill);
   background: var(--raised);
   border: 2px solid var(--surface);
   font-size: 11px;
   font-weight: 700;
   color: var(--text-2);
+}
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .avatar + .avatar {
   margin-left: -8px;
