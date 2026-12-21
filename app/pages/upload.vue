@@ -47,22 +47,6 @@
       wide
       @close="closeModal"
     >
-      <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
-        <button
-          v-for="item in queue"
-          :key="item.id"
-          type="button"
-          class="up-thumb"
-          :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
-          :aria-pressed="item.id === activeId"
-          :aria-label="`Edit ${item.file.name}`"
-          @click="activeId = item.id"
-        >
-          <img :src="item.previewUrl" alt="" />
-          <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
-        </button>
-      </div>
-
       <div v-if="activeItem" class="up-grid">
         <div class="up-preview-col">
           <div class="up-preview">
@@ -189,22 +173,42 @@
       </div>
 
       <template #actions>
-        <span v-if="invalidCount" class="upload__hint">
-          Complete the fields marked * for every queued cut.
-        </span>
-        <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
-        <button
-          v-if="uploading || pendingCount"
-          type="button"
-          class="btn btn--primary"
-          :disabled="uploading || invalidCount > 0"
-          :aria-busy="uploading"
-          @click="startUpload"
-        >
-          <Upload :size="16" />
-          {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
-        </button>
-        <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
+        <div class="up-foot">
+          <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
+            <button
+              v-for="item in queue"
+              :key="item.id"
+              type="button"
+              class="up-thumb"
+              :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
+              :aria-pressed="item.id === activeId"
+              :aria-label="`Edit ${item.file.name}`"
+              @click="activeId = item.id"
+            >
+              <img :src="item.previewUrl" alt="" />
+              <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
+            </button>
+          </div>
+
+          <div class="up-foot__actions">
+            <span v-if="invalidCount" class="upload__hint">
+              Complete the fields marked * for every queued cut.
+            </span>
+            <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
+            <button
+              v-if="uploading || pendingCount"
+              type="button"
+              class="btn btn--primary"
+              :disabled="uploading || invalidCount > 0"
+              :aria-busy="uploading"
+              @click="startUpload"
+            >
+              <Upload :size="16" />
+              {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
+            </button>
+            <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
+          </div>
+        </div>
       </template>
     </AppModal>
   </div>
@@ -587,10 +591,9 @@ const startUpload = async () => {
   color: var(--text-2);
 }
 
-/* Modal body: preview left, entry form right. Both the grid and the queue
-   strip must keep their natural height inside the scrollable modal body —
-   without flex-shrink: 0 a short viewport crushes the strip to a few pixels
-   and clips the thumbnails. */
+/* Modal body: preview left, entry form right. Keep natural height inside the
+   scrollable modal body so a short viewport scrolls it instead of squashing
+   the preview/form grid. */
 .up-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1fr);
@@ -623,6 +626,20 @@ const startUpload = async () => {
 }
 .up-remove {
   align-self: flex-start;
+}
+.up-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.up-foot__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
 }
 .up-strip {
   display: flex;
