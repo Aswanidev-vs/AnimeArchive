@@ -51,8 +51,8 @@ requires-dist = [
     { name = "google-auth-httplib2", specifier = ">=0.2.0" },
     { name = "google-auth-oauthlib", specifier = ">=1.2.0" },
     { name = "gunicorn", specifier = ">=27.0.1" },
-    { name = "pillow", specifier = ">=13.0.0" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
+    { name = "pillow", specifier = ">=12.3.0,<14" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<3.4" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "whitenoise", specifier = ">=6.8.0" },
 ]

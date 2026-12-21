@@ -114,6 +114,46 @@ the backend outside Compose (Compose already defaults it to `true`).
 
 > First time? Do the Google setup below before connecting Drive in the app.
 
+## Hosting on Wasmer Edge
+
+Both pieces also run on Wasmer Edge with no code rewrite — Wasmer auto-detects
+and packages the Django project (`backend/app.yaml`, remote build) and serves
+the Nuxt SPA as a static site (`Staticfile` + `wasmer.toml` + `settings/config.toml`
+at the repo root, output from `nuxt generate`).
+
+- Frontend: https://animearchive-web.wasmer.app (static build, CDN cache on,
+  frame-denial headers via `settings/config.toml`)
+- API: https://animearchive-api.wasmer.app (Django via Uvicorn/ASGI under WASIX,
+  pinned to `fr-roub1`, media on a `/data` volume, Neon via `DATABASE_URL`)
+
+Redeploy after merging:
+
+```bash
+# API (secrets live in Wasmer app secrets, never in git — create once with
+# `wasmer app secrets create --from-file=<local env file> --app aizen/animearchive-api`,
+# then redeploy so they take effect)
+cd backend && wasmer app deploy --build-remote --dir . --non-interactive --no-persist-id
+cd ..
+
+# Frontend (the API base is baked in at generate time)
+NUXT_PUBLIC_API_BASE=https://animearchive-api.wasmer.app/api bun run generate
+wasmer app deploy --dir . --non-interactive --no-persist-id --bump
+```
+
+Notes:
+
+- Register `https://animearchive-api.wasmer.app/api/auth/google/callback/` as an
+  authorized redirect URI in the Google OAuth client, or Drive connect will fail.
+  The backend must send that same URL as `redirect_uri`: it is set in
+  `backend/app.yaml` (`GOOGLE_REDIRECT_URI`), so a fresh deploy works as long as
+  the Google client registration above exists (a Wasmer secret with the same
+  value, if present, takes over — keep the two in sync).
+- WASIX dependency ceiling: Pillow and psycopg-binary are pinned to the versions
+  available for `wasix_wasm32` (see `backend/pyproject.toml`); AVIF encoding falls
+  back to WebP if a WASIX Pillow build lacks it.
+- `collectstatic` runs at remote-build time without runtime secrets, so settings
+  use an ephemeral key for that one command only (it signs nothing).
+
 ## Local development
 
 Front end (bun; npm works too; Docker uses `package-lock.json`):

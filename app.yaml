@@ -1,0 +1,9 @@
+kind: wasmer.io/App.v0
+owner: aizen
+name: animearchive-web
+package: .
+description: AnimeArchive Nuxt SPA static build (nuxt generate output in .output/public)
+
+capabilities:
+  cdn_cache:
+    enabled: true

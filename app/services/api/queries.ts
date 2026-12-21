@@ -124,6 +124,8 @@ export async function invalidateCollectionData(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
     queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+    // Cover uploads/deletes move Drive bytes, so storage totals change too.
+    queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
   ])
 }
 
@@ -131,6 +133,7 @@ export async function invalidateUploadData(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
     queryClient.invalidateQueries({ queryKey: queryKeys.anime }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
     queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
   ])
 }
@@ -139,6 +142,7 @@ export async function invalidateGoogleData(queryClient: QueryClient) {
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.google }),
     queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
   ])
 }
 
