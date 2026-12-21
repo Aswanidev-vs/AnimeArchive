@@ -1042,15 +1042,19 @@ console.log(matches.results)</code></pre>
               <h3>Require auth everywhere</h3>
               <p>
                 Set <code>API_REQUIRE_AUTH=true</code> on the API service so every archive endpoint
-                requires a session or bearer token. Keep <code>/admin/</code> and <code>/media/</code>
-                behind your private network or reverse proxy.
+                requires a session or bearer token. Keep <code>/admin/</code> behind your private
+                network or reverse proxy. Local media is only served through signed, expiring
+                <code>/media/&lt;path&gt;?exp=…&amp;sig=…</code> links with private cache headers.
               </p>
             </article>
             <article class="security-item">
               <h3>Keep secrets out of git</h3>
               <p>
                 Store credentials in a gitignored <code>.env</code> or a secret manager. Never commit a
-                token, <code>DATABASE_URL</code>, Google OAuth secret, or token encryption key.
+                token, <code>DATABASE_URL</code>, Google OAuth secret, token encryption key, or
+                <code>DJANGO_SECRET_KEY</code>. The API refuses to start with a missing or placeholder
+                secret; generate a unique one per deployment and expect sessions and signed URLs to be
+                invalidated when it rotates.
               </p>
             </article>
           </div>

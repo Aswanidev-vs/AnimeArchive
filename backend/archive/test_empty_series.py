@@ -150,6 +150,7 @@ class FailedUploadCleanupTests(ArchiveBase):
     def test_drive_failure_rolls_back_new_series(self):
         from gdrive.exceptions import GoogleAPIError
 
+        self.client.force_authenticate(user=self.owner)
         self._connect_drive()
         with mock.patch(
             'gdrive.services.upload_screenshot',
@@ -183,6 +184,7 @@ class FailedUploadCleanupTests(ArchiveBase):
             return SimpleNamespace(google_file_id='drive-ghost-1')
 
         client = APIClient(raise_request_exception=False)
+        client.force_authenticate(user=self.owner)
         with mock.patch('gdrive.services.upload_screenshot', fake_upload), \
                 mock.patch('gdrive.services.delete_drive_file') as delete_file, \
                 mock.patch.object(

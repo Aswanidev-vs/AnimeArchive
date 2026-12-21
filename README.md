@@ -50,13 +50,16 @@ Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
    Episode, Tags, optional Timestamp/Notes) and re-encoded once as AVIF, with
    WebP as fallback if AVIF encoding is unavailable. Animated GIF/APNG/WebP
    frames are preserved.
-2. If the uploader has a connected Drive, the converted original goes to
-   `ScreenshotLibrary/<Series Name>/` in **their own** Drive. A small derived
-   thumbnail is saved locally so gallery cards never download full originals.
-3. If the uploader has no Drive connection, the original is stored on local
-   disk instead. A connection that needs re-authentication is an error, not a
-   silent fallback. Uploads are **never** redirected to the other member's
-   Drive; a full Drive returns a 507 error.
+2. If the **signed-in** uploader has a connected Drive, the converted original
+   goes to `ScreenshotLibrary/<Series Name>/` in **their own** Drive. A small
+   derived thumbnail is saved locally so gallery cards never download full
+   originals.
+3. If the uploader has no Drive connection — or the request is anonymous —
+   the original is stored on local disk instead. Anonymous writes never inherit
+   a member's identity or Drive: they stay local-only and ownerless. A
+   connection that needs re-authentication is an error, not a silent fallback.
+   Uploads are **never** redirected to the other member's Drive; a full Drive
+   returns a 507 error.
 
 **Read path**
 
@@ -64,12 +67,15 @@ Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
    `/api/anime/`, `/api/collections/`, …) and shares cached results across
    pages; mutations invalidate the affected keys.
 2. Gallery cards use locally cached thumbnails. The viewer streams originals:
-   local files via `/media/...`, Drive files via short-lived signed preview
-   URLs (`?exp=...&sig=...`).
-3. Signed preview URLs stay stable within a time window so browsers can cache
-   them. The origin keeps a bounded disk cache of Drive preview bytes, so a
-   file downloaded once from Google is reused across views by both members
-   (and removed when the cut is deleted).
+   local files via signed `/media/<path>?exp=...&sig=...` URLs and Drive files
+   via short-lived signed preview URLs (`?exp=...&sig=...`). Both require a
+   valid, unexpired signature.
+3. Signed URLs stay stable within a time window so browsers can cache them
+   (local media responses carry `Cache-Control: private`). The origin keeps a
+   bounded disk cache of Drive preview bytes outside `MEDIA_ROOT` (default
+   `backend/drive-cache`, Compose `/app/data/drive-cache`), so a file downloaded
+   once from Google is reused across views by both members (and removed when
+   the cut is deleted).
 4. Deleting a cut removes its Drive file (when Drive-backed), local files,
    preview cache, and archive rows — plus its now-empty
    `ScreenshotLibrary/<Series Name>/` folder when it was the last file in it.
@@ -79,9 +85,15 @@ Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
 ## Quick start (Docker)
 
 ```bash
-cp backend/.env.example .env   # fill in DATABASE_URL + GOOGLE_* (see below)
+cp backend/.env.example .env   # fill in DJANGO_SECRET_KEY (required) + DATABASE_URL + GOOGLE_*
 docker compose up --build
 ```
+
+`DJANGO_SECRET_KEY` is required — there is no fallback, and Compose refuses to
+start without it. Generate a unique value with
+`python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`.
+Settings fail closed when the key is missing, blank, `change-me*` or starts
+with `django-insecure-`.
 
 - App: http://localhost:3000
 - API: http://localhost:8000/api/
@@ -114,7 +126,7 @@ Back end (uv; or a plain venv + pip with the same dependencies):
 ```bash
 cd backend
 uv sync
-cp .env.example .env   # or put shared values in the repo-root .env
+cp .env.example .env   # set DJANGO_SECRET_KEY (required) or put shared values in the repo-root .env
 uv run python manage.py migrate
 ANIMEARCHIVE_SEED_DEMO=false uv run python manage.py seed_archive
 uv run python manage.py runserver      # http://127.0.0.1:8000
@@ -148,6 +160,7 @@ preserve (not strip or overwrite) those headers.
 
 | Variable | Purpose |
 | --- | --- |
+| `DJANGO_SECRET_KEY` | **Required.** Unique secret for sessions, CSRF and signed capability URLs. No committed fallback; missing/placeholder/`django-insecure-*` values fail startup. Rotating it invalidates sessions, CSRF tokens, OAuth nonce cookies and all previously minted preview/media URLs |
 | `DATABASE_URL` | Neon Postgres URL (`?sslmode=require`); SQLite used if unset |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client (Web application) |
 | `GOOGLE_REDIRECT_URI` | Must match the Console registration exactly |
@@ -161,13 +174,16 @@ preserve (not strip or overwrite) those headers.
 | `API_REQUIRE_AUTH` | `true` closes the archive API (archive endpoints require a session or bearer token); Drive/OAuth, token management and MCP endpoints always require auth. Compose passes this through from `.env` |
 | `ANIMEARCHIVE_SEED_DEMO` | `false` seeds only accounts/storage (Compose sets `false`; CLI defaults to demo on) |
 | `DRIVE_PREVIEW_URL_TTL_SECONDS` | Stable signed preview URL window (default 21600 = 6 h; tokens live 1–2× the window) |
-| `DRIVE_PREVIEW_CACHE_DIR` | Origin disk cache directory (default `MEDIA_ROOT/drive-cache`) |
+| `DRIVE_PREVIEW_CACHE_DIR` | Drive preview cache directory; empty means `backend/drive-cache` (Compose `/app/data/drive-cache`) — always outside `MEDIA_ROOT`, never served by `/media` |
 | `DRIVE_PREVIEW_CACHE_MAX_BYTES` | Total cache budget (default 3 GiB) |
 | `DRIVE_PREVIEW_CACHE_TTL_SECONDS` | Cache entry TTL (default 7 days) |
 | `DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES` | Skip caching single files above this size (default 25 MiB) |
+| `MEDIA_URL_TTL_SECONDS` | Stable signed local-media URL window (default 21600 = 6 h; links live 1–2× the window) |
 
-Also set `DJANGO_SECRET_KEY`, `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` and
-`NUXT_PUBLIC_API_BASE` appropriately for any non-local deployment.
+Also set `DJANGO_DEBUG`, `DJANGO_ALLOWED_HOSTS` and `NUXT_PUBLIC_API_BASE`
+appropriately for any non-local deployment, and keep `CORS_ALLOWED_ORIGINS` /
+`CSRF_TRUSTED_ORIGINS` limited to your own front end (the anonymous write guard
+rejects browser mutations from any other origin).
 
 ## Google Drive setup
 
@@ -214,8 +230,9 @@ before they can be previewed or deleted again.
   capsules, optional Timestamp and Notes. New series are created on first
   upload and reused by name.
 - **Fast Drive delivery** — derived local thumbnails, stable signed preview
-  URLs, HTTP cache headers, bounded origin preview cache, local `/media`
-  immutable caching, and TanStack Query in the SPA.
+  URLs, HTTP cache headers, bounded origin preview cache (outside `MEDIA_ROOT`),
+  signed local `/media` URLs with private cache headers, and TanStack Query in
+  the SPA.
 - **Unified Drive gallery API** across both accounts (`/api/drive/files/…`)
   with source-account attribution, pagination and signed previews.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
@@ -231,13 +248,29 @@ before they can be previewed or deleted again.
   by serializers.
 - The archive API (`/api/screenshots/`, collections, etc.) is **open by
   default** (`API_REQUIRE_AUTH=false`) for this private two-person tool.
-  Set `API_REQUIRE_AUTH=true` and protect `/admin/` / `/media/` (or keep the
-  stack on a private network) before exposing it publicly.
+  Set `API_REQUIRE_AUTH=true` and protect `/admin/` (or keep the stack on a
+  private network) before exposing it publicly.
+- Anonymous archive writes never inherit a member's identity or Drive
+  connection: uploads, covers and imports stay local-disk and ownerless, and
+  Drive uploads require a signed-in member (session or API token).
+- Anonymous browser mutations from untrusted origins are rejected before any
+  state change: `Origin`/`Referer` must be a configured front end or this host,
+  and a `csrftoken` cookie must be echoed in `X-CSRFToken`. Requests without
+  either signal (curl, API tokens, server-to-server) keep working.
 - Drive/OAuth endpoints require a signed-in member. Signed preview URLs
-  (`?exp=...&sig=...`) are capability URLs valid until their expiry and are
-  accepted without a session so `<img>` tags can load cross-origin.
-- `/media/` is served directly by Django in all modes; local media URLs are
-  UUID-based and cached as immutable.
+  (`?exp=...&sig=...`) are capability URLs that require **both** an explicit,
+  unexpired `exp` and a matching `sig`; expired, tampered or `exp`-stripped
+  links are rejected, and session-authenticated gallery members remain a second
+  way in.
+- Local `/media/` files are served only through signed, expiring URLs
+  (`/media/<path>?exp=...&sig=...`) with `Cache-Control: private`; unsigned,
+  tampered or expired links are refused. The derived Drive preview cache lives
+  outside `MEDIA_ROOT` and the `drive-cache/` prefix is never served from
+  `/media`.
+- `DJANGO_SECRET_KEY` has no committed fallback: missing, blank or placeholder
+  values (`change-me*`, `django-insecure-*`) stop the app at startup. Rotating
+  the key invalidates sessions, CSRF tokens, in-flight OAuth nonce cookies
+  (≤ 30 min) and every previously minted Drive-preview / local-media URL.
 - API tokens (Settings → API & MCP or `manage.py create_api_token`) are stored
   as SHA-256 hashes and shown once at creation. Send them as
   `Authorization: Bearer <token>` (or `X-API-Key`). Token management endpoints
@@ -261,9 +294,11 @@ docker compose exec api python manage.py backfill_drive_thumbnails
 cd backend && uv run python manage.py backfill_drive_thumbnails
 ```
 
-- Preview byte cache lives at `MEDIA_ROOT/drive-cache` (in Compose this is the
-  persisted `api-media` volume). Delete a cut to purge its cached copy; cache
-  entries also expire per TTL and are evicted oldest-first over the size cap.
+- Preview byte cache lives outside `MEDIA_ROOT` — `backend/drive-cache` by
+  default (in Compose `/app/data/drive-cache`, on the persisted `api-data`
+  volume) — so cached Drive bytes are never served by the `/media/` route.
+  Delete a cut to purge its cached copy; cache entries also expire per TTL and
+  are evicted oldest-first over the size cap.
 - Metadata is shared through Neon while `MEDIA_ROOT` is local to each app
   instance. If a derived thumbnail file is missing on the instance serving the
   request, the serializer omits the missing local URL and falls back to the
@@ -338,8 +373,9 @@ docker compose exec api python manage.py prune_empty_drive_folders
 - `GET /api/drive/storage/`, `POST /api/drive/upload/`,
   `GET /api/drive/files/` (+ `/<file_id>/`, `preview/`, `download/`)
 - Signed previews: `GET /api/drive/files/<file_id>/preview/?exp=<unix>&sig=<sig>`
-  (also accepts the older timestamp signature and session-authenticated
-  previews for gallery members).
+  (both parameters are required and must be unexpired; session-authenticated
+  gallery members can also stream previews without a signature). Local media is
+  served only through signed `GET /media/<path>?exp=<unix>&sig=<sig>` URLs.
 
 ## API & MCP access
 
@@ -395,6 +431,7 @@ Backend (Google APIs fully mocked — no credentials needed):
 
 ```bash
 cd backend
+# DJANGO_SECRET_KEY is required (put it in .env, or export a throwaway one here)
 DATABASE_URL=sqlite:///:memory: uv run python manage.py test
 ```
 

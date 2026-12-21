@@ -15,6 +15,7 @@ from archive.models import (
     Profile,
     Tag,
 )
+from archive.serializers import existing_file_url
 
 
 class ProfileInline(admin.StackedInline):
@@ -132,7 +133,7 @@ class ImageAdmin(admin.ModelAdmin):
 
     @admin.display(description='')
     def preview(self, obj):
-        url = obj.thumb_url or (obj.thumbnail.url if obj.thumbnail else '')
+        url = obj.thumb_url or existing_file_url(obj.thumbnail)
         if not url:
             return '—'
         return format_html(

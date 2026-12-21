@@ -11,6 +11,8 @@ from pathlib import Path
 import dj_database_url
 from dotenv import load_dotenv
 
+from .security import require_secret_key
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 load_dotenv(BASE_DIR / '.env')
@@ -30,10 +32,10 @@ def env_list(name: str, default: str = '') -> list[str]:
     return [item.strip() for item in os.environ.get(name, default).split(',') if item.strip()]
 
 
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-(n+wg#-k_jak%ku#5mwkj#zrt^yg)_gw7b)q9^*j18mduv*_hp',
-)
+# Fail closed: sessions, CSRF and the signed Drive-preview / local-media
+# capability URLs all derive from SECRET_KEY, so there is no committed
+# fallback. Set DJANGO_SECRET_KEY (unique per deployment) in the environment.
+SECRET_KEY = require_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
 
 DEBUG = env_bool('DJANGO_DEBUG', True)
 
@@ -64,6 +66,9 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # DRF views are CSRF-exempt and anonymous writes have no session CSRF
+    # check, so cross-origin browser mutations are rejected here.
+    'api_access.middleware.ApiOriginGuardMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
@@ -132,9 +137,15 @@ STORAGES = {
 }
 
 # Local disk for phase 1. Image bytes stay behind object keys in the database so
-# the B2/Drive adapters can take over without touching any call site.
+# the B2/Drive adapters can take over without touching any call site. Media is
+# only served through signed, expiring URLs (see archive.media_access).
 MEDIA_URL = 'media/'
 MEDIA_ROOT = Path(os.environ.get('DJANGO_MEDIA_ROOT', BASE_DIR / 'media'))
+# Signed local-media URLs stay stable within this window (seconds) so browsers
+# can cache them; each token is valid for 1x–2x the window.
+MEDIA_URL_TTL_SECONDS = int(
+    os.environ.get('MEDIA_URL_TTL_SECONDS', str(6 * 60 * 60))
+)
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -215,9 +226,13 @@ GOOGLE_DRIVE_MAX_UPLOAD_MB = int(
 DRIVE_PREVIEW_URL_TTL_SECONDS = int(
     os.environ.get('DRIVE_PREVIEW_URL_TTL_SECONDS', str(6 * 60 * 60))
 )
-# Derived disk cache for Drive preview/download bytes. Empty means
-# MEDIA_ROOT/drive-cache. Kept bounded so two members share repeated downloads.
-DRIVE_PREVIEW_CACHE_DIR = os.environ.get('DRIVE_PREVIEW_CACHE_DIR', '')
+# Derived disk cache for Drive preview/download bytes. Kept outside MEDIA_ROOT
+# so cached Drive bytes can never be fetched through the signed-media route;
+# override with DRIVE_PREVIEW_CACHE_DIR for a dedicated volume. Kept bounded so
+# two members share repeated downloads.
+DRIVE_PREVIEW_CACHE_DIR = (
+    os.environ.get('DRIVE_PREVIEW_CACHE_DIR', '') or str(BASE_DIR / 'drive-cache')
+)
 DRIVE_PREVIEW_CACHE_MAX_BYTES = int(
     os.environ.get('DRIVE_PREVIEW_CACHE_MAX_BYTES', str(3 * 1024 * 1024 * 1024))
 )

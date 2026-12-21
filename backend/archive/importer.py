@@ -28,7 +28,6 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from archive.ingest import default_uploader
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
 
 SECTIONS = ('anime', 'episodes', 'tags', 'collections', 'images')
@@ -550,7 +549,7 @@ def import_archive(payload, *, user: User | None = None) -> dict:
         'images': {'created': 0, 'updated': 0},
         'warnings': [],
     }
-    owner = user if user is not None else default_uploader()
+    owner = user
 
     with transaction.atomic():
         anime_map = _import_anime(payload.get('anime', []), result)

@@ -292,3 +292,34 @@ the decisions themselves predate it.
   in-app series/episode CRUD, backup console, member management UI) are tracked
   in #70 and revisited when a third role appears, `API_REQUIRE_AUTH=true` lands,
   or the backup worker exists.
+
+## 2026-12-21 — Fail-closed secrets, capability-signed media and ownerless anonymous writes
+
+- **Decision:** `DJANGO_SECRET_KEY` is required and validated at startup (no
+  committed fallback; `change-me*`, `django-insecure-*` and blank values raise
+  `ImproperlyConfigured`); Drive preview signatures require an explicit,
+  unexpired `exp` and use a v2 salt with the legacy `TimestampSigner` branch
+  removed; local `/media/` files are served only through signed, expiring
+  `/media/<path>?exp=...&sig=...` links with `Cache-Control: private` and the
+  Drive preview cache moved outside `MEDIA_ROOT` (`backend/drive-cache`,
+  Compose `/app/data/drive-cache`); an origin/CSRF middleware rejects
+  cross-origin anonymous browser mutations on `/api/`; and anonymous archive
+  writes no longer inherit the owner profile or Drive — `default_uploader()` is
+  removed, anonymous uploads/covers/imports stay local and ownerless, and Drive
+  uploads require the signed-in member's own connection (#55–#59).
+- **Alternatives:** keeping a dev default secret behind `DEBUG`; gating
+  `/media/` on the session cookie (breaks cross-origin `<img>` loads and the
+  SPA's anonymous viewing); keeping the open-API posture with no origin gate.
+- **Why:** the archive API is open by default for two members, so the browser
+  is a realistic network-reachable client and capability URLs signed with a
+  source-known key were forgeable. Signed media URLs keep anonymous `<img>` loads
+  working without cookies, private cache headers stop shared caches retaining
+  private frames, and removing `default_uploader()` closes the path where an
+  anonymous upload landed in the owner's personal Drive under an
+  attacker-chosen series name.
+- **Consequence:** one required env var (`DJANGO_SECRET_KEY`) — rotating it
+  invalidates sessions, CSRF tokens, OAuth nonce cookies (≤ 30 min) and all
+  previously minted preview/media URLs; existing deployments should delete any
+  legacy `MEDIA_ROOT/drive-cache` directory (the prefix is refused by `/media/`
+  regardless); uploads only go to Drive when a member is signed in, otherwise
+  they stay on local disk with `uploaded_by` unset.

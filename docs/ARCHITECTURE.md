@@ -24,7 +24,7 @@ Two things live in this file and they must not be confused:
 | Database | SQLite locally; Neon PostgreSQL via `DATABASE_URL` (dj-database-url + psycopg) |
 | Storage providers | Phase 1: local disk (`MEDIA_ROOT`) behind `ImageLocation` rows. B2 and Drive are target |
 | Backup subsystem | `BackupJob` model built (attempts/last_error included); worker still target |
-| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false); management via Django admin (`/admin/`) plus the read-only in-app Admin overview (`/admin`, backed by `GET /api/admin/overview/`) |
+| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false) with an origin/CSRF guard on anonymous browser mutations and anonymous writes kept local-only/ownerless; management via Django admin (`/admin/`) plus the read-only in-app Admin overview (`/admin`, backed by `GET /api/admin/overview/`). `DJANGO_SECRET_KEY` is required (no fallback) and signs sessions, CSRF and all capability URLs |
 
 ## Stack
 
@@ -404,8 +404,17 @@ no endpoint is invented that is not already a method here.
   default false) because only two members use it; management is via Django
   admin (`/admin/`) and the read-only in-app Admin overview (`/admin`, backed by
   `GET /api/admin/overview/` — no write paths, no tokens or OAuth secrets;
-  editing happens in Django admin, which the overview deep-links into). Uploads
-  default to the owner profile as sender. The
+  editing happens in Django admin, which the overview deep-links into).
+  Anonymous writes never inherit a member: uploads, covers and imports stay on
+  local disk and ownerless, and a Drive upload only happens for the signed-in
+  member's own connection. Anonymous cross-origin browser mutations are
+  rejected by `api_access.middleware.ApiOriginGuardMiddleware` (untrusted
+  `Origin`/`Referer`, or a `csrftoken` cookie not echoed in `X-CSRFToken`).
+  `DJANGO_SECRET_KEY` is required — placeholders fail startup — and signs local
+  media (`/media/<path>?exp=...&sig=...`, private cache headers), Drive
+  previews (`exp` + `sig` required, v2 salt) and sessions. The Drive preview
+  cache lives outside `MEDIA_ROOT` (`backend/drive-cache`; Compose
+  `/app/data/drive-cache`). The
   front-end display mapping (`uploadedBy === 'u1' ? 'Haruki' : 'Miyu'`, in the
   viewer and home) is still hardcoded, fed by seeded `Profile.public_id` values.
 - Search results for screenshots navigate to `/gallery`, not to a specific

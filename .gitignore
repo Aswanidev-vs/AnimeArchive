@@ -38,3 +38,4 @@ __pycache__/
 # Django runtime files
 backend/media/
 backend/staticfiles/
+backend/drive-cache/

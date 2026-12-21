@@ -53,13 +53,16 @@ class ArchiveBase(APITestCase):
         self.client = APIClient()
 
         self.media_dir = tempfile.mkdtemp(prefix='aa-test-media-')
+        self.cache_dir = tempfile.mkdtemp(prefix='aa-test-cache-')
         self._media_override = override_settings(
             MEDIA_ROOT=self.media_dir,
+            DRIVE_PREVIEW_CACHE_DIR=self.cache_dir,
             ALLOWED_HOSTS=['testserver', 'localhost', '127.0.0.1'],
         )
         self._media_override.enable()
         self.addCleanup(self._media_override.disable)
         self.addCleanup(shutil.rmtree, self.media_dir, ignore_errors=True)
+        self.addCleanup(shutil.rmtree, self.cache_dir, ignore_errors=True)
 
         # Users + profiles (`uploaded_by` serializes to `public_id`).
         self.owner = User.objects.create_user(username='haruki', first_name='Haruki')
@@ -575,6 +578,7 @@ class CollectionCoverTests(ArchiveBase):
 
         from gdrive import services as drive_services
 
+        self.client.force_authenticate(user=self.owner)
         connection = self._create_drive_connection()
         uploaded = []
         fake_upload = self._fake_drive_upload(uploaded, ['cover-drive-1'])
@@ -619,6 +623,7 @@ class CollectionCoverTests(ArchiveBase):
         self.assertEqual(download.call_count, 0)
 
     def test_drive_reauth_required_rolls_back_update(self):
+        self.client.force_authenticate(user=self.owner)
         connection = self._create_drive_connection()
         connection.reauth_required = True
         connection.save(update_fields=['reauth_required'])
@@ -644,6 +649,7 @@ class CollectionCoverTests(ArchiveBase):
         from gdrive.exceptions import StorageQuotaExceeded
         from gdrive.models import Screenshot as DriveScreenshot
 
+        self.client.force_authenticate(user=self.owner)
         self._create_drive_connection()
 
         def failing_upload(connection, user, file_obj, filename, mime_type,
@@ -686,6 +692,7 @@ class CollectionCoverTests(ArchiveBase):
     def test_delete_collection_cleans_up_drive_cover(self):
         from unittest import mock
 
+        self.client.force_authenticate(user=self.owner)
         self._create_drive_connection()
         uploaded = []
         with mock.patch(
@@ -709,6 +716,7 @@ class CollectionCoverTests(ArchiveBase):
     def test_delete_collection_survives_drive_cleanup_failure(self):
         from unittest import mock
 
+        self.client.force_authenticate(user=self.owner)
         self._create_drive_connection()
         uploaded = []
         with mock.patch(
@@ -729,6 +737,7 @@ class CollectionCoverTests(ArchiveBase):
     def test_replace_drive_cover_cleans_up_old_drive_asset(self):
         from unittest import mock
 
+        self.client.force_authenticate(user=self.owner)
         self._create_drive_connection()
         uploaded = []
         fake_upload = self._fake_drive_upload(
@@ -1176,6 +1185,8 @@ class DriveBackedUploadTests(ArchiveBase):
             google_email='owner@example.com', drive_folder_id='folder-owner',
             is_connected=True,
         )
+        # Drive uploads only use the signed-in member's own connection.
+        self.client.force_authenticate(user=self.owner)
 
     def test_upload_goes_to_uploader_drive_and_previews_with_signature(self):
         from types import SimpleNamespace

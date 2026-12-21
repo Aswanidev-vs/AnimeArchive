@@ -23,7 +23,6 @@ from rest_framework.views import APIView
 from archive import covers
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
-    default_uploader,
     ingest_image,
     lock_series_name,
     prune_empty_parents,
@@ -165,7 +164,7 @@ class ImageViewSet(viewsets.ModelViewSet):
             serializer.is_valid(raise_exception=True)
             uploaded = ingest_image(
                 validated_data=dict(serializer.validated_data),
-                uploader=request.user or default_uploader(),
+                uploader=request.user,
             )
             data = ImageSerializer(
                 uploaded, context=self.get_serializer_context()
@@ -486,7 +485,7 @@ class CollectionViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         cover = serializer.validated_data.pop('cover', None)
         remove_cover = serializer.validated_data.pop('removeCover', False)
-        uploader = request.user or default_uploader()
+        uploader = request.user
         with transaction.atomic():
             collection = serializer.save(owner=uploader)
             if cover is not None:
@@ -509,7 +508,7 @@ class CollectionViewSet(viewsets.ModelViewSet):
         data = dict(serializer.validated_data)
         cover = data.pop('cover', None)
         remove_cover = data.pop('removeCover', False)
-        uploader = request.user or default_uploader()
+        uploader = request.user
         with transaction.atomic():
             for field, value in data.items():
                 setattr(collection, field, value)
@@ -839,9 +838,7 @@ class ArchiveImportView(APIView):
             )
 
         try:
-            result = import_archive(
-                payload, user=request.user or default_uploader()
-            )
+            result = import_archive(payload, user=request.user)
         except ArchiveImportError as exc:
             return Response({'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(result, status=status.HTTP_200_OK)
