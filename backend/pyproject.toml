@@ -13,8 +13,8 @@ dependencies = [
     "google-auth-httplib2>=0.2.0",
     "google-auth-oauthlib>=1.2.0",
     "gunicorn>=27.0.1",
-    "pillow>=13.0.0",
-    "psycopg[binary]>=3.3.10",
+    "pillow>=12.3.0,<14",
+    "psycopg[binary]>=3.2,<3.4",
     "python-dotenv>=1.2.4",
     "whitenoise>=6.8.0",
 ]

@@ -6,6 +6,7 @@ same code runs against SQLite locally and Neon in production.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import dj_database_url
@@ -35,7 +36,14 @@ def env_list(name: str, default: str = '') -> list[str]:
 # Fail closed: sessions, CSRF and the signed Drive-preview / local-media
 # capability URLs all derive from SECRET_KEY, so there is no committed
 # fallback. Set DJANGO_SECRET_KEY (unique per deployment) in the environment.
-SECRET_KEY = require_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
+# The one exception is `collectstatic` at image-build time (e.g. Wasmer
+# remote builds, where runtime secrets are deliberately not present): it only
+# copies static files and signs nothing, so an ephemeral key discarded with
+# the process is safe there and nowhere else.
+if 'collectstatic' in sys.argv[1:]:
+    SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY') or 'collectstatic-ephemeral-key'
+else:
+    SECRET_KEY = require_secret_key(os.environ.get('DJANGO_SECRET_KEY'))
 
 DEBUG = env_bool('DJANGO_DEBUG', True)
 
