@@ -10,6 +10,12 @@ env:
   DRIVE_PREVIEW_CACHE_DIR: /data/drive-cache
   GOOGLE_OAUTH_ENVIRONMENT: production
   GOOGLE_REDIRECT_URI: https://animearchive-api.wasmer.app/api/auth/google/callback/
+  # Web (animearchive-web.wasmer.app) and API (animearchive-api.wasmer.app)
+  # are cross-site to browsers, so Lax session cookies would be dropped.
+  SESSION_COOKIE_SAMESITE: "None"
+  CSRF_COOKIE_SAMESITE: "None"
+  SESSION_COOKIE_SECURE: "true"
+  CSRF_COOKIE_SECURE: "true"
 
 volumes:
   - name: data
