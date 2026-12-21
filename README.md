@@ -18,9 +18,11 @@ repository's `docs/` folder on GitHub Pages).
 - **Back end:** Django 6 + Django REST Framework (`backend/`). Pillow
   converts uploads to AVIF (WebP fallback), preserves animated frames, builds
   thumbnails and derives dimensions/checksums.
-- **Database:** Neon PostgreSQL via `DATABASE_URL` (SQLite fallback for
-  tests/local experiments). Neon stores metadata, connections, gallery
-  membership and upload records — never image bytes.
+- **Database:** Neon PostgreSQL in `aws-eu-central-1` (Frankfurt, next to the
+  Wasmer `fr-roub1` app region so server-side round-trips stay in the EU) via
+  `DATABASE_URL` (SQLite fallback for tests/local experiments). Neon stores
+  metadata, connections, gallery membership and upload records — never image
+  bytes.
 - **Storage:** Google Drive per member (`drive.file` scope only) via
   `google-api-python-client`; OAuth tokens Fernet-encrypted at rest.
   Originals go to `ScreenshotLibrary/<Series Name>/` in the uploader's own
@@ -31,18 +33,31 @@ repository's `docs/` folder on GitHub Pages).
 
 ## Architecture in 30 seconds
 
+```mermaid
+flowchart TD
+    Browser["Browser — two members"]
+    subgraph Edge["Wasmer Edge hosting"]
+        Web["Static frontend<br/>animearchive-web.wasmer.app<br/>Nuxt SPA · CDN cache · frame-denial headers"]
+        API["API — animearchive-api.wasmer.app<br/>Django 6 + DRF under WASIX/Uvicorn<br/>region fr-roub1 · /data volume"]
+    end
+    subgraph Data["State and bytes"]
+        Neon[("Neon PostgreSQL aws-eu-central-1<br/>metadata only — never image bytes")]
+        Volume[("Wasmer volume /data<br/>local originals · thumbnails · Drive preview cache")]
+        DriveA["Haruki Google Drive<br/>ScreenshotLibrary/series"]
+        DriveB["Miyu Google Drive<br/>ScreenshotLibrary/series"]
+    end
+    Browser -->|"page + hashed assets<br/>CDN/browser cached"| Web
+    Browser -->|"REST/JSON · session cookie · CSRF"| API
+    API -->|"SQL queries"| Neon
+    API -->|"signed media + preview cache"| Volume
+    API -->|"drive.file scope · own credentials only"| DriveA
+    API -->|"drive.file scope · own credentials only"| DriveB
+    API -.->|"OAuth connect + token refresh"| Browser
 ```
-Browser (Nuxt SPA + TanStack Query, :3000)
-  │  REST/JSON (+ session cookie, CSRF)
-  ▼
-Django API (:8000) ── Neon PostgreSQL: users, series/episodes/images,
-  │                   collections, Drive connections (encrypted tokens),
-  │                   gallery, upload records, quota snapshots, sync state
-  │  ├─ Origin disk: local originals/thumbnails + bounded Drive preview cache
-  │  └─ Google Drive API (each member's own credentials, auto-refresh)
-  ▼
-Each member's Google Drive: ScreenshotLibrary/<Series Name>/ holds originals
-```
+
+Local development/Docker Compose mirrors the same two services on
+`localhost:3000` (web) and `localhost:8000` (API); only the hosting
+addresses and disk locations differ.
 
 **Upload path**
 
@@ -128,7 +143,9 @@ at the repo root, output from `nuxt generate`).
   the Neon project lives in `aws-eu-central-1` (Frankfurt), next to the app
   region, so server-side DB round-trips stay in the EU)
 
-Redeploy after merging:
+Merging to `main` redeploys through GitHub Actions automatically (see
+[Deployment pipeline](#deployment-pipeline-cicd) below). The manual commands
+remain as a fallback:
 
 ```bash
 # API (secrets live in Wasmer app secrets, never in git — create once with
@@ -163,6 +180,45 @@ Notes:
 - `.github/workflows/keep-warm.yml` pings the API every 5 minutes so Wasmer
   doesn’t recycle the idle instance between visits (cold WASIX starts cost
   seconds).
+
+### Deployment pipeline (CI/CD)
+
+```mermaid
+flowchart LR
+    Dev["Developer<br/>feature branch"]
+    PR["Pull request<br/>feature → main"]
+    Merge["Merge to main"]
+    subgraph Actions["GitHub Actions"]
+        APIF{"backend/** changed?"}
+        WebF{"frontend paths changed?"}
+        DeployAPI["Deploy API<br/>wasmer app deploy --build-remote<br/>backend/app.yaml"]
+        DeployWeb["Deploy Web<br/>npm ci + nuxt generate<br/>wasmer app deploy --bump"]
+        Warm["Keep-warm ping<br/>schedule */5 * * * *<br/>GET /api/anime/"]
+    end
+    subgraph Wasmer["Wasmer Edge"]
+        LiveAPI["animearchive-api<br/>WASIX Django · fr-roub1"]
+        LiveWeb["animearchive-web<br/>static Nuxt SPA"]
+    end
+    Dev --> PR --> Merge
+    Merge --> APIF
+    Merge --> WebF
+    APIF -->|"yes"| DeployAPI --> LiveAPI
+    WebF -->|"yes"| DeployWeb --> LiveWeb
+    Warm --> LiveAPI
+```
+
+- **API deploys** (`.github/workflows/deploy-api.yml`): pushes to `main`
+  touching `backend/**` remote-build the Django app; Wasmer runs migrations
+  as a post-deploy job against Neon. Runtime secrets are Wasmer app secrets.
+- **Web deploys** (`.github/workflows/deploy-web.yml`): pushes touching
+  `app/**`, `public/**`, `settings/**`, Nuxt/package config, or the Wasmer
+  packaging files regenerate the static build (API base baked in via
+  `NUXT_PUBLIC_API_BASE`) and publish a new web version.
+- **Keep-warm** (`.github/workflows/keep-warm.yml`): scheduled ping every
+  5 minutes (default-branch only) so the WASIX instance stays warm.
+- All workflows authenticate with the `WASMER_TOKEN` repository secret and
+  support manual `workflow_dispatch` runs. Per-app concurrency groups keep
+  deploys from overlapping.
 
 ## Local development
 
@@ -522,8 +578,13 @@ backend/
   storage/               storage accounts + per-file locations
   gdrive/                OAuth, Drive service, stable signed previews,
                          preview cache, unified gallery API, tests
-  config/                Django settings + root URLs
+  config/                Django settings (incl. volume storage), root URLs
+  app.yaml               Wasmer API app config (fr-roub1, /data volume)
 docs/                    index.html + assets/ (standalone API & MCP manual site),
                          GOOGLE_SETUP.md and design/architecture notes
+.github/workflows/       deploy-api.yml, deploy-web.yml (merge-to-main deploys),
+                         keep-warm.yml (5-minute API ping)
+app.yaml · Staticfile · wasmer.toml · settings/config.toml
+                         static frontend packaging for Wasmer Edge
 docker-compose.yml
 ```
