@@ -124,7 +124,9 @@ at the repo root, output from `nuxt generate`).
 - Frontend: https://animearchive-web.wasmer.app (static build, CDN cache on,
   frame-denial headers via `settings/config.toml`)
 - API: https://animearchive-api.wasmer.app (Django via Uvicorn/ASGI under WASIX,
-  pinned to `fr-roub1`, media on a `/data` volume, Neon via `DATABASE_URL`)
+  pinned to `fr-roub1`, media on a `/data` volume, Neon via `DATABASE_URL` —
+  the Neon project lives in `aws-eu-central-1` (Frankfurt), next to the app
+  region, so server-side DB round-trips stay in the EU)
 
 Redeploy after merging:
 
@@ -158,6 +160,9 @@ Notes:
   frontend paths; both also support manual `workflow_dispatch`). They require a
   `WASMER_TOKEN` repository secret — set it once with
   `gh secret set WASMER_TOKEN` using a Wasmer account token.
+- `.github/workflows/keep-warm.yml` pings the API every 5 minutes so Wasmer
+  doesn’t recycle the idle instance between visits (cold WASIX starts cost
+  seconds).
 
 ## Local development
 
