@@ -6,7 +6,7 @@
       description="What the archive holds, where the bytes live, and who can reach them"
     >
       <template #actions>
-        <a :href="adminUrl" class="btn btn--primary" target="_blank" rel="noopener">
+        <a v-if="isStaff" :href="adminUrl" class="btn btn--primary" target="_blank" rel="noopener">
           <ShieldCheck :size="16" />
           Open Django admin
           <ExternalLink :size="14" />
@@ -14,8 +14,25 @@
       </template>
     </PageHeader>
 
+    <!-- Staff-only surface: explain the gate instead of firing a 403 request -->
+    <section v-if="!isStaff" class="state-panel">
+      <EmptyState
+        title="Staff only"
+        :description="
+          isSignedIn
+            ? 'This account is not an admin. Ask an owner to grant admin access.'
+            : 'Sign in with a staff account to open the admin console.'
+        "
+      >
+        <NuxtLink v-if="!isSignedIn" to="/settings" class="btn btn--primary btn--sm">
+          Sign in
+        </NuxtLink>
+        <NuxtLink v-else to="/gallery" class="btn btn--sm">Back to the gallery</NuxtLink>
+      </EmptyState>
+    </section>
+
     <!-- One failed query makes every figure lie, so report it once and retry -->
-    <section v-if="failed" class="state-panel" aria-live="polite">
+    <section v-else-if="failed" class="state-panel" aria-live="polite">
       <EmptyState
         tone="error"
         title="The overview did not answer"
@@ -118,7 +135,7 @@
                 </span>
               </div>
               <button
-                v-if="signedIn"
+                v-if="isStaff"
                 type="button"
                 class="btn btn--sm btn--ghost member__edit"
                 :aria-label="`Edit member ${member.username}`"
@@ -131,7 +148,7 @@
           </ul>
           <p v-else class="card__note">No member profiles exist yet.</p>
 
-          <p v-if="!signedIn" class="card__note">
+          <p v-if="!isSignedIn" class="card__note">
             <NuxtLink to="/settings" class="section-link">Sign in</NuxtLink>
             to edit member roles and admin access.
           </p>
@@ -248,7 +265,7 @@
                   v-if="job.status === 'failed'"
                   type="button"
                   class="btn btn--sm btn--ghost"
-                  :disabled="!signedIn || backupBusy"
+                  :disabled="!isStaff || backupBusy"
                   :aria-label="`Re-queue backup job ${job.id}`"
                   @click="requeueJobs([job.id])"
                 >
@@ -261,14 +278,14 @@
               <button
                 type="button"
                 class="btn btn--sm btn--primary"
-                :disabled="!signedIn || backupBusy"
+                :disabled="!isStaff || backupBusy"
                 @click="requeueJobs()"
               >
                 <RotateCcw :size="14" />
                 Re-queue failed jobs
               </button>
             </div>
-            <p v-if="!signedIn" class="card__note">
+            <p v-if="!isSignedIn" class="card__note">
               <NuxtLink to="/settings" class="section-link">Sign in</NuxtLink>
               to re-queue failed jobs.
             </p>
@@ -375,21 +392,18 @@ import {
 } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
-import {
-  queryKeys,
-  useAdminOverviewQuery,
-  useSessionQuery,
-} from '~/services/api/queries'
+import { queryKeys, useAdminOverviewQuery } from '~/services/api/queries'
+import { useAuth } from '~/composables/useAuth'
 import type { AdminMember } from '~/services/api/types'
 import { cutNo, formatBytes, shortDate } from '~/utils/catalog'
 import AppModal from '~/components/ui/AppModal.vue'
 
 const queryClient = useQueryClient()
-const { data, isError: failed, refetch } = useAdminOverviewQuery()
+const { user: sessionUser, isSignedIn, isStaff } = useAuth()
+const signedIn = isSignedIn
+// The overview is staff-only; non-staff visitors get the gate, not a 403.
+const { data, isError: failed, refetch } = useAdminOverviewQuery(isStaff)
 const overview = computed(() => data.value ?? null)
-const { data: sessionData } = useSessionQuery()
-const sessionUser = computed(() => sessionData.value ?? null)
-const signedIn = computed(() => Boolean(sessionUser.value))
 const ownDriveConnected = computed(() => {
   const username = sessionUser.value?.username
   if (!username || !overview.value) return false
@@ -421,9 +435,7 @@ const statItems = computed(() => {
 })
 
 const driveLabel = (drive: AdminMember['drive']) => {
-  if (drive.status === 'connected') {
-    return drive.googleEmail ? `Connected · ${drive.googleEmail}` : 'Connected'
-  }
+  if (drive.status === 'connected') return 'Connected'
   if (drive.status === 'reauth_required') return 'Reconnect required'
   if (drive.status === 'disconnected') return 'Disconnected'
   return 'Not connected'
@@ -459,6 +471,7 @@ const memberSaving = ref(false)
 const memberError = ref('')
 
 const openMemberEdit = (member: AdminMember) => {
+  if (!isStaff.value) return
   memberEditing.value = member
   memberName.value = member.name
   memberRole.value = member.role
@@ -472,7 +485,7 @@ const closeMemberEdit = () => {
 }
 const saveMember = async () => {
   const target = memberEditing.value
-  if (!target || !memberName.value.trim() || memberSaving.value) return
+  if (!isStaff.value || !target || !memberName.value.trim() || memberSaving.value) return
   memberSaving.value = true
   memberError.value = ''
   try {
@@ -496,7 +509,7 @@ const backupNotice = ref('')
 const backupError = ref('')
 
 const requeueJobs = async (ids?: number[]) => {
-  if (!signedIn.value || backupBusy.value) return
+  if (!isStaff.value || backupBusy.value) return
   backupBusy.value = true
   backupNotice.value = ''
   backupError.value = ''
@@ -515,7 +528,7 @@ const requeueJobs = async (ids?: number[]) => {
 const syncing = ref(false)
 const syncNotice = ref('')
 const syncError = ref('')
-const canSync = computed(() => signedIn.value && ownDriveConnected.value)
+const canSync = computed(() => isStaff.value && ownDriveConnected.value)
 
 const runDriveSync = async () => {
   if (!canSync.value || syncing.value) return

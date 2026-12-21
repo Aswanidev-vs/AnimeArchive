@@ -16,7 +16,6 @@ class GoogleStatusSerializer(serializers.Serializer):
 
     connected = serializers.BooleanField()
     google_account_id = serializers.CharField(allow_null=True)
-    google_email = serializers.CharField(allow_blank=True)
     status = serializers.CharField()
     reauth_required = serializers.BooleanField()
     has_refresh_token = serializers.BooleanField()
@@ -27,7 +26,6 @@ class StorageQuotaSerializer(serializers.Serializer):
 
     connection_id = serializers.IntegerField()
     google_account_id = serializers.CharField()
-    google_email = serializers.CharField()
     limit = serializers.IntegerField(allow_null=True)
     usage = serializers.IntegerField()
     usageInDrive = serializers.IntegerField()
@@ -41,12 +39,12 @@ class ScreenshotSerializer(serializers.ModelSerializer):
     Read-only: rows are created by the upload service, never written through
     this serializer. The ``source_*`` / ``uploader_*`` fields are flattened
     onto the screenshot so the front end does not need to dereference the
-    connection or the uploading user itself.
+    connection or the uploading user itself. Google account emails are
+    deliberately never serialized.
     """
 
     source_connection_id = serializers.SerializerMethodField()
     source_google_account_id = serializers.SerializerMethodField()
-    source_google_email = serializers.SerializerMethodField()
     uploader_id = serializers.SerializerMethodField()
     uploader_username = serializers.SerializerMethodField()
 
@@ -68,7 +66,6 @@ class ScreenshotSerializer(serializers.ModelSerializer):
             'status',
             'source_connection_id',
             'source_google_account_id',
-            'source_google_email',
             'uploader_id',
             'uploader_username',
         ]
@@ -98,10 +95,6 @@ class ScreenshotSerializer(serializers.ModelSerializer):
     def get_source_google_account_id(self, obj):
         connection = getattr(obj, 'connection', None)
         return connection.google_account_id if connection is not None else None
-
-    def get_source_google_email(self, obj):
-        connection = getattr(obj, 'connection', None)
-        return connection.google_email if connection is not None else None
 
     def get_uploader_id(self, obj):
         uploader_id = getattr(obj, 'uploaded_by_id', None)

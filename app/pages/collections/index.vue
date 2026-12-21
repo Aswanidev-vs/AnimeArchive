@@ -6,7 +6,7 @@
       :description="`${collections.length} shelves of cuts`"
     >
       <template #actions>
-        <button type="button" class="btn btn--primary" @click="openCreate">
+        <button v-if="signedIn" type="button" class="btn btn--primary" @click="openCreate">
           <Plus :size="16" />
           New collection
         </button>
@@ -33,7 +33,7 @@
     <div v-else-if="collections.length" class="grid-shell">
       <div class="col-grid">
         <CollectionCard v-for="c in collections" :key="c.id" :collection="c">
-          <template #actions>
+          <template v-if="signedIn" #actions>
             <button class="btn btn--sm btn--ghost" @click="startEdit(c)">
               <Pencil :size="14" />
               Edit
@@ -51,7 +51,7 @@
         title="No shelves yet"
         description="Group cuts by mood, arc or rewatch — a collection is just a named shelf."
       >
-        <button type="button" class="btn btn--primary btn--sm" @click="openCreate">
+        <button v-if="signedIn" type="button" class="btn btn--primary btn--sm" @click="openCreate">
           <Plus :size="14" />
           New collection
         </button>
@@ -215,6 +215,7 @@ const resetCreate = () => {
   createError.value = ''
 }
 const openCreate = () => {
+  if (!signedIn.value) return
   resetCreate()
   showCreate.value = true
 }
@@ -224,7 +225,7 @@ const closeCreate = () => {
   resetCreate()
 }
 const create = async () => {
-  if (!newName.value.trim() || creating.value) return
+  if (!signedIn.value || !newName.value.trim() || creating.value) return
   creating.value = true
   createError.value = ''
   try {
@@ -254,6 +255,7 @@ const resetEdit = () => {
   editError.value = ''
 }
 const startEdit = (c: Collection) => {
+  if (!signedIn.value) return
   editName.value = c.name
   editDesc.value = c.description ?? ''
   editVisibility.value = c.visibility ?? 'shared'
@@ -268,7 +270,7 @@ const closeEdit = () => {
   resetEdit()
 }
 const saveEdit = async () => {
-  if (!editing.value || !editName.value.trim() || saving.value) return
+  if (!signedIn.value || !editing.value || !editName.value.trim() || saving.value) return
   saving.value = true
   editError.value = ''
   try {
@@ -293,10 +295,11 @@ const saveEdit = async () => {
   }
 }
 const askDelete = (c: Collection) => {
+  if (!signedIn.value) return
   deleteTarget.value = c
 }
 const confirmDelete = async () => {
-  if (!deleteTarget.value) return
+  if (!signedIn.value || !deleteTarget.value) return
   await api.deleteCollection(deleteTarget.value.id)
   await invalidateCollectionData(queryClient)
   deleteTarget.value = null

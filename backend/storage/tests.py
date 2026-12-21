@@ -17,6 +17,7 @@ class StorageInfoTests(APITestCase):
     def setUp(self):
         self.client = APIClient()
         self.owner = User.objects.create_user(username='haruki')
+        self.client.force_authenticate(user=self.owner)
         self.anime = Anime.objects.create(title='Shadows of Edo')
         self.account = StorageAccount.objects.create(
             owner=self.owner, provider=StorageAccount.LOCAL,
@@ -134,11 +135,13 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(info['totalBytes'], 2 * quota)
         self.assertEqual(info['usedBytes'], 3000)
         volumes = {v['name']: v for v in info['volumes']}
-        self.assertEqual(set(volumes), {'haruki-drive@example.com', 'miyu-drive@example.com'})
-        self.assertEqual(volumes['haruki-drive@example.com']['usedBytes'], 1000)
-        self.assertEqual(volumes['haruki-drive@example.com']['totalBytes'], quota)
-        self.assertEqual(volumes['miyu-drive@example.com']['usedBytes'], 2000)
-        self.assertEqual(volumes['miyu-drive@example.com']['totalBytes'], quota)
+        # Labels are member names, never Google account emails.
+        self.assertEqual(set(volumes), {"haruki's Drive", "miyu's Drive"})
+        self.assertEqual(volumes["haruki's Drive"]['usedBytes'], 1000)
+        self.assertEqual(volumes["haruki's Drive"]['totalBytes'], quota)
+        self.assertEqual(volumes["miyu's Drive"]['usedBytes'], 2000)
+        self.assertEqual(volumes["miyu's Drive"]['totalBytes'], quota)
+        self.assertNotIn('example.com', res.content.decode())
 
     def test_storage_info_falls_back_to_saved_account_quota(self):
         haruki_conn = GoogleDriveConnection.objects.create(
@@ -237,7 +240,7 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(
             info['volumes'],
             [{
-                'name': 'haruki-drive@example.com',
+                'name': "haruki's Drive",
                 'usedBytes': 1000,
                 'totalBytes': quota,
             }],
@@ -265,3 +268,7 @@ class StorageInfoTests(APITestCase):
         self.assertEqual(info['totalBytes'], 0)
         self.assertEqual(info['usedBytes'], 0)
         self.assertEqual(info['volumes'], [])
+
+    def test_storage_info_requires_sign_in(self):
+        res = APIClient().get('/api/storage/')
+        self.assertIn(res.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))

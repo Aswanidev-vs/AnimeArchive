@@ -2,7 +2,7 @@
   <div class="anime-page">
     <PageHeader kicker="Index / Anime" title="Anime library" :description="`${list.length} series boards`">
       <template #actions>
-        <button type="button" class="btn btn--primary btn--sm" @click="openCreate">
+        <button v-if="isSignedIn" type="button" class="btn btn--primary btn--sm" @click="openCreate">
           <Plus :size="16" />
           New series
         </button>
@@ -75,7 +75,7 @@
         title="No series boards yet"
         description="Upload a screenshot and its series board is created for you."
       >
-        <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
       </EmptyState>
     </div>
 
@@ -142,9 +142,11 @@ import AppModal from '~/components/ui/AppModal.vue'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
+import { useAuth } from '~/composables/useAuth'
 
 const router = useRouter()
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const { data: animeData, isPending: animePending, isError: animeFailed, refetch } = useAnimeQuery()
 const list = computed(() => animeData.value ?? [])
 const q = ref('')
@@ -167,6 +169,7 @@ const resetCreate = () => {
   createError.value = ''
 }
 const openCreate = () => {
+  if (!isSignedIn.value) return
   resetCreate()
   showCreate.value = true
 }
@@ -176,7 +179,7 @@ const closeCreate = () => {
   resetCreate()
 }
 const createSeries = async () => {
-  if (!newTitle.value.trim() || creating.value) return
+  if (!isSignedIn.value || !newTitle.value.trim() || creating.value) return
   creating.value = true
   createError.value = ''
   try {

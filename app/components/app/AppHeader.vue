@@ -15,9 +15,13 @@
 
     <div class="appheader__right">
       <ThemeSwitcher />
-      <NuxtLink to="/upload" class="btn btn--primary btn--sm">
+      <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">
         <Plus :size="15" />
         Upload
+      </NuxtLink>
+      <NuxtLink v-else to="/settings" class="btn btn--sm">
+        <LogIn :size="15" />
+        Sign in
       </NuxtLink>
       <div class="avatars" aria-label="Collaborators">
         <span class="avatar" title="Haruki">H</span>
@@ -28,7 +32,10 @@
 </template>
 
 <script setup lang="ts">
-import { Search, Plus } from '@lucide/vue'
+import { Search, Plus, LogIn } from '@lucide/vue'
+import { useAuth } from '~/composables/useAuth'
+
+const { isSignedIn } = useAuth()
 
 const openSearch = () => {
   window.dispatchEvent(new CustomEvent('aa:open-search'))

@@ -18,7 +18,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from archive.media_access import build_media_path, verify_media_access
-from archive.models import Collection, CollectionImage, Image
+from archive.models import Anime, Collection, CollectionImage, Image
 from archive.tests import ArchiveBase, make_png
 from config.security import PLACEHOLDER_SECRET_KEYS, require_secret_key
 from gdrive import services as drive_services
@@ -254,7 +254,7 @@ class SignedMediaAccessTests(ArchiveBase):
 class AnonymousWriteGuardTests(ArchiveBase):
     def test_cross_origin_anonymous_form_mutations_are_rejected(self):
         before = Image.objects.get(pk=self.img_rain.pk).favourite
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/',
             HTTP_ORIGIN='https://evil.example',
         )
@@ -262,7 +262,7 @@ class AnonymousWriteGuardTests(ArchiveBase):
         self.assertEqual(res.json()['code'], 'CSRF_FAILED')
         self.assertEqual(Image.objects.get(pk=self.img_rain.pk).favourite, before)
 
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/collections/{self.cinematic.pk}/add_image/',
             {'imageId': str(self.img_shrine.pk)},
             format='multipart',
@@ -277,14 +277,14 @@ class AnonymousWriteGuardTests(ArchiveBase):
 
         # Simple urlencoded form and JSON requests from an untrusted origin are
         # rejected the same way.
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/collections/{self.cinematic.pk}/add_image/',
             'imageId=' + str(self.img_shrine.pk),
             content_type='application/x-www-form-urlencoded',
             HTTP_ORIGIN='https://evil.example',
         )
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, res.content)
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/collections/{self.cinematic.pk}/add_image/',
             {'imageId': str(self.img_shrine.pk)},
             format='json',
@@ -298,13 +298,13 @@ class AnonymousWriteGuardTests(ArchiveBase):
         )
 
     def test_null_origin_and_untrusted_referer_are_rejected(self):
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/',
             HTTP_ORIGIN='null',
         )
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
 
-        res = self.client.post(
+        res = self.anon_client.post(
             f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/',
             HTTP_REFERER='https://evil.example/page',
         )
@@ -314,39 +314,61 @@ class AnonymousWriteGuardTests(ArchiveBase):
         url = f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/'
         # Django's real csrftoken is 64 chars; shorter values get rotated.
         token = 'c' * 64
-        self.client.cookies['csrftoken'] = token
-        res = self.client.post(url)
+        self.anon_client.cookies['csrftoken'] = token
+        res = self.anon_client.post(url)
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-        res = self.client.post(url, HTTP_X_CSRFTOKEN='wrong')
+        self.assertEqual(res.json()['code'], 'CSRF_FAILED')
+        res = self.anon_client.post(url, HTTP_X_CSRFTOKEN='wrong')
         self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-        res = self.client.post(url, HTTP_X_CSRFTOKEN=token)
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['code'], 'CSRF_FAILED')
+        # Even a correctly echoed token only clears the CSRF layer: anonymous
+        # writes still need a signed-in member.
+        res = self.anon_client.post(url, HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertNotEqual(res.json().get('code'), 'CSRF_FAILED')
 
-    def test_trusted_and_non_browser_mutations_still_work(self):
+    def test_anonymous_mutations_are_rejected_while_members_can_write(self):
         url = f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/'
-        res = self.client.post(url, HTTP_ORIGIN='http://localhost:3000')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        res = self.client.post(url, HTTP_ORIGIN='http://testserver')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        res = self.client.post(url)
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        # JSON from a trusted origin and a simple urlencoded form from one both pass.
-        res = self.client.post(url, {}, format='json', HTTP_ORIGIN='http://localhost:3000')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        res = self.client.post(
-            url,
-            '',
-            content_type='application/x-www-form-urlencoded',
+        before = Image.objects.get(pk=self.img_rain.pk).favourite
+        for headers in (
+            {'HTTP_ORIGIN': 'http://localhost:3000'},
+            {'HTTP_ORIGIN': 'http://testserver'},
+            {},
+        ):
+            res = self.anon_client.post(url, **headers)
+            self.assertIn(
+                res.status_code,
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+                (headers, res.content),
+            )
+            res = self.anon_client.post(url, {}, format='json', **headers)
+            self.assertIn(res.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertEqual(Image.objects.get(pk=self.img_rain.pk).favourite, before)
+
+        upload = self.anon_client.post(
+            '/api/screenshots/',
+            {
+                'original': make_png(),
+                'animeId': str(self.edo.pk),
+                'title': 'Anon Upload Attempt',
+            },
+            format='multipart',
             HTTP_ORIGIN='http://localhost:3000',
         )
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertIn(upload.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+        self.assertFalse(Image.objects.filter(title='Anon Upload Attempt').exists())
 
+        # A signed-in member (session-authenticated above, token-authenticated
+        # in api_access tests) can still mutate and upload.
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.post(url, HTTP_ORIGIN='http://localhost:3000')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
         upload = self.client.post(
             '/api/screenshots/',
             {
                 'original': make_png(),
                 'animeId': str(self.edo.pk),
-                'title': 'Trusted Origin Frame',
+                'title': 'Member Upload',
             },
             format='multipart',
             HTTP_ORIGIN='http://localhost:3000',
@@ -381,19 +403,26 @@ class AnonymousWriteAttributionTests(ArchiveBase):
             is_connected=True,
         )
 
-    def test_anonymous_upload_never_touches_the_owner_drive(self):
+    def test_anonymous_upload_is_rejected_and_never_touches_the_owner_drive(self):
         self._connect_owner_drive()
         with mock.patch('gdrive.services.upload_screenshot') as upload_screenshot:
-            res = self.upload_frame(animeId=None, seriesName='Anon Show', episodeNumber=1)
+            res = self.anon_client.post(
+                '/api/screenshots/',
+                {
+                    'original': make_png(),
+                    'animeId': str(self.edo.pk),
+                    'title': 'Anon Frame',
+                },
+                format='multipart',
+            )
 
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        upload_screenshot.assert_not_called()
-        image = Image.objects.get(pk=res.json()['id'])
-        self.assertIsNone(image.uploaded_by_id)
-        providers = set(
-            image.locations.values_list('storage_account__provider', flat=True)
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
         )
-        self.assertEqual(providers, {'local'})
+        upload_screenshot.assert_not_called()
+        self.assertFalse(Image.objects.filter(title='Anon Frame').exists())
 
     def test_request_user_normalisation_never_passes_anonymous_users(self):
         from types import SimpleNamespace
@@ -408,23 +437,24 @@ class AnonymousWriteAttributionTests(ArchiveBase):
             _authenticated_user(SimpleNamespace(user=self.owner)), self.owner
         )
 
-    def test_anonymous_collection_cover_stays_local_and_ownerless(self):
+    def test_anonymous_collection_cover_is_rejected(self):
         self._connect_owner_drive()
         with mock.patch('gdrive.services.upload_screenshot') as upload_screenshot:
-            res = self.client.post(
+            res = self.anon_client.post(
                 '/api/collections/',
                 {'name': 'Anon Vault', 'cover': make_png('cover.png')},
                 format='multipart',
             )
 
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
         upload_screenshot.assert_not_called()
-        collection = Collection.objects.get(pk=res.json()['id'])
-        self.assertIsNone(collection.owner_id)
-        self.assertTrue(collection.cover_file)
-        self.assertEqual(collection.cover_drive_file_id, '')
+        self.assertFalse(Collection.objects.filter(name='Anon Vault').exists())
 
-    def test_anonymous_import_leaves_collections_ownerless(self):
+    def test_anonymous_import_is_rejected(self):
         self._connect_owner_drive()
         payload = {
             'anime': [],
@@ -433,9 +463,13 @@ class AnonymousWriteAttributionTests(ArchiveBase):
             'collections': [{'name': 'Anon Shelf', 'description': ''}],
             'images': [],
         }
-        res = self.client.post('/api/import/', payload, format='json')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        self.assertIsNone(Collection.objects.get(name='Anon Shelf').owner_id)
+        res = self.anon_client.post('/api/import/', payload, format='json')
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
+        self.assertFalse(Collection.objects.filter(name='Anon Shelf').exists())
 
     def test_authenticated_upload_uses_only_the_requesters_drive(self):
         owner_connection = self._connect_owner_drive()
@@ -466,3 +500,115 @@ class AnonymousWriteAttributionTests(ArchiveBase):
         self.assertNotEqual(uploaded[0][0], owner_connection.pk)
         image = Image.objects.get(pk=res.json()['id'])
         self.assertEqual(image.uploaded_by_id, self.collab.pk)
+
+
+class PublicReadOnlyAccessTests(ArchiveBase):
+    """The public site is read-only; curation needs a member, admin needs staff."""
+
+    def test_anonymous_reads_stay_public(self):
+        for path in (
+            '/api/screenshots/',
+            '/api/anime/',
+            '/api/collections/',
+            '/api/tags/',
+            '/api/search/?q=rain',
+        ):
+            res = self.anon_client.get(path)
+            self.assertEqual(res.status_code, status.HTTP_200_OK, (path, res.content))
+
+    def test_anonymous_writes_are_rejected_across_the_api(self):
+        writes = (
+            ('post', f'/api/screenshots/{self.img_rain.pk}/toggle_favourite/', {}),
+            ('patch', f'/api/screenshots/{self.img_rain.pk}/', {'title': 'x'}),
+            ('delete', f'/api/screenshots/{self.img_rain.pk}/', None),
+            ('post', '/api/screenshots/bulk_delete/', {'imageIds': [str(self.img_rain.pk)]}),
+            ('post', '/api/screenshots/bulk_favourite/', {'imageIds': [str(self.img_rain.pk)], 'favourite': False}),
+            ('post', '/api/screenshots/bulk_tag/', {'imageIds': [str(self.img_rain.pk)], 'tags': ['x']}),
+            ('post', '/api/screenshots/wipe/', {'confirm': 'DELETE ALL CUTS'}),
+            ('post', '/api/anime/', {'title': 'Rogue Series'}),
+            ('patch', f'/api/anime/{self.edo.pk}/', {'title': 'Hijacked'}),
+            ('delete', f'/api/anime/{self.edo.pk}/', None),
+            ('post', '/api/episodes/', {'animeId': str(self.edo.pk), 'number': 99}),
+            ('patch', f'/api/episodes/{self.edo_eps[0].pk}/', {'title': 'Hijacked'}),
+            ('delete', f'/api/episodes/{self.edo_eps[0].pk}/', None),
+            ('post', '/api/collections/', {'name': 'Rogue Shelf'}),
+            ('patch', f'/api/collections/{self.cinematic.pk}/', {'name': 'Hijacked'}),
+            ('delete', f'/api/collections/{self.cinematic.pk}/', None),
+            ('post', f'/api/collections/{self.cinematic.pk}/add_image/', {'imageId': str(self.img_shrine.pk)}),
+            ('post', f'/api/collections/{self.cinematic.pk}/remove_image/', {'imageId': str(self.img_rain.pk)}),
+            ('post', '/api/import/', {'anime': [], 'episodes': [], 'tags': [], 'collections': [], 'images': []}),
+            ('get', '/api/export/', None),
+            ('get', '/api/storage/', None),
+            ('get', '/api/admin/overview/', None),
+            ('get', '/api/admin/members/', None),
+            ('post', '/api/admin/backups/requeue/', {}),
+            ('post', '/api/admin/drive/sync/', {}),
+        )
+        for method, path, body in writes:
+            if method == 'get':
+                res = self.anon_client.get(path)
+            elif body is None:
+                res = getattr(self.anon_client, method)(path)
+            else:
+                res = getattr(self.anon_client, method)(path, body, format='json')
+            self.assertIn(
+                res.status_code,
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+                (method, path, res.status_code, res.content),
+            )
+        self.assertEqual(Image.objects.get(pk=self.img_rain.pk).title, 'Rain on Stone')
+        self.assertEqual(Anime.objects.get(pk=self.edo.pk).title, 'Shadows of Edo')
+        self.assertEqual(Collection.objects.get(pk=self.cinematic.pk).name, 'Favourite Cinematic Cuts')
+        self.assertTrue(Image.objects.filter(pk=self.img_rain.pk).exists())
+
+    def test_non_staff_member_cannot_reach_admin_console_or_wipe(self):
+        self.client.force_authenticate(user=self.collab)
+        for method, path in (
+            ('get', '/api/admin/overview/'),
+            ('get', '/api/admin/members/'),
+            ('post', '/api/admin/backups/requeue/'),
+            ('post', '/api/admin/drive/sync/'),
+        ):
+            if method == 'get':
+                res = self.client.get(path)
+            else:
+                res = self.client.post(path, {}, format='json')
+            self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, (path, res.content))
+        res = self.client.post(
+            '/api/screenshots/wipe/', {'confirm': 'DELETE ALL CUTS'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, res.content)
+        self.assertEqual(Image.objects.count(), 4)
+
+    def test_member_curation_still_works(self):
+        self.client.force_authenticate(user=self.collab)
+        res = self.client.post(
+            '/api/screenshots/bulk_favourite/',
+            {'imageIds': [str(self.img_rain.pk)], 'favourite': False},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertFalse(Image.objects.get(pk=self.img_rain.pk).favourite)
+        res = self.client.post('/api/anime/', {'title': 'Member Series'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertTrue(Anime.objects.filter(title='Member Series').exists())
+
+    def test_public_responses_never_carry_google_emails(self):
+        from gdrive.models import GoogleDriveConnection
+
+        GoogleDriveConnection.objects.create(
+            user=self.owner,
+            google_account_id='g-owner-mail',
+            google_email='owner-secret@example.com',
+            is_connected=True,
+        )
+        for path in ('/api/screenshots/', '/api/anime/', '/api/collections/',
+                     '/api/tags/', '/api/search/?q=rain'):
+            res = self.anon_client.get(path)
+            self.assertNotIn('owner-secret@example.com', res.content.decode())
+        # Storage is member-only and also email-free.
+        self.client.force_authenticate(user=self.owner)
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertNotIn('owner-secret@example.com', res.content.decode())
+        self.assertIn("Haruki's Drive", res.content.decode())

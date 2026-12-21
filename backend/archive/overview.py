@@ -1,17 +1,19 @@
-"""Read-only Admin overview for the in-app `/admin` page.
+"""Admin overview for the in-app `/admin` page.
 
 Django admin stays the write back-office for low-level model edits (see
 docs/DECISIONS.md); this endpoint summarises what the archive already knows
-and feeds the in-app admin console. It follows the API's open-by-default
-posture, so it must never expose secrets: no Drive tokens, OAuth verifiers,
-sync page tokens or signing keys.
+and feeds the in-app admin console. It is staff-only, and it still never
+exposes secrets or email addresses: no Drive tokens, OAuth verifiers, sync
+page tokens, signing keys or Google account emails.
 """
 
 from django.db.models import Count
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from archive.labels import account_label, member_label
 from archive.models import Anime, Collection, Episode, Image, Profile
+from archive.permissions import STAFF_PERMISSIONS
 from archive.serializers import ImageSerializer
 from archive.views import _authenticated_user, image_queryset, storage_summary
 from gdrive import services as gdrive_services
@@ -37,7 +39,6 @@ def _drive_state(user):
         'status': status,
         'connected': bool(connection and connection.is_connected),
         'reauthRequired': bool(connection and connection.reauth_required),
-        'googleEmail': connection.google_email if connection else '',
         'lastSyncedAt': connection.last_synced_at if connection else None,
     }
 
@@ -62,7 +63,8 @@ def member_rows():
 def sync_row(record):
     connection = record.connection
     return {
-        'connection': connection.google_email or connection.user.username,
+        # Display name, never the Google account email.
+        'connection': member_label(connection.user),
         'syncType': record.sync_type,
         'status': record.status,
         'startedAt': record.started_at,
@@ -75,7 +77,9 @@ def sync_row(record):
 
 def recent_drive_syncs(limit=CONSOLE_ROW_LIMIT):
     records = (
-        DriveSyncRecord.objects.select_related('connection', 'connection__user')
+        DriveSyncRecord.objects.select_related(
+            'connection', 'connection__user', 'connection__user__profile'
+        )
         .order_by('-started_at', '-pk')[:limit]
     )
     return [sync_row(record) for record in records]
@@ -86,7 +90,7 @@ def backup_job_row(job):
         'id': job.pk,
         'imageId': str(job.image_id),
         'imageTitle': job.image.title,
-        'destination': job.destination_account.account_label,
+        'destination': account_label(job.destination_account),
         'status': job.status,
         'attempts': job.attempts,
         'lastError': (job.last_error or '')[:BACKUP_ERROR_MAX_LENGTH],
@@ -104,7 +108,10 @@ def _backup_summary():
     if not total:
         return None
     jobs = (
-        BackupJob.objects.select_related('image', 'destination_account')
+        BackupJob.objects.select_related(
+            'image', 'destination_account', 'destination_account__owner',
+            'destination_account__owner__profile',
+        )
         .order_by('-created_at', '-pk')[:CONSOLE_ROW_LIMIT]
     )
     rows = [backup_job_row(job) for job in jobs]
@@ -120,7 +127,9 @@ def _backup_summary():
 
 
 class AdminOverviewView(APIView):
-    """`GET /api/admin/overview/` — read-only summary for the in-app admin page."""
+    """`GET /api/admin/overview/` — staff-only summary for the in-app admin page."""
+
+    permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
         recent = image_queryset()[:RECENT_UPLOAD_LIMIT]

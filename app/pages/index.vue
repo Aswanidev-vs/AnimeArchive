@@ -6,9 +6,12 @@
       :description="`${stats.total} cuts across ${stats.anime} series, kept by Haruki and Miyu`"
     >
       <template #actions>
-        <NuxtLink to="/upload" class="btn btn--primary">
+        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary">
           <Upload :size="16" />
           Upload screenshots
+        </NuxtLink>
+        <NuxtLink v-else to="/settings" class="btn btn--primary">
+          Sign in to curate
         </NuxtLink>
       </template>
     </PageHeader>
@@ -120,6 +123,7 @@
         mode="masonry"
         :selected="emptySelection"
         :selectable="false"
+        :editable="isSignedIn"
         @open="openViewer"
         @toggle-favourite="handleFav"
       />
@@ -179,8 +183,10 @@ import type { Screenshot, Collection } from '~/services/api/types'
 import { cutNo, episodeNo } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
+import { useAuth } from '~/composables/useAuth'
 
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const {
   data: screenshotsData,
   isPending: screenshotsPending,
@@ -238,6 +244,7 @@ const openViewer = (id: string) => {
   viewerOpen.value = true
 }
 const handleFav = async (id: string) => {
+  if (!isSignedIn.value) return
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }

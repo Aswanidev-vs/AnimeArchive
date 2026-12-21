@@ -6,6 +6,7 @@
       description="Add screenshots to the archive. Metadata is indexed as you go."
     />
 
+    <template v-if="isSignedIn">
     <!-- Uploads run in a pool, so the button label alone cannot carry progress. -->
     <p class="sr-only" role="status" aria-live="polite">{{ uploadAnnouncement }}</p>
 
@@ -172,20 +173,45 @@
         </div>
       </div>
 
-      <div v-if="queue.length > 1" class="up-strip" role="group" aria-label="Queued cuts">
-        <button
+      <div v-if="queue.length" class="up-strip" role="group" aria-label="Queued cuts">
+        <div
           v-for="item in queue"
           :key="item.id"
-          type="button"
-          class="up-thumb"
-          :class="{ 'is-active': item.id === activeId, [`is-${item.status}`]: true }"
-          :aria-pressed="item.id === activeId"
-          :aria-label="`Edit ${item.file.name}`"
-          @click="activeId = item.id"
+          class="up-slot"
+          :class="{
+            'is-active': item.id === activeId,
+            'is-dragging': item.id === draggingQueueId,
+            'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
+          }"
+          draggable="true"
+          title="Drag to reorder"
+          @dragstart="onQueueDragStart(item, $event)"
+          @dragover.prevent="onQueueDragOver(item)"
+          @drop.prevent="onQueueDrop(item)"
+          @dragend="onQueueDragEnd"
         >
-          <img :src="item.previewUrl" alt="" />
-          <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
-        </button>
+          <button
+            type="button"
+            class="up-thumb"
+            :class="{ [`is-${item.status}`]: true }"
+            :aria-pressed="item.id === activeId"
+            :aria-label="`Edit ${item.file.name}`"
+            @click="activeId = item.id"
+          >
+            <img :src="item.previewUrl" alt="" draggable="false" />
+            <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
+          </button>
+          <button
+            type="button"
+            class="up-thumb__remove"
+            :disabled="item.status === 'uploading'"
+            :aria-label="`Remove ${item.file.name} from queue`"
+            title="Remove from queue"
+            @click.stop="remove(item.id)"
+          >
+            <X :size="11" />
+          </button>
+        </div>
       </div>
 
       <template #actions>
@@ -207,14 +233,25 @@
         <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
       </template>
     </AppModal>
+    </template>
+
+    <EmptyState
+      v-else-if="!sessionPending"
+      title="Sign in to upload"
+      description="Uploading and editing need a member account. Anyone can browse the archive read-only."
+    >
+      <NuxtLink to="/settings" class="btn btn--primary btn--sm">Sign in</NuxtLink>
+    </EmptyState>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Upload, Check } from '@lucide/vue'
+import { Upload, Check, X } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
+import EmptyState from '~/components/gallery/EmptyState.vue'
+import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { MediaType, UploadItem } from '~/services/api/types'
@@ -228,6 +265,7 @@ const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
 ]
 
 const runtimeConfig = useRuntimeConfig()
+const { isSignedIn, isPending: sessionPending } = useAuth()
 const MAX_UPLOAD_SIZE_MB = Number(runtimeConfig.public.maxUploadSizeMb) || 50
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -455,6 +493,54 @@ const remove = (id: string) => {
   void nextTick(() => document.getElementById(titleFieldId(activeId.value))?.focus())
 }
 
+// --- Queue reordering ------------------------------------------------------
+// The strip is the upload order: drag a thumbnail onto another to move it,
+// and the x on each thumbnail drops that cut from the queue individually.
+const draggingQueueId = ref('')
+const dragOverQueueId = ref('')
+
+const reorderQueue = (sourceId: string, targetId: string) => {
+  const from = queue.value.findIndex((q) => q.id === sourceId)
+  const to = queue.value.findIndex((q) => q.id === targetId)
+  if (from < 0 || to < 0 || from === to) return
+  const next = [...queue.value]
+  const [moved] = next.splice(from, 1)
+  if (!moved) return
+  next.splice(to, 0, moved)
+  queue.value = next
+}
+
+const onQueueDragStart = (item: UploadItem, event: DragEvent) => {
+  if (item.status === 'uploading') {
+    event.preventDefault()
+    return
+  }
+  draggingQueueId.value = item.id
+  dragOverQueueId.value = item.id
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    // Firefox requires data to be set for a drag to start.
+    event.dataTransfer.setData('text/plain', item.id)
+  }
+}
+
+const onQueueDragOver = (item: UploadItem) => {
+  if (!draggingQueueId.value || draggingQueueId.value === item.id) return
+  dragOverQueueId.value = item.id
+  reorderQueue(draggingQueueId.value, item.id)
+}
+
+const onQueueDrop = (item: UploadItem) => {
+  if (!draggingQueueId.value || draggingQueueId.value === item.id) return
+  reorderQueue(draggingQueueId.value, item.id)
+  dragOverQueueId.value = item.id
+}
+
+const onQueueDragEnd = () => {
+  draggingQueueId.value = ''
+  dragOverQueueId.value = ''
+}
+
 const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
@@ -626,25 +712,46 @@ const startUpload = async () => {
   overflow-x: auto;
   padding-bottom: 4px;
 }
-.up-thumb {
+.up-slot {
   position: relative;
   width: 56px;
   height: 56px;
   flex: 0 0 auto;
+  border-radius: var(--r-2);
+  cursor: grab;
+  transition: opacity var(--dur-1) var(--ease);
+}
+.up-slot.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.up-slot.is-drop-target::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1px dashed var(--accent);
+  border-radius: calc(var(--r-2) + 2px);
+  pointer-events: none;
+}
+.up-thumb {
+  position: relative;
+  width: 100%;
+  height: 100%;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   background: var(--elevated);
   overflow: hidden;
-  cursor: pointer;
+  cursor: grab;
 }
 .up-thumb img {
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  pointer-events: none;
 }
-.up-thumb.is-active {
+.up-slot.is-active .up-thumb {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -653,7 +760,7 @@ const startUpload = async () => {
 }
 .up-thumb__check {
   position: absolute;
-  top: 2px;
+  bottom: 2px;
   right: 2px;
   display: grid;
   place-items: center;
@@ -662,6 +769,36 @@ const startUpload = async () => {
   border-radius: var(--r-pill);
   background: var(--positive);
   color: #06110a;
+}
+.up-thumb__remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.up-thumb__remove:hover:not(:disabled),
+.up-thumb__remove:focus-visible {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.up-thumb__remove:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 .queue__info {
   min-width: 0;
@@ -885,6 +1022,10 @@ const startUpload = async () => {
   .tag-capsule__x {
     width: 24px;
     height: 24px;
+  }
+  .up-thumb__remove {
+    width: 26px;
+    height: 26px;
   }
 }
 </style>

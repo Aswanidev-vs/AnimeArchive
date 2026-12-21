@@ -15,17 +15,20 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { Home, Images, Library, FolderKanban, Upload } from '@lucide/vue'
+import { useAuth } from '~/composables/useAuth'
 
 const route = useRoute()
-const nav = [
+const { isSignedIn } = useAuth()
+const nav = computed(() => [
   { to: '/', label: 'Home', icon: Home },
   { to: '/gallery', label: 'Gallery', icon: Images },
   { to: '/anime', label: 'Anime', icon: Library },
   { to: '/collections', label: 'Collections', icon: FolderKanban },
-  { to: '/upload', label: 'Upload', icon: Upload },
-]
+  ...(isSignedIn.value ? [{ to: '/upload', label: 'Upload', icon: Upload }] : []),
+])
 const isActive = (to: string) =>
   to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/')
 </script>

@@ -7,17 +7,16 @@ Drive sync trigger) require a signed-in staff member.
 
 from django.contrib.auth.models import User
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from archive.models import Profile
 from archive.overview import member_row, sync_row
+from archive.permissions import STAFF_PERMISSIONS
 from gdrive import services as gdrive_services
 from gdrive.exceptions import GoogleNotConnected, GoogleReauthRequired
 from storage.models import BackupJob
 
-STAFF_PERMISSIONS = [IsAuthenticated, IsAdminUser]
 NAME_MAX_LENGTH = User._meta.get_field('first_name').max_length
 
 

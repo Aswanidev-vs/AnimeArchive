@@ -467,7 +467,9 @@ for cut in res.json():
             <div class="callout">
               <p class="callout__title">Lock the whole API</p>
               <p>
-                Set <code>API_REQUIRE_AUTH=true</code> on the API service to require authentication on
+                Reads are public by default and writes require sign-in; admin console, storage,
+                export/import and wipe require a staff account. Set
+                <code>API_REQUIRE_AUTH=true</code> on the API service to require authentication on
                 every archive endpoint, not only token management and MCP.
               </p>
             </div>
@@ -525,12 +527,12 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--post">POST</span></td>
                   <td><code>/api/screenshots/</code></td>
-                  <td>Upload a cut as multipart (<code>original</code> file plus <code>seriesName</code>, <code>mediaType</code>, <code>season</code>, <code>episodeNumber</code>, <code>title</code>, <code>tags</code>, <code>characters</code>, <code>notes</code>, <code>timecode</code>).</td>
+                  <td>Upload a cut as multipart (<code>original</code> file plus <code>seriesName</code>, <code>mediaType</code>, <code>season</code>, <code>episodeNumber</code>, <code>title</code>, <code>tags</code>, <code>characters</code>, <code>notes</code>, <code>timecode</code>). Requires a signed-in member.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--patch">PATCH</span> <span class="method method--delete">DELETE</span></td>
                   <td><code>/api/screenshots/&lt;id&gt;/</code></td>
-                  <td>Read, edit metadata, or delete a cut. PATCH accepts <code>title</code>, <code>sceneTitle</code>, <code>characters</code>, <code>tags</code>, <code>notes</code>, <code>description</code>, <code>timecode</code>, <code>favourite</code>, or <code>seriesName</code> + <code>mediaType</code> + <code>season</code> + <code>episodeNumber</code> to move it.</td>
+                  <td>Read, edit metadata, or delete a cut (writes require a signed-in member). PATCH accepts <code>title</code>, <code>sceneTitle</code>, <code>characters</code>, <code>tags</code>, <code>notes</code>, <code>description</code>, <code>timecode</code>, <code>favourite</code>, or <code>seriesName</code> + <code>mediaType</code> + <code>season</code> + <code>episodeNumber</code> to move it.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--post">POST</span></td>
@@ -540,7 +542,7 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--post">POST</span></td>
                   <td><code>/api/screenshots/bulk_delete/</code> · <code>/api/screenshots/wipe/</code></td>
-                  <td>Delete a list of cuts or wipe the archive (the latter requires the confirmation phrase).</td>
+                  <td>Delete a list of cuts or wipe the archive (the latter requires the confirmation phrase and a staff account).</td>
                 </tr>
                 <tr>
                   <td><span class="method method--post">POST</span></td>
@@ -578,12 +580,12 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span></td>
                   <td><code>/api/search/?q=</code> · <code>/api/storage/</code></td>
-                  <td>Search cuts, series and collections; read member Drive quota and archive usage.</td>
+                  <td>Search cuts, series and collections (public); read member Drive quota and archive usage (signed-in members; labels are member names, never emails).</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span></td>
                   <td><code>/api/admin/overview/</code></td>
-                  <td>Admin summary for the in-app <code>/admin</code> page: totals, storage headroom, per-member Drive state, recent uploads, recent Drive syncs and backup jobs when present.</td>
+                  <td>Staff-only summary for the in-app <code>/admin</code> page: totals, storage headroom, per-member Drive state, recent uploads, recent Drive syncs and backup jobs when present. Never includes tokens or emails.</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span> <span class="method method--patch">PATCH</span></td>
@@ -593,7 +595,7 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span></td>
                   <td><code>/api/export/</code> · <code>/api/import/</code></td>
-                  <td>Stream a metadata JSON export; import it back (multipart <code>file</code> or raw JSON, metadata-only and idempotent).</td>
+                  <td>Stream a metadata JSON export; import it back (multipart <code>file</code> or raw JSON, metadata-only and idempotent). Both require a signed-in member.</td>
                 </tr>
               </tbody>
             </table>
@@ -1046,8 +1048,10 @@ console.log(matches.results)</code></pre>
             <article class="security-item">
               <h3>Require auth everywhere</h3>
               <p>
-                Set <code>API_REQUIRE_AUTH=true</code> on the API service so every archive endpoint
-                requires a session or bearer token. Keep <code>/admin/</code> behind your private
+                Reads are public by default; every write requires a signed-in member or bearer token,
+                and admin/storage/export/import/wipe surfaces require staff. Set
+                <code>API_REQUIRE_AUTH=true</code> on the API service so anonymous reads also require a
+                session or bearer token. Keep <code>/admin/</code> behind your private
                 network or reverse proxy. Local media is only served through signed, expiring
                 <code>/media/&lt;path&gt;?exp=…&amp;sig=…</code> links with private cache headers.
               </p>

@@ -39,11 +39,13 @@ class AppSessionAuthTests(GDriveTestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.json()['username'], 'haruki')
+        self.assertIn('isStaff', response.json())
         self.assertIn('sessionid', response.cookies)
 
         session = self.client.get(SESSION_URL)
         self.assertEqual(session.status_code, status.HTTP_200_OK)
         self.assertEqual(session.json()['username'], 'haruki')
+        self.assertIn('isStaff', session.json())
 
     def test_login_wrong_password_401(self):
         response = self.client.post(

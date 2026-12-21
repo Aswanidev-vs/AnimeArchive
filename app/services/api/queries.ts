@@ -76,12 +76,20 @@ export function useApiTokensQuery(enabled: MaybeRefOrGetter<boolean> = true) {
   })
 }
 
-export function useStorageQuery() {
-  return useQuery({ queryKey: queryKeys.storage, queryFn: () => api.getStorageInfo() })
+export function useStorageQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.storage,
+    queryFn: () => api.getStorageInfo(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+  })
 }
 
-export function useAdminOverviewQuery() {
-  return useQuery({ queryKey: queryKeys.adminOverview, queryFn: () => api.adminOverview() })
+export function useAdminOverviewQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.adminOverview,
+    queryFn: () => api.adminOverview(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+  })
 }
 
 export function useSessionQuery() {

@@ -18,7 +18,7 @@
   <div v-else-if="!items.length" class="empty-wrap">
     <EmptyState :title="emptyTitle" :description="emptyDescription">
       <slot name="empty-action">
-        <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+        <NuxtLink v-if="editable" to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
       </slot>
     </EmptyState>
   </div>
@@ -31,6 +31,7 @@
         :item="item"
         :selected="selected.has(item.id)"
         :selectable="selectable"
+        :editable="editable"
         mode="masonry"
         @toggle-select="emit('toggle-select', $event)"
         @toggle-favourite="emit('toggle-favourite', $event)"
@@ -46,6 +47,7 @@
       :item="item"
       :selected="selected.has(item.id)"
       :selectable="selectable"
+      :editable="editable"
       :mode="mode"
       @toggle-select="emit('toggle-select', $event)"
       @toggle-favourite="emit('toggle-favourite', $event)"
@@ -68,6 +70,7 @@ const props = withDefaults(
     mode?: 'masonry' | 'grid' | 'compact'
     selected: Set<string>
     selectable?: boolean
+    editable?: boolean
     emptyTitle?: string
     emptyDescription?: string
   }>(),
@@ -75,6 +78,7 @@ const props = withDefaults(
     loading: false,
     mode: 'masonry',
     selectable: true,
+    editable: true,
     emptyTitle: 'No cuts here yet',
     emptyDescription: 'Upload a screenshot and it will be filed here as a cut.',
   },

@@ -72,7 +72,7 @@
         </NuxtLink>
       </div>
 
-      <div class="nav-group">
+      <div v-if="isStaff" class="nav-group">
         <p v-if="!isCollapsed" class="nav-label">Admin</p>
         <NuxtLink
           to="/admin"
@@ -89,7 +89,7 @@
     </nav>
 
     <div class="sidebar__foot">
-      <div v-if="!isCollapsed && storage" class="storage">
+      <div v-if="!isCollapsed && isSignedIn && storage" class="storage">
         <div class="storage__head">
           <span class="storage__title">Storage</span>
           <span class="storage__pct">{{ usedPct }}%</span>
@@ -108,10 +108,11 @@
         :title="isCollapsed ? 'Settings' : undefined"
       >
         <Settings :size="18" />
-        <span v-if="!isCollapsed">Settings</span>
+        <span v-if="!isCollapsed">{{ isSignedIn ? 'Settings' : 'Sign in' }}</span>
       </NuxtLink>
 
       <NuxtLink
+        v-if="isSignedIn"
         to="/upload"
         class="btn btn--primary sidebar__upload"
         :aria-label="isCollapsed ? 'Upload screenshots' : undefined"
@@ -146,17 +147,19 @@ import {
   useStorageQuery,
 } from '~/services/api/queries'
 import { useSidebar } from '~/composables/useSidebar'
+import { useAuth } from '~/composables/useAuth'
 import { formatBytes } from '~/utils/catalog'
 
 const props = defineProps<{ expanded?: boolean }>()
 
 const route = useRoute()
 const { collapsed, toggle } = useSidebar()
+const { isSignedIn, isStaff } = useAuth()
 const isCollapsed = computed(() => !props.expanded && collapsed.value)
 
 const { data: collectionsData } = useCollectionsQuery()
 const { data: animeData } = useAnimeQuery()
-const { data: storageData } = useStorageQuery()
+const { data: storageData } = useStorageQuery(isSignedIn)
 const { data: favouritesData } = useScreenshotsQuery({ favourite: true })
 const collections = computed(() => (collectionsData.value ?? []).slice(0, 4))
 const recentAnime = computed(() => (animeData.value ?? []).slice(0, 3))

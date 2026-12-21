@@ -16,18 +16,18 @@
             <Lock :size="12" aria-hidden="true" />
             Private
           </span>
-          <span v-if="selected.size" class="selection">
+          <span v-if="signedIn && selected.size" class="selection">
             <span class="selection__count">{{ selected.size }} selected</span>
             <button type="button" class="btn btn--sm btn--danger" :disabled="removing" @click="removeSelected">
               Remove from shelf
             </button>
             <button type="button" class="btn btn--sm btn--ghost" @click="clearSelection">Clear</button>
           </span>
-          <button type="button" class="btn btn--sm btn--ghost" @click="startEdit">
+          <button v-if="signedIn" type="button" class="btn btn--sm btn--ghost" @click="startEdit">
             <Pencil :size="14" />
             Edit
           </button>
-          <button type="button" class="btn btn--sm btn--ghost btn--danger" @click="askDelete">
+          <button v-if="signedIn" type="button" class="btn btn--sm btn--ghost btn--danger" @click="askDelete">
             <Trash2 :size="14" />
             Delete shelf
           </button>
@@ -52,6 +52,8 @@
         :loading="loading"
         mode="masonry"
         :selected="selected"
+        :selectable="signedIn"
+        :editable="signedIn"
         @toggle-select="toggleSelect"
         @toggle-favourite="handleFav"
         @open="openViewer"
@@ -211,6 +213,7 @@ const saving = ref(false)
 const showDelete = ref(false)
 
 const toggleSelect = (id: string) => {
+  if (!signedIn.value) return
   const next = new Set(selected.value)
   if (next.has(id)) next.delete(id)
   else next.add(id)
@@ -221,6 +224,7 @@ const clearSelection = () => {
 }
 
 const handleFav = async (id: string) => {
+  if (!signedIn.value) return
   await toggleFavouriteAndInvalidate(queryClient, id)
 }
 
@@ -237,7 +241,7 @@ const onDeleted = (id: string) => {
 }
 
 const removeSelected = async () => {
-  if (!collection.value || !selected.value.size || removing.value) return
+  if (!signedIn.value || !collection.value || !selected.value.size || removing.value) return
   removing.value = true
   try {
     for (const shotId of selected.value) {
@@ -261,7 +265,7 @@ const resetEdit = () => {
 }
 
 const startEdit = () => {
-  if (!collection.value) return
+  if (!signedIn.value || !collection.value) return
   editName.value = collection.value.name
   editDesc.value = collection.value.description ?? ''
   editVisibility.value = collection.value.visibility ?? 'shared'
@@ -279,7 +283,7 @@ const closeEdit = () => {
 }
 
 const saveEdit = async () => {
-  if (!collection.value || !editName.value.trim() || saving.value) return
+  if (!signedIn.value || !collection.value || !editName.value.trim() || saving.value) return
   saving.value = true
   editError.value = ''
   try {
@@ -306,11 +310,12 @@ const saveEdit = async () => {
 }
 
 const askDelete = () => {
+  if (!signedIn.value) return
   showDelete.value = true
 }
 
 const confirmDelete = async () => {
-  if (!collection.value) return
+  if (!signedIn.value || !collection.value) return
   showDelete.value = false
   await api.deleteCollection(collection.value.id)
   await invalidateCollectionData(queryClient)

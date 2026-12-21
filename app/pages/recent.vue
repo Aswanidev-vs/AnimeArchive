@@ -24,6 +24,7 @@
       mode="compact"
       :selected="emptySelection"
       :selectable="false"
+      :editable="isSignedIn"
       empty-title="Nothing added yet"
       empty-description="Newest uploads land here first — add a screenshot to start the shelf."
       @open="openViewer"
@@ -46,8 +47,10 @@ import { api } from '~/services/api/client'
 import { queryKeys, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot } from '~/services/api/types'
 import EmptyState from '~/components/gallery/EmptyState.vue'
+import { useAuth } from '~/composables/useAuth'
 
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const { data, isPending, isError, refetch } = useScreenshotsQuery()
 const loading = isPending
 const failed = isError
@@ -64,6 +67,7 @@ const openViewer = (id: string) => {
   viewerOpen.value = true
 }
 const handleFav = async (id: string) => {
+  if (!isSignedIn.value) return
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }

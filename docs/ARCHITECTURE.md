@@ -24,7 +24,7 @@ Two things live in this file and they must not be confused:
 | Database | SQLite locally; Neon PostgreSQL via `DATABASE_URL` (dj-database-url + psycopg) |
 | Storage providers | Phase 1: local disk (`MEDIA_ROOT`) behind `ImageLocation` rows. B2 and Drive are target |
 | Backup subsystem | `BackupJob` model built (attempts/last_error included); worker still target |
-| Auth | Intentionally none on the API — open by default (`API_REQUIRE_AUTH`, default false) with an origin/CSRF guard on anonymous browser mutations and anonymous writes kept local-only/ownerless; management via Django admin (`/admin/`) plus the in-app Admin console (`/admin`: open read-only overview from `GET /api/admin/overview/`, staff-gated member/backup/sync actions, and in-app series/episode management in the anime library). `DJANGO_SECRET_KEY` is required (no fallback) and signs sessions, CSRF and all capability URLs |
+| Auth | Public read-only by default (`IsAuthenticatedOrReadOnly`; `API_REQUIRE_AUTH=true` closes reads behind sign-in): anyone can browse cuts, series, shared collections, search and signed media, while every write needs a signed-in member (session or API token). Staff-only (`IsAuthenticated` + `IsAdminUser`): `/api/admin/overview/`, the admin console actions (`backend/archive/admin_console.py`), `/api/storage/`, export/import and the wipe action. The SPA gates the same controls via `useAuth()` (anonymous visitors get read-only viewing, non-staff get a staff-only gate on `/admin`). Responses never include email addresses (members use display name/username, Drives use `<name>'s Drive`). `DJANGO_SECRET_KEY` is required (no fallback) and signs sessions, CSRF and all capability URLs |
 
 ## Stack
 
@@ -409,21 +409,21 @@ no endpoint is invented that is not already a method here.
   backup worker are still target, so `BackupJob` rows have no runner yet (the
   in-app admin console can list and re-queue them, and trigger Drive syncs via
   `gdrive.services.sync_connection`).
-- No auth wired, deliberately: the API is open by default (`API_REQUIRE_AUTH`,
-  default false) because only two members use it; management is via Django
-  admin (`/admin/`) plus the in-app Admin console (`/admin`, backed by
-  `GET /api/admin/overview/` for the open read-only summary; member role/staff
-  edits, backup re-queue and Drive sync trigger live in
-  `backend/archive/admin_console.py` and require a signed-in staff member), and
-  series/episode CRUD plus collection visibility management happen directly in
-  the archive UI. The overview exposes no tokens or OAuth secrets; bulk model
-  edits also remain available in Django admin, which the overview deep-links
-  into.
-  Anonymous writes never inherit a member: uploads, covers and imports stay on
-  local disk and ownerless, and a Drive upload only happens for the signed-in
-  member's own connection. Anonymous cross-origin browser mutations are
-  rejected by `api_access.middleware.ApiOriginGuardMiddleware` (untrusted
-  `Origin`/`Referer`, or a `csrftoken` cookie not echoed in `X-CSRFToken`).
+- Access control is now enforced on the API, not just the UI. Anonymous
+  requests are read-only (`IsAuthenticatedOrReadOnly`): GETs on screenshots,
+  anime, episodes, shared collections, tags and search stay public, but every
+  mutation (upload, PATCH/DELETE, favourite/bulk actions, series/episode and
+  collection CRUD, import) requires a signed-in member. Staff-only
+  (`IsAuthenticated` + `IsAdminUser`) surfaces are `GET /api/admin/overview/`,
+  the admin console actions in `backend/archive/admin_console.py`, `/api/storage/`,
+  `/api/export/`, `/api/import/` and `POST /api/screenshots/wipe/`. Public API
+  payloads never contain email addresses: `archive.labels` names members by
+  display name/username and Drives as `<name>'s Drive`, and `google_email` /
+  `source_google_email` were removed from the storage, Drive-gallery, OAuth
+  status/quota and admin-overview responses. Anonymous cross-origin browser
+  mutations are still rejected by `api_access.middleware.ApiOriginGuardMiddleware`
+  (untrusted `Origin`/`Referer`, or a `csrftoken` cookie not echoed in
+  `X-CSRFToken`), and signed-in session requests keep DRF's CSRF check.
   `DJANGO_SECRET_KEY` is required — placeholders fail startup — and signs local
   media (`/media/<path>?exp=...&sig=...`, private cache headers), Drive
   previews (`exp` + `sig` required, v2 salt) and sessions. The Drive preview

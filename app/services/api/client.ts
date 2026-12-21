@@ -406,7 +406,6 @@ export const api: ApiClient = {
     return {
       connected: Boolean(raw.connected),
       googleAccountId: raw.google_account_id ?? null,
-      googleEmail: raw.google_email ?? '',
       status: raw.status,
       reauthRequired: Boolean(raw.reauth_required),
       hasRefreshToken: Boolean(raw.has_refresh_token),
@@ -427,7 +426,6 @@ export const api: ApiClient = {
     return {
       connectionId: raw.connection_id,
       googleAccountId: raw.google_account_id,
-      googleEmail: raw.google_email,
       limit: raw.limit ?? null,
       usage: raw.usage ?? 0,
       usageInDrive: raw.usageInDrive ?? 0,

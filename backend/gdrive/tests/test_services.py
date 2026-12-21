@@ -111,7 +111,7 @@ class ServiceQuotaAndCredentialsTests(GDriveTestCase):
         result = services.get_storage_quota(self.conn, self.fake)
         self.assertEqual(result['connection_id'], self.conn.id)
         self.assertEqual(result['google_account_id'], 'g-haru')
-        self.assertEqual(result['google_email'], 'haru@example.com')
+        self.assertNotIn('google_email', result)
         self.assertEqual(result['limit'], 1000)
         self.assertEqual(result['usage'], 400)
         self.assertEqual(result['usageInDrive'], 300)

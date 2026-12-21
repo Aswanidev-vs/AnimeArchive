@@ -218,7 +218,7 @@ preserve (not strip or overwrite) those headers.
 | `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` | Front-end origins allowed to call the API (include both `localhost:3000` and `127.0.0.1:3000` locally) |
 | `CORS_ALLOW_CREDENTIALS` | Must be `true` so the SPA can carry the session cookie (the example template ships `false`; Compose's fallback is `true`, but a copied `.env` with `false` overrides it) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
-| `API_REQUIRE_AUTH` | `true` closes the archive API (archive endpoints require a session or bearer token); Drive/OAuth, token management and MCP endpoints always require auth. Compose passes this through from `.env` |
+| `API_REQUIRE_AUTH` | Default `false`: reads are public and every mutation requires a signed-in member or bearer token (`IsAuthenticatedOrReadOnly`); `true` requires authentication on every endpoint including reads. Drive/OAuth, token management, MCP and the admin console always require auth. Compose passes this through from `.env` |
 | `ANIMEARCHIVE_SEED_DEMO` | `false` seeds only accounts/storage (Compose sets `false`; CLI defaults to demo on) |
 | `DRIVE_PREVIEW_URL_TTL_SECONDS` | Stable signed preview URL window (default 21600 = 6 h; tokens live 1–2× the window) |
 | `DRIVE_PREVIEW_CACHE_DIR` | Drive preview cache directory; empty means `backend/drive-cache` (Compose `/app/data/drive-cache`) — always outside `MEDIA_ROOT`, never served by `/media` |
@@ -281,7 +281,9 @@ before they can be previewed or deleted again.
 - **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
   per-file progress, Title, Series combobox, Type, Season, Episode, tag
   capsules, optional Timestamp and Notes. New series are created on first
-  upload and reused by name.
+  upload and reused by name. Queued thumbnails can be dragged to reorder the
+  upload (or removed individually with their x button). Signing in is required
+  to open the uploader.
 - **Fast Drive delivery** — derived local thumbnails, stable signed preview
   URLs, HTTP cache headers, bounded origin preview cache (outside `MEDIA_ROOT`),
   signed local `/media` URLs with private cache headers, and TanStack Query in
@@ -299,13 +301,19 @@ before they can be previewed or deleted again.
 
 - OAuth access/refresh tokens are Fernet-encrypted at rest and never returned
   by serializers.
-- The archive API (`/api/screenshots/`, collections, etc.) is **open by
-  default** (`API_REQUIRE_AUTH=false`) for this private two-person tool.
-  Set `API_REQUIRE_AUTH=true` and protect `/admin/` (or keep the stack on a
-  private network) before exposing it publicly.
-- Anonymous archive writes never inherit a member's identity or Drive
-  connection: uploads, covers and imports stay local-disk and ownerless, and
-  Drive uploads require a signed-in member (session or API token).
+- The archive API is **public read-only by default**: anyone can browse cuts,
+  series, shared collections, search and signed media URLs, while every write
+  (upload, metadata edit, favourite, bulk actions, collection/series/episode
+  CRUD, import) requires a signed-in member (session or bearer token). The
+  in-app `/admin` overview and console actions, `/api/storage/`, export/import
+  and the archive-wide wipe are staff-only (`IsAuthenticated` + `IsAdminUser`);
+  the SPA hides those controls for anonymous and non-staff visitors and shows a
+  sign-in prompt instead. Set `API_REQUIRE_AUTH=true` to close reads behind
+  sign-in as well.
+- Responses never carry email addresses: members appear by display name or
+  username and connected Drives as `<name>'s Drive`, so Google account emails
+  are absent from the admin overview, storage summary, Drive gallery and OAuth
+  status payloads.
 - Anonymous browser mutations from untrusted origins are rejected before any
   state change: `Origin`/`Referer` must be a configured front end or this host,
   and a `csrftoken` cookie must be echoed in `X-CSRFToken`. Requests without
@@ -327,9 +335,8 @@ before they can be previewed or deleted again.
 - API tokens (Settings → API & MCP or `manage.py create_api_token`) are stored
   as SHA-256 hashes and shown once at creation. Send them as
   `Authorization: Bearer <token>` (or `X-API-Key`). Token management endpoints
-  and the MCP endpoint always require authentication, even when
-  `API_REQUIRE_AUTH=false`; set `API_REQUIRE_AUTH=true` to require auth on all
-  archive REST endpoints as well.
+  and the MCP endpoint always require authentication; `API_REQUIRE_AUTH=true`
+  extends that requirement to anonymous reads as well.
 
 ## Drive preview cache & backfill
 

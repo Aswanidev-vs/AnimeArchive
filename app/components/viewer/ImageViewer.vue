@@ -81,6 +81,7 @@
         <span class="tools__sep" aria-hidden="true" />
         <div class="tools">
           <button
+            v-if="isSignedIn"
             class="tool"
             type="button"
             :aria-pressed="current.favourite"
@@ -100,7 +101,7 @@
             <Maximize :size="16" />
           </button>
         </div>
-        <span class="viewer__hint">← → move · F favourite · + − zoom · Esc close</span>
+        <span class="viewer__hint">{{ viewerHint }}</span>
       </footer>
     </div>
 
@@ -113,6 +114,7 @@
       <div class="panel__title-row">
         <h2 class="panel__title">{{ current.title || 'Untitled' }}</h2>
         <button
+          v-if="isSignedIn"
           class="panel__edit"
           type="button"
           aria-label="Edit metadata"
@@ -170,7 +172,7 @@
         </div>
       </dl>
 
-      <div class="panel__collection">
+      <div v-if="isSignedIn" class="panel__collection">
         <p class="panel__label">Collection</p>
         <button class="combo-trigger" type="button" :aria-expanded="comboOpen" @click="comboOpen = !comboOpen">
           <span>{{ chosenCollection ? collectionName(chosenCollection) : 'Choose a collection' }}</span>
@@ -196,7 +198,7 @@
         </button>
       </div>
 
-      <div class="panel__danger">
+      <div v-if="isSignedIn" class="panel__danger">
         <button
           v-if="!confirmingDelete"
           ref="deleteTrigger"
@@ -348,9 +350,19 @@ import {
 import { errorMessage } from '~/services/api/http'
 import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
+import { useAuth } from '~/composables/useAuth'
 
 const props = defineProps<{ items: Screenshot[]; startId: string }>()
 const emit = defineEmits<{ close: []; deleted: [id: string] }>()
+
+// Anonymous visitors get a read-only booth: zoom, navigate and expand stay,
+// every mutation (favourite, edit, collection, delete) is hidden and guarded.
+const { isSignedIn } = useAuth()
+const viewerHint = computed(() =>
+  isSignedIn.value
+    ? '← → move · F favourite · + − zoom · Esc close'
+    : '← → move · + − zoom · Esc close',
+)
 
 const index = ref(props.items.findIndex((s) => s.id === props.startId))
 if (index.value < 0) index.value = 0
@@ -411,6 +423,7 @@ watch(confirmingDelete, async (open) => {
 })
 
 const deleteCurrent = async () => {
+  if (!isSignedIn.value) return
   deleteError.value = ''
   deleting.value = true
   const id = current.value.id
@@ -534,7 +547,7 @@ const splitMetadataList = (value: string): string[] => {
 }
 
 const openEdit = () => {
-  if (deleting.value) return
+  if (!isSignedIn.value || deleting.value) return
   editError.value = ''
   confirmingDelete.value = false
   editTargetId.value = current.value.id
@@ -647,6 +660,7 @@ const zoomOut = () => {
   zoom.value = Math.max(0.5, zoom.value - 0.25)
 }
 const toggleFav = async () => {
+  if (!isSignedIn.value) return
   const id = current.value.id
   const updated = await api.toggleFavourite(id)
   if (updated) {
@@ -676,7 +690,7 @@ const pickCollection = (id: string) => {
   comboOpen.value = false
 }
 const addToCollection = async () => {
-  if (!chosenCollection.value) return
+  if (!isSignedIn.value || !chosenCollection.value) return
   await api.addToCollection(chosenCollection.value, current.value.id)
   chosenCollection.value = ''
   await invalidateCollectionData(queryClient)

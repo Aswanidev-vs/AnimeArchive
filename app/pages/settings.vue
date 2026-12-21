@@ -147,7 +147,7 @@
               <span class="row__key">Connection</span>
               <span class="row__val row__val--inline">
                 <span class="dot" :class="{ 'dot--off': !google?.connected }" />
-                <template v-if="google?.connected">{{ google.googleEmail }}</template>
+                <template v-if="google?.connected">Connected</template>
                 <template v-else-if="google?.reauthRequired">Reconnect required</template>
                 <template v-else>Not connected</template>
               </span>
@@ -189,7 +189,7 @@
         </template>
       </section>
 
-      <section class="panel card card--wide">
+      <section v-if="sessionUser" class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Storage</h2>
           <span class="label">{{ storage?.provider }}</span>
@@ -373,7 +373,7 @@
         </div>
       </section>
 
-      <section class="panel card card--wide">
+      <section v-if="sessionUser" class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Data management</h2>
         </header>
@@ -424,7 +424,7 @@
         <p v-if="dataNotice" class="form-note" role="status">{{ dataNotice }}</p>
         <p v-if="dataError" class="form-error" role="alert">{{ dataError }}</p>
 
-        <div class="danger-zone">
+        <div v-if="isStaff" class="danger-zone">
           <h3 class="danger-zone__title">Danger zone</h3>
           <p class="card__note">
             Deleting every cut removes each frame from the archive — and any Drive files behind them.
@@ -474,7 +474,10 @@ import { formatBytes, shortDate } from '~/utils/catalog'
 
 const { theme } = useTheme()
 const queryClient = useQueryClient()
-const { data: storageData } = useStorageQuery()
+const { data: sessionData } = useSessionQuery()
+const sessionUser = computed(() => sessionData.value ?? null)
+const isStaff = computed(() => Boolean(sessionUser.value?.isStaff))
+const { data: storageData } = useStorageQuery(computed(() => Boolean(sessionUser.value)))
 const storage = computed(() => storageData.value ?? null)
 const usedRatio = computed(() => {
   if (!storage.value || storage.value.totalBytes <= 0) return 0
@@ -482,8 +485,6 @@ const usedRatio = computed(() => {
 })
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
-const { data: sessionData } = useSessionQuery()
-const sessionUser = computed(() => sessionData.value ?? null)
 const username = ref('')
 const password = ref('')
 const authError = ref('')
@@ -630,7 +631,7 @@ const onImportFile = async (event: Event) => {
 }
 
 const wipeArchive = async () => {
-  if (!wipeArmed.value || wiping.value) return
+  if (!isStaff.value || !wipeArmed.value || wiping.value) return
   dataNotice.value = ''
   dataError.value = ''
   wiping.value = true

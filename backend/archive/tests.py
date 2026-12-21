@@ -51,6 +51,8 @@ class ArchiveBase(APITestCase):
 
     def setUp(self):
         self.client = APIClient()
+        # Anonymous-read tests build an unauthenticated client explicitly.
+        self.anon_client = APIClient()
 
         self.media_dir = tempfile.mkdtemp(prefix='aa-test-media-')
         self.cache_dir = tempfile.mkdtemp(prefix='aa-test-cache-')
@@ -69,6 +71,9 @@ class ArchiveBase(APITestCase):
         Profile.objects.create(user=self.owner, public_id='u1', role=Profile.OWNER)
         self.collab = User.objects.create_user(username='miyu', first_name='Miyu')
         Profile.objects.create(user=self.collab, public_id='u2', role=Profile.COLLABORATOR)
+        # Writes require a signed-in member now, so the default client is the
+        # owner; tests that exercise anonymous access switch to `anon_client`.
+        self.client.force_authenticate(user=self.owner)
 
         # Series.
         self.edo = Anime.objects.create(
@@ -544,13 +549,17 @@ class CollectionVisibilityTests(ArchiveBase):
         )
 
     def test_anonymous_private_create_is_rejected(self):
+        self.client.force_authenticate(user=None)
         res = self.client.post(
             '/api/collections/',
             {'name': 'Hidden Vault', 'visibility': 'private'},
             format='json',
         )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
-        self.assertIn('visibility', res.json())
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
         self.assertFalse(Collection.objects.filter(name='Hidden Vault').exists())
 
     def test_private_collection_is_visible_only_to_its_owner(self):
@@ -578,20 +587,25 @@ class CollectionVisibilityTests(ArchiveBase):
             self.assertEqual(
                 self.client.get(path).status_code, status.HTTP_404_NOT_FOUND
             )
-            self.assertEqual(
+            # Anonymous mutations fail the auth gate; the other member gets
+            # the same 404 as a missing shelf.
+            expected = (
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+                if user is None
+                else (status.HTTP_404_NOT_FOUND,)
+            )
+            self.assertIn(
                 self.client.patch(path, {'name': 'Nope'}, format='json').status_code,
-                status.HTTP_404_NOT_FOUND,
+                expected,
             )
-            self.assertEqual(
-                self.client.delete(path).status_code, status.HTTP_404_NOT_FOUND
-            )
-            self.assertEqual(
+            self.assertIn(self.client.delete(path).status_code, expected)
+            self.assertIn(
                 self.client.post(
                     f'{path}add_image/',
                     {'imageId': str(self.img_shrine.pk)},
                     format='json',
                 ).status_code,
-                status.HTTP_404_NOT_FOUND,
+                expected,
             )
         self.assertTrue(Collection.objects.filter(pk=created['id']).exists())
 
@@ -630,15 +644,15 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertEqual(self.cinematic.owner_id, self.owner.pk)
 
     def test_member_making_an_ownerless_shared_collection_private_claims_it(self):
-        created = self.client.post(
-            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
-        ).json()
-        path = f"/api/collections/{created['id']}/"
+        # Legacy ownerless shelves still exist in the data; an anonymous
+        # create is no longer possible, so build one directly.
+        collection = Collection.objects.create(name='Ownerless Shelf')
+        path = f'/api/collections/{collection.pk}/'
 
         self.client.force_authenticate(user=self.collab)
         res = self.client.patch(path, {'visibility': 'private'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        collection = Collection.objects.get(pk=created['id'])
+        collection.refresh_from_db()
         self.assertEqual(collection.visibility, Collection.PRIVATE)
         self.assertEqual(collection.owner_id, self.collab.pk)
 
@@ -648,16 +662,19 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertNotIn('Ownerless Shelf', self._names())
 
     def test_anonymous_cannot_privatise_an_ownerless_collection(self):
-        created = self.client.post(
-            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
-        ).json()
+        collection = Collection.objects.create(name='Ownerless Shelf')
+        self.client.force_authenticate(user=None)
         res = self.client.patch(
-            f"/api/collections/{created['id']}/",
+            f'/api/collections/{collection.pk}/',
             {'visibility': 'private'},
             format='json',
         )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
-        collection = Collection.objects.get(pk=created['id'])
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
+        collection.refresh_from_db()
         self.assertEqual(collection.visibility, Collection.SHARED)
         self.assertIsNone(collection.owner_id)
 
@@ -702,13 +719,20 @@ class CollectionVisibilityTests(ArchiveBase):
         self.client.force_authenticate(user=None)
         hits = self.client.get('/api/search/?q=Secret').json()
         self.assertNotIn('collection', {hit['type'] for hit in hits})
+        # Export requires a signed-in member.
         res = self.client.get('/api/export/')
-        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
-        self.assertNotIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
 
         self.client.force_authenticate(user=self.collab)
         hits = self.client.get('/api/search/?q=Secret').json()
         self.assertNotIn('collection', {hit['type'] for hit in hits})
+        res = self.client.get('/api/export/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
+        self.assertNotIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
 
         self.client.force_authenticate(user=self.owner)
         hits = self.client.get('/api/search/?q=Secret').json()
@@ -720,9 +744,16 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
 
     def test_admin_overview_collection_count_matches_visibility(self):
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         self._create_private('Secret Count Shelf')
         self.client.force_authenticate(user=None)
-        self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
+        self.assertIn(
+            self.client.get('/api/admin/overview/').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
         self.client.force_authenticate(user=self.owner)
         self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 3)
         self.client.force_authenticate(user=self.collab)
@@ -742,7 +773,7 @@ class CollectionVisibilityTests(ArchiveBase):
         for name in ('List Visibility', 'Object Visibility'):
             collection = Collection.objects.get(name=name)
             self.assertEqual(collection.visibility, Collection.SHARED)
-            self.assertIsNone(collection.owner_id)
+            self.assertEqual(collection.owner_id, self.owner.pk)
         self.assertEqual(
             sum('unknown visibility' in warning for warning in body['warnings']), 2
         )
@@ -754,15 +785,15 @@ class CollectionVisibilityTests(ArchiveBase):
                 {'name': 'Imported Private', 'description': 'mine', 'visibility': 'private'},
             ],
         }
-        # Anonymous imports cannot create private collections: shared + warning.
+        # Anonymous imports are rejected outright.
+        self.client.force_authenticate(user=None)
         res = self.client.post('/api/import/', payload, format='json')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        imported = Collection.objects.get(name='Imported Private')
-        self.assertEqual(imported.visibility, Collection.SHARED)
-        self.assertIsNone(imported.owner_id)
-        self.assertTrue(
-            any('private visibility requires a signed-in owner' in w for w in res.json()['warnings'])
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
         )
+        self.assertFalse(Collection.objects.filter(name='Imported Private').exists())
 
         # A signed-in import keeps the collection private and owned.
         self.client.force_authenticate(user=self.owner)
@@ -777,8 +808,8 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertEqual(owned.visibility, Collection.PRIVATE)
         self.assertEqual(owned.owner_id, self.owner.pk)
 
-        # An anonymous import cannot match or mutate a member's private shelf.
-        self.client.force_authenticate(user=None)
+        # Another member's import cannot match or mutate a private shelf.
+        self.client.force_authenticate(user=self.collab)
         res = self.client.post('/api/import/', {
             **payload,
             'collections': [
@@ -789,6 +820,7 @@ class CollectionVisibilityTests(ArchiveBase):
         owned.refresh_from_db()
         self.assertEqual(owned.description, 'mine')
         self.assertEqual(owned.visibility, Collection.PRIVATE)
+        self.assertEqual(owned.owner_id, self.owner.pk)
 
 
 class CollectionCoverTests(ArchiveBase):
@@ -2292,6 +2324,13 @@ class AnimeCoverTests(ArchiveBase):
 class DataManagementTests(ArchiveBase):
     """Settings ? Data management: export, bulk delete, wipe-all."""
 
+    def setUp(self):
+        super().setUp()
+        # Wiping the whole archive is a staff-only action.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
+
     def test_export_streams_the_whole_archive_as_json(self):
         res = self.client.get('/api/export/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
@@ -2518,7 +2557,13 @@ class BulkWorkflowTests(ArchiveBase):
 
 
 class AdminOverviewTests(ArchiveBase):
-    """GET /api/admin/overview/ — read-only summary for the in-app /admin page."""
+    """GET /api/admin/overview/ — staff-only summary for the in-app /admin page."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
 
     def overview(self):
         res = self.client.get('/api/admin/overview/')
@@ -2567,10 +2612,13 @@ class AdminOverviewTests(ArchiveBase):
         by_user = {m['username']: m for m in data['members']}
         self.assertEqual(by_user['haruki']['drive']['status'], 'connected')
         self.assertTrue(by_user['haruki']['drive']['connected'])
-        self.assertEqual(by_user['haruki']['drive']['googleEmail'], 'haruki@example.com')
+        self.assertNotIn('googleEmail', by_user['haruki']['drive'])
         self.assertEqual(by_user['miyu']['drive']['status'], 'reauth_required')
         self.assertTrue(by_user['miyu']['drive']['reauthRequired'])
         self.assertFalse(by_user['miyu']['drive']['connected'])
+        # No Google email addresses anywhere in the overview payload.
+        self.assertNotIn('haruki@example.com', body)
+        self.assertNotIn('miyu@example.com', body)
         for secret in ('SECRET-ACCESS', 'SECRET-REFRESH', 'access_token', 'refresh_token'):
             self.assertNotIn(secret, body)
 
@@ -2600,7 +2648,8 @@ class AdminOverviewTests(ArchiveBase):
             'connection', 'syncType', 'status', 'startedAt', 'completedAt',
             'filesProcessed', 'errorCount', 'errorDetails',
         })
-        self.assertEqual(data['driveSync']['connection'], 'haruki@example.com')
+        self.assertEqual(data['driveSync']['connection'], 'Haruki')
+        self.assertNotIn('haruki@example.com', body)
         self.assertEqual(data['driveSync']['syncType'], 'incremental')
         self.assertEqual(data['driveSync']['status'], 'completed')
         self.assertEqual(data['driveSync']['filesProcessed'], 12)
@@ -2822,7 +2871,7 @@ class AdminConsoleTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
         sync_mock.assert_called_once_with(connection, sync_type='incremental')
         body = res.json()
-        self.assertEqual(body['connection'], 'owner@example.com')
+        self.assertEqual(body['connection'], 'Haruki')
         self.assertEqual(body['syncType'], 'incremental')
         self.assertEqual(body['status'], 'completed')
         self.assertEqual(body['filesProcessed'], 4)

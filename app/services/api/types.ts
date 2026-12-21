@@ -186,12 +186,12 @@ export interface UploadItem {
 export interface AppUser {
   id: number
   username: string
+  isStaff: boolean
 }
 
 export interface GoogleStatus {
   connected: boolean
   googleAccountId: string | null
-  googleEmail: string
   status: 'connected' | 'disconnected' | 'reauth_required' | 'not_connected'
   reauthRequired: boolean
   hasRefreshToken: boolean
@@ -200,7 +200,6 @@ export interface GoogleStatus {
 export interface DriveQuota {
   connectionId: number
   googleAccountId: string
-  googleEmail: string
   limit: number | null
   usage: number
   usageInDrive: number
@@ -253,7 +252,6 @@ export interface AdminMember {
     status: DriveConnectionStatus
     connected: boolean
     reauthRequired: boolean
-    googleEmail: string
     lastSyncedAt: string | null
   }
 }

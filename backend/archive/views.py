@@ -17,6 +17,7 @@ from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -28,7 +29,9 @@ from archive.ingest import (
     prune_empty_parents,
     remove_image,
 )
+from archive.labels import drive_label
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Tag
+from archive.permissions import STAFF_PERMISSIONS
 from archive.serializers import (
     AnimeSerializer,
     AnimeWriteSerializer,
@@ -123,6 +126,13 @@ class ImageViewSet(viewsets.ModelViewSet):
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_permissions(self):
+        # Wiping the whole archive is an admin-level action; ordinary curation
+        # (upload, edit, favourite, delete a cut) only needs a signed-in member.
+        if getattr(self, 'action', None) == 'wipe':
+            return [permission() for permission in STAFF_PERMISSIONS]
+        return super().get_permissions()
 
     def get_queryset(self):
         queryset = image_queryset()
@@ -763,7 +773,9 @@ def storage_summary():
         .values_list('storage_account_id', 'total')
     )
     connections = list(
-        GoogleDriveConnection.objects.filter(is_connected=True).order_by('id')
+        GoogleDriveConnection.objects.filter(is_connected=True)
+        .select_related('user', 'user__profile')
+        .order_by('id')
     )
     if connections:
         accounts = list(
@@ -785,8 +797,8 @@ def storage_summary():
             used_bytes += used
             volumes.append(
                 {
-                    'name': connection.google_email
-                    or (account.account_label if account else 'Google Drive'),
+                    # Never the Google account email: this endpoint is public.
+                    'name': drive_label(connection),
                     'usedBytes': used,
                     'totalBytes': quota,
                 }
@@ -842,6 +854,8 @@ def storage_summary():
 class StorageInfoView(APIView):
     """`getStorageInfo()` — member Drive quotas and archive usage per account."""
 
+    permission_classes = [IsAuthenticated]
+
     def get(self, request):
         return Response(storage_summary())
 
@@ -854,6 +868,8 @@ class ArchiveExportView(APIView):
     credentials; ids stay internal so the file is a snapshot, not a restore
     point.
     """
+
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
         stamp = timezone.now()
@@ -903,6 +919,7 @@ class ArchiveImportView(APIView):
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         content_type = (request.content_type or '').split(';')[0].strip().lower()

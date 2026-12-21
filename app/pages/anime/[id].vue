@@ -22,7 +22,7 @@
             <Heart :size="12" fill="currentColor" /> Favourite
           </span>
         </div>
-        <div class="detail__actions">
+        <div v-if="isSignedIn" class="detail__actions">
           <button type="button" class="btn btn--sm btn--ghost" @click="openSeriesEdit">
             <Pencil :size="14" />
             Edit series
@@ -59,7 +59,7 @@
 
     <div class="section-head">
       <h2 class="section-title">Episodes</h2>
-      <div class="section-tools">
+      <div v-if="isSignedIn" class="section-tools">
         <button type="button" class="btn btn--sm btn--ghost" @click="openEpisodeCreate">
           <Plus :size="14" />
           Add episode
@@ -79,7 +79,7 @@
         <span class="episode-row__count">
           {{ e.screenshotCount }} {{ e.screenshotCount === 1 ? 'cut' : 'cuts' }}
         </span>
-        <span class="episode-row__actions">
+        <span v-if="isSignedIn" class="episode-row__actions">
           <button
             type="button"
             class="btn btn--sm btn--ghost"
@@ -121,6 +121,7 @@
       mode="masonry"
       :selected="emptySelection"
       :selectable="false"
+      :editable="isSignedIn"
       @open="openViewer"
       @toggle-favourite="handleFav"
     />
@@ -135,6 +136,7 @@
           mode="masonry"
           :selected="emptySelection"
           :selectable="false"
+          :editable="isSignedIn"
           @open="openViewer"
           @toggle-favourite="handleFav"
         />
@@ -311,10 +313,12 @@ import AppModal from '~/components/ui/AppModal.vue'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
+import { useAuth } from '~/composables/useAuth'
 
 const route = useRoute()
 const router = useRouter()
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const animeId = computed(() => String(route.params.id))
 const {
   data: animeData,
@@ -461,6 +465,7 @@ const retry = async () => {
   await Promise.all([refetchAnime(), refetchShots()])
 }
 const handleFav = async (id: string) => {
+  if (!isSignedIn.value) return
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
@@ -478,7 +483,7 @@ const seriesError = ref('')
 const showAnimeDelete = ref(false)
 
 const openSeriesEdit = () => {
-  if (!anime.value) return
+  if (!isSignedIn.value || !anime.value) return
   editTitle.value = anime.value.title
   editAltTitle.value = anime.value.altTitle ?? ''
   editMediaType.value = anime.value.mediaType ?? 'series'
@@ -494,7 +499,7 @@ const closeSeriesEdit = () => {
   seriesError.value = ''
 }
 const saveSeries = async () => {
-  if (!anime.value || !editTitle.value.trim() || seriesSaving.value) return
+  if (!isSignedIn.value || !anime.value || !editTitle.value.trim() || seriesSaving.value) return
   seriesSaving.value = true
   seriesError.value = ''
   try {
@@ -519,11 +524,12 @@ const saveSeries = async () => {
   }
 }
 const openAnimeDelete = () => {
+  if (!isSignedIn.value) return
   seriesError.value = ''
   showAnimeDelete.value = true
 }
 const deleteSeries = async () => {
-  if (!anime.value) return
+  if (!isSignedIn.value || !anime.value) return
   showAnimeDelete.value = false
   seriesError.value = ''
   try {
@@ -561,6 +567,7 @@ const nextEpisodeNumber = () => {
   return season1.reduce((max, e) => Math.max(max, e.number), 0) + 1
 }
 const openEpisodeCreate = () => {
+  if (!isSignedIn.value) return
   episodeEditingId.value = null
   epSeason.value = '1'
   epNumber.value = String(nextEpisodeNumber())
@@ -570,6 +577,7 @@ const openEpisodeCreate = () => {
   showEpisodeForm.value = true
 }
 const openEpisodeEdit = (episode: Episode) => {
+  if (!isSignedIn.value) return
   episodeEditingId.value = episode.id
   epSeason.value = String(episode.season ?? 1)
   epNumber.value = String(episode.number)
@@ -584,7 +592,7 @@ const closeEpisodeForm = () => {
   episodeError.value = ''
 }
 const saveEpisode = async () => {
-  if (!anime.value || !episodeFormValid.value || episodeSaving.value) return
+  if (!isSignedIn.value || !anime.value || !episodeFormValid.value || episodeSaving.value) return
   episodeSaving.value = true
   episodeError.value = ''
   try {
@@ -612,9 +620,11 @@ const saveEpisode = async () => {
   }
 }
 const askEpisodeDelete = (episode: Episode) => {
+  if (!isSignedIn.value) return
   episodeDeleteTarget.value = episode
 }
 const confirmEpisodeDelete = async () => {
+  if (!isSignedIn.value) return
   const target = episodeDeleteTarget.value
   episodeDeleteTarget.value = null
   if (!target) return

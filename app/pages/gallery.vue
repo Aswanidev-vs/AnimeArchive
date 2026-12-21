@@ -5,7 +5,7 @@
       title="Gallery"
       :description="`${items.length} cuts in the vault`"
     >
-      <template v-if="selected.size" #actions>
+      <template v-if="isSignedIn && selected.size" #actions>
         <div class="selection">
           <span class="selection__count">{{ selected.size }} selected</span>
           <button
@@ -67,6 +67,8 @@
       :loading="loading"
       :mode="viewMode"
       :selected="selected"
+      :selectable="isSignedIn"
+      :editable="isSignedIn"
       @toggle-select="toggleSelect"
       @toggle-favourite="handleFav"
       @open="openViewer"
@@ -164,6 +166,7 @@ import { ref, computed, watch } from 'vue'
 import { RefreshCw, Star, Tag, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
+import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import { queryKeys, useAnimeQuery } from '~/services/api/queries'
@@ -185,6 +188,7 @@ const {
   toggleFavourite,
 } = useGallery()
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const { data: animeData } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
 const tags = computed(() => Array.from(new Set(items.value.flatMap((s) => s.tags))))
@@ -231,6 +235,7 @@ const onFilters = (f: any) => {
   filters.value = f
 }
 const handleFav = async (id: string) => {
+  if (!isSignedIn.value) return
   await toggleFavourite(id)
 }
 const openViewer = (id: string) => {
@@ -255,6 +260,7 @@ watch(
 )
 
 const runBulkDelete = async () => {
+  if (!isSignedIn.value) return
   const ids = [...selected.value]
   if (!ids.length || bulkDeleting.value) return
   bulkDeleting.value = true
@@ -280,6 +286,7 @@ const runBulkDelete = async () => {
 }
 
 const runBulkFavourite = async () => {
+  if (!isSignedIn.value) return
   const ids = [...selected.value]
   if (!ids.length || bulkFavouriting.value) return
   const next = !allSelectedFavourite.value
@@ -313,6 +320,7 @@ const closeTagModal = () => {
 }
 
 const runBulkTag = async () => {
+  if (!isSignedIn.value) return
   const ids = [...selected.value]
   const names = parsedTagNames.value
   if (!ids.length || !names.length || tagSaving.value) return
