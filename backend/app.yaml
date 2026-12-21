@@ -9,6 +9,7 @@ env:
   DJANGO_MEDIA_ROOT: /data/media
   DRIVE_PREVIEW_CACHE_DIR: /data/drive-cache
   GOOGLE_OAUTH_ENVIRONMENT: production
+  GOOGLE_REDIRECT_URI: https://animearchive-api.wasmer.app/api/auth/google/callback/
 
 volumes:
   - name: data

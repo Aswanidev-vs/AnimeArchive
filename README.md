@@ -133,6 +133,7 @@ Redeploy after merging:
 # `wasmer app secrets create --from-file=<local env file> --app aizen/animearchive-api`,
 # then redeploy so they take effect)
 cd backend && wasmer app deploy --build-remote --dir . --non-interactive --no-persist-id
+cd ..
 
 # Frontend (the API base is baked in at generate time)
 NUXT_PUBLIC_API_BASE=https://animearchive-api.wasmer.app/api bun run generate
@@ -143,6 +144,10 @@ Notes:
 
 - Register `https://animearchive-api.wasmer.app/api/auth/google/callback/` as an
   authorized redirect URI in the Google OAuth client, or Drive connect will fail.
+  The backend must send that same URL as `redirect_uri`: it is set in
+  `backend/app.yaml` (`GOOGLE_REDIRECT_URI`), so a fresh deploy works as long as
+  the Google client registration above exists (a Wasmer secret with the same
+  value, if present, takes over — keep the two in sync).
 - WASIX dependency ceiling: Pillow and psycopg-binary are pinned to the versions
   available for `wasix_wasm32` (see `backend/pyproject.toml`); AVIF encoding falls
   back to WebP if a WASIX Pillow build lacks it.
