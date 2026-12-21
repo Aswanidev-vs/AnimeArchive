@@ -46,6 +46,7 @@ from gdrive.exceptions import (
     GalleryFileNotFound,
     GoogleAPIError,
     GoogleNotConnected,
+    GoogleReauthRequired,
     InvalidFile,
     InvalidOAuthState,
     PermissionDenied,
@@ -146,10 +147,24 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
 
     try:
         chunks = services.download_screenshot(shot)
+        # Fetch the first chunk before sending headers: a revoked token or
+        # Drive failure then maps to a typed 401/error response instead of an
+        # exception crashing an already-started stream (the 500 HTML page).
+        first_chunk = next(chunks, None)
     except HttpError as exc:
         raise map_http_error(exc)
 
-    stream = services.stream_cached_drive_bytes(shot.google_file_id, chunks)
+    def _ordered_chunks():
+        if first_chunk is not None:
+            yield first_chunk
+        try:
+            yield from chunks
+        except (HttpError, GoogleAPIError, GoogleReauthRequired):
+            return
+
+    stream = services.stream_cached_drive_bytes(
+        shot.google_file_id, _ordered_chunks()
+    )
     response = StreamingHttpResponse(stream, content_type=content_type)
     response['Content-Disposition'] = disposition
     if shot.file_size:

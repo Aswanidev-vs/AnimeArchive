@@ -13,6 +13,14 @@ from rest_framework.response import Response
 from rest_framework.views import exception_handler
 
 try:
+    from google.auth.exceptions import GoogleAuthError
+except ImportError:  # pragma: no cover - google-auth ships with services
+    class GoogleAuthError(Exception):  # type: ignore[no-redef]
+        """Fallback placeholder when google-auth is not installed."""
+
+        pass
+
+try:
     from googleapiclient.errors import HttpError
 except ImportError:  # pragma: no cover - the client lib ships with services
     class HttpError(Exception):  # type: ignore[no-redef]
@@ -273,6 +281,14 @@ def google_exception_handler(exc, context):
     if isinstance(exc, GoogleReauthRequired):
         return Response(
             {'code': 'GOOGLE_REAUTH_REQUIRED', 'message': exc.message},
+            status=401,
+        )
+    if isinstance(exc, GoogleAuthError):
+        return Response(
+            {
+                'code': 'GOOGLE_REAUTH_REQUIRED',
+                'message': GoogleReauthRequired.message,
+            },
             status=401,
         )
     if isinstance(exc, GoogleAPIError):
