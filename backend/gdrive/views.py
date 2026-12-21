@@ -22,6 +22,7 @@ from django.contrib.auth import authenticate, login, logout, update_session_auth
 from django.contrib.auth.forms import PasswordChangeForm
 from django.core import signing
 from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
+from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -161,16 +162,26 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class AppSessionView(APIView):
-    """Who is signed in — and the CSRF cookie the SPA needs for its POSTs."""
+    """Who is signed in — and the CSRF token the SPA needs for its POSTs.
+
+    The token travels in the body as well as the cookie: when the SPA and
+    API live on different subdomains (Wasmer), JavaScript cannot read the
+    API-host cookie, so `http.ts` caches this value and echoes it as the
+    `X-CSRFToken` header instead.
+    """
 
     permission_classes = [AllowAny]
 
     def get(self, request):
         user = request.user
         if user is not None and user.is_authenticated:
-            return Response({'id': user.id, 'username': user.username})
+            return Response({'id': user.id, 'username': user.username, 'csrfToken': get_token(request)})
         return Response(
-            {'code': 'NOT_AUTHENTICATED', 'message': 'Not signed in.'},
+            {
+                'code': 'NOT_AUTHENTICATED',
+                'message': 'Not signed in.',
+                'csrfToken': get_token(request),
+            },
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
@@ -221,7 +232,9 @@ class AppLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
         login(request, user)
-        return Response({'id': user.id, 'username': user.username})
+        # login() rotates the CSRF token; hand the SPA the fresh value in
+        # the body for the same cross-subdomain reason as AppSessionView.
+        return Response({'id': user.id, 'username': user.username, 'csrfToken': get_token(request)})
 
 
 class AppLogoutView(APIView):
