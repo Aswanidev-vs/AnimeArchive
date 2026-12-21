@@ -361,14 +361,20 @@ class GoogleLoginView(APIView):
         response = Response({'authorization_url': url})
         # Bind the flow to this browser: only its hash is stored server-side,
         # and the callback must present this signed cookie to complete.
+        # The SPA calls this endpoint cross-site (web/API subdomains on
+        # Wasmer), so the nonce cookie must follow the same cross-site policy
+        # as session/CSRF cookies; a hardcoded Lax cookie is rejected by the
+        # browser and the callback then fails the nonce check as invalid state.
+        samesite = getattr(settings, 'SESSION_COOKIE_SAMESITE', 'Lax')
+        secure = bool(getattr(settings, 'SESSION_COOKIE_SECURE', False)) or request.is_secure()
         response.set_cookie(
             OAUTH_BROWSER_NONCE_COOKIE,
             signing.dumps(browser_nonce, salt=_OAUTH_BROWSER_NONCE_SALT),
             max_age=_OAUTH_BROWSER_NONCE_MAX_AGE,
             path='/api/auth/google/',
             httponly=True,
-            samesite='Lax',
-            secure=request.is_secure(),
+            samesite=samesite,
+            secure=secure,
         )
         return response
 
