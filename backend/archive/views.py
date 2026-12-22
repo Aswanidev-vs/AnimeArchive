@@ -242,6 +242,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         cover_url = (data.pop('cover_url', None) or '').strip()
         season_in = data.pop('season', None)
         episode_number_in = data.pop('episodeNumber', None)
+        episode_title_in = data.pop('episodeTitle', None)
 
         old_anime_id = image.anime_id
         old_episode_id = image.episode_id
@@ -314,6 +315,14 @@ class ImageViewSet(viewsets.ModelViewSet):
                         data['episode'] = episode
             else:
                 data['episode'] = explicit_episode
+
+            if episode_title_in is not None:
+                # No season/episode/anime change: title the cut's current reel.
+                resolved_episode = data['episode'] if 'episode' in data else base_episode
+                if resolved_episode is not None:
+                    resolved_episode.title = episode_title_in.strip()
+                    resolved_episode.save(update_fields=['title'])
+                    data['episode'] = resolved_episode
 
             data['anime'] = target_anime
             for field, value in data.items():

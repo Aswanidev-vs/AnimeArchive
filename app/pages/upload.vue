@@ -111,6 +111,7 @@
                 min="1"
                 class="field"
                 placeholder="1"
+                @change="episodeTitleAutofill.scheduleRefresh()"
               />
             </label>
             <label class="queue__field">
@@ -121,6 +122,7 @@
                 min="1"
                 class="field"
                 placeholder="1"
+                @change="episodeTitleAutofill.scheduleRefresh()"
               />
             </label>
           </div>
@@ -131,18 +133,21 @@
               :value="activeItem.metadata.episodeTitle ?? ''"
               class="field"
               maxlength="255"
-              placeholder="Name this episode"
+              placeholder="Optional — auto-filled when found"
               aria-describedby="episode-title-hint"
               :aria-invalid="itemHasEpisodeTitleConflict(activeItem)"
               @input="onEpisodeTitleInput(activeItem, $event)"
+              @change="episodeTitleAutofill.scheduleRefresh()"
             />
             <span id="episode-title-hint" class="queue__hint">
-              Leave blank to keep this episode's current title; enter a name to create or rename it for every queued cut of the same episode.
+              Leave blank to keep this episode's current title; enter a name to title a new or untitled episode.
+            </span>
+            <span v-if="episodeTitleAutofill.hint.value" class="queue__hint">
+              {{ episodeTitleAutofill.hint.value }}
             </span>
             <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
               Another queued cut for this episode has a different title — make them match before uploading.
             </p>
-          </label>
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
@@ -272,7 +277,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check, X } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
@@ -282,6 +287,10 @@ import { api } from '~/services/api/client'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { MediaType, UploadItem } from '~/services/api/types'
 import type { AnimeSeriesSuggestion } from '~/services/anilist'
+import {
+  useEpisodeTitleAutofill,
+  type EpisodeTitleAutofillSnapshot,
+} from '~/composables/useEpisodeTitleAutofill'
 
 const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
   { value: 'series', label: 'Series' },
@@ -312,6 +321,63 @@ const modalOpen = ref(false)
 const activeId = ref('')
 const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
 const activeItem = computed(() => queue.value.find((item) => item.id === activeId.value) ?? queue.value[0] ?? null)
+
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+// Cuts that resolve to the same episode share one title: edits mirror onto the
+// other queued cuts of that episode, and conflicting values block uploading.
+const episodeGroupKey = (item: UploadItem): string => {
+  const series = normalizeSeriesTitle(item.metadata.seriesName)
+  const season = Number(item.metadata.season)
+  const number = Number(item.metadata.episodeNumber)
+  if (!series || !Number.isInteger(season) || season < 1) return ''
+  if (!Number.isInteger(number) || number < 1) return ''
+  return `${series}|${season}|${number}`
+}
+
+const applyEpisodeTitle = (item: UploadItem, value: string) => {
+  item.metadata.episodeTitle = value
+  const key = episodeGroupKey(item)
+  if (!key) return
+  for (const other of queue.value) {
+    if (other.id === item.id || other.status === 'uploading' || other.status === 'done') continue
+    if (episodeGroupKey(other) === key && other.metadata.episodeTitle !== value) {
+      other.metadata.episodeTitle = value
+    }
+  }
+}
+
+// Episode-title lookup ids are session sidecar state, never uploaded:
+// the suggestion that supplied them may not be the typed series name.
+const episodeSeriesRefs = ref<Record<string, { malId: number | null; anilistId: number | null }>>({})
+const episodeTitleSnapshots = ref<Record<string, EpisodeTitleAutofillSnapshot>>({})
+const episodeTitleAutofill = useEpisodeTitleAutofill({
+  getValue: () => activeItem.value?.metadata.episodeTitle ?? '',
+  setValue: (value) => {
+    if (activeItem.value) applyEpisodeTitle(activeItem.value, value)
+  },
+  getContext: () => ({
+    malId: activeItem.value ? (episodeSeriesRefs.value[activeItem.value.id]?.malId ?? null) : null,
+    anilistId: activeItem.value
+      ? (episodeSeriesRefs.value[activeItem.value.id]?.anilistId ?? null)
+      : null,
+    seriesName: activeItem.value?.metadata.seriesName ?? '',
+    season: activeItem.value?.metadata.season ?? 1,
+    episodeNumber: activeItem.value?.metadata.episodeNumber ?? null,
+  }),
+})
+watch(activeId, (nextId, prevId) => {
+  if (prevId && queue.value.some((q) => q.id === prevId)) {
+    episodeTitleSnapshots.value = {
+      ...episodeTitleSnapshots.value,
+      [prevId]: episodeTitleAutofill.snapshot(),
+    }
+  }
+  const next = queue.value.find((q) => q.id === nextId) ?? queue.value[0] ?? null
+  episodeTitleAutofill.prime(next?.metadata.episodeTitle ?? '')
+  const saved = next ? episodeTitleSnapshots.value[next.id] : undefined
+  if (saved) episodeTitleAutofill.restore(saved)
+})
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
@@ -370,30 +436,9 @@ const focusTagInput = (id: string) => {
   el?.focus()
 }
 
-const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
-
-// Cuts that resolve to the same episode share one title: edits mirror onto the
-// other queued cuts of that episode, and conflicting values block uploading.
-const episodeGroupKey = (item: UploadItem): string => {
-  const series = normalizeSeriesTitle(item.metadata.seriesName)
-  const season = Number(item.metadata.season)
-  const number = Number(item.metadata.episodeNumber)
-  if (!series || !Number.isInteger(season) || season < 1) return ''
-  if (!Number.isInteger(number) || number < 1) return ''
-  return `${series}|${season}|${number}`
-}
-
 const onEpisodeTitleInput = (item: UploadItem, event: Event) => {
-  const value = (event.target as HTMLInputElement).value
-  item.metadata.episodeTitle = value
-  const key = episodeGroupKey(item)
-  if (!key) return
-  for (const other of queue.value) {
-    if (other.id === item.id || other.status === 'uploading' || other.status === 'done') continue
-    if (episodeGroupKey(other) === key && other.metadata.episodeTitle !== value) {
-      other.metadata.episodeTitle = value
-    }
-  }
+  episodeTitleAutofill.onManualInput()
+  applyEpisodeTitle(item, (event.target as HTMLInputElement).value)
 }
 
 const episodeTitleConflicts = computed(() => {
@@ -458,7 +503,12 @@ const syncTypeFromSeries = (item: UploadItem) => {
 const onSeriesInput = (item: UploadItem, value: string) => {
   item.metadata.seriesName = value
   item.metadata.coverUrl = undefined
+  episodeSeriesRefs.value = {
+    ...episodeSeriesRefs.value,
+    [item.id]: { malId: null, anilistId: null },
+  }
   syncTypeFromSeries(item)
+  episodeTitleAutofill.scheduleRefresh()
 }
 
 const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => {
@@ -467,6 +517,11 @@ const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => 
   item.metadata.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
   if (existing?.mediaType) item.metadata.mediaType = existing.mediaType
   else if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
+  episodeSeriesRefs.value = {
+    ...episodeSeriesRefs.value,
+    [item.id]: { malId: suggestion.malId, anilistId: suggestion.id },
+  }
+  episodeTitleAutofill.scheduleRefresh()
 }
 
 const missingFields = (item: UploadItem): string[] => {
@@ -563,6 +618,12 @@ const remove = (id: string) => {
   if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
+  const refs = { ...episodeSeriesRefs.value }
+  delete refs[id]
+  episodeSeriesRefs.value = refs
+  const snaps = { ...episodeTitleSnapshots.value }
+  delete snaps[id]
+  episodeTitleSnapshots.value = snaps
   if (activeId.value === id) activeId.value = queue.value[0]?.id ?? ''
   if (!queue.value.length) {
     modalOpen.value = false
@@ -695,6 +756,9 @@ const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
   tagDrafts.value = {}
+  episodeSeriesRefs.value = {}
+  episodeTitleSnapshots.value = {}
+  episodeTitleAutofill.reset()
   activeId.value = ''
   modalOpen.value = false
 }

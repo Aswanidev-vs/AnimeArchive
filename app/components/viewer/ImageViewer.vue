@@ -256,13 +256,27 @@
           </label>
           <label class="edit-field">
             <span class="edit-label">Season</span>
-            <input v-model.number="editForm.season" class="field" type="number" min="1" />
+            <input v-model.number="editForm.season" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
           </label>
           <label class="edit-field">
             <span class="edit-label">Episode</span>
-            <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" />
+            <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
           </label>
         </div>
+        <label class="edit-field">
+          <span class="edit-label">Episode title <span class="edit-optional">(optional)</span></span>
+          <input
+            v-model.trim="editForm.episodeTitle"
+            class="field"
+            maxlength="255"
+            placeholder="Optional — auto-filled when found"
+            @input="episodeTitleAutofill.onManualInput"
+            @change="episodeTitleAutofill.scheduleRefresh()"
+          />
+          <span v-if="episodeTitleAutofill.hint.value" class="edit-hint">
+            {{ episodeTitleAutofill.hint.value }}
+          </span>
+        </label>
         <div class="edit-field">
           <span class="edit-label">Tags</span>
           <div class="tags-input" @click="focusEditTagInput">
@@ -349,6 +363,7 @@ import {
 } from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
 import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
+import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 import { useAuth } from '~/composables/useAuth'
 
@@ -452,11 +467,30 @@ const editForm = reactive({
   season: 1,
   episodeNumber: 1,
   coverUrl: undefined as string | undefined,
+  episodeTitle: '',
   sceneTitle: '',
   timecode: '',
   tags: [] as string[],
   characters: '',
   notes: '',
+})
+
+const editSeriesRef = ref<{ malId: number | null; anilistId: number | null }>({
+  malId: null,
+  anilistId: null,
+})
+const episodeTitleAutofill = useEpisodeTitleAutofill({
+  getValue: () => editForm.episodeTitle,
+  setValue: (value) => {
+    editForm.episodeTitle = value
+  },
+  getContext: () => ({
+    malId: editSeriesRef.value.malId,
+    anilistId: editSeriesRef.value.anilistId,
+    seriesName: editForm.seriesName,
+    season: editForm.season,
+    episodeNumber: editForm.episodeNumber,
+  }),
 })
 
 const commitEditTag = () => {
@@ -516,6 +550,8 @@ const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
 const onEditSeriesInput = (value: string) => {
   editForm.seriesName = value
   editForm.coverUrl = undefined
+  editSeriesRef.value = { malId: null, anilistId: null }
+  episodeTitleAutofill.scheduleRefresh()
   const match = animeIndex.value.find(
     (item) =>
       normalizeSeriesTitle(item.title) === normalizeSeriesTitle(value) ||
@@ -530,6 +566,8 @@ const onEditSeriesSelect = (suggestion: AnimeSeriesSuggestion) => {
   editForm.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
   if (existing?.mediaType) editForm.mediaType = existing.mediaType
   else if (suggestion.mediaType) editForm.mediaType = suggestion.mediaType
+  editSeriesRef.value = { malId: suggestion.malId, anilistId: suggestion.id }
+  episodeTitleAutofill.scheduleRefresh()
 }
 
 const splitMetadataList = (value: string): string[] => {
@@ -558,6 +596,9 @@ const openEdit = () => {
   editForm.season = current.value.season ?? 1
   editForm.episodeNumber = current.value.episodeNumber ?? 1
   editForm.coverUrl = undefined
+  editForm.episodeTitle = current.value.episodeTitle ?? ''
+  editSeriesRef.value = { malId: null, anilistId: null }
+  episodeTitleAutofill.prime(editForm.episodeTitle)
   editForm.sceneTitle = current.value.sceneTitle ?? ''
   editForm.timecode = current.value.timecode ?? ''
   editForm.tags = [...(current.value.tags ?? [])]
@@ -577,6 +618,7 @@ const closeEdit = () => {
   if (saving.value) return
   editing.value = false
   editError.value = ''
+  episodeTitleAutofill.reset()
   relockBodyAfterModal()
 }
 
@@ -607,6 +649,7 @@ const saveEdit = async () => {
       mediaType: editForm.mediaType,
       season,
       episodeNumber,
+      episodeTitle: editForm.episodeTitle.trim(),
       coverUrl: editForm.coverUrl,
       sceneTitle: editForm.sceneTitle.trim(),
       timecode: editForm.timecode.trim(),

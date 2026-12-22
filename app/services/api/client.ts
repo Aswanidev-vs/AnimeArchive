@@ -171,6 +171,7 @@ export const api: ApiClient = {
     const body: Record<string, unknown> = {}
     const writable = [
       'title',
+      'episodeTitle',
       'sceneTitle',
       'notes',
       'description',
@@ -229,7 +230,7 @@ export const api: ApiClient = {
     if (metadata.season != null) form.append('season', String(metadata.season))
     if (metadata.episodeTitle) form.append('episodeTitle', String(metadata.episodeTitle))
     if (metadata.timecode) form.append('timecode', String(metadata.timecode))
-    for (const key of ['title', 'sceneTitle', 'notes', 'description'] as const) {
+    for (const key of ['title', 'episodeTitle', 'sceneTitle', 'notes', 'description'] as const) {
       if (metadata[key]) form.append(key, String(metadata[key]))
     }
     appendList(form, 'characters', metadata.characters)

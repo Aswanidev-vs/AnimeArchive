@@ -75,6 +75,7 @@ export interface Screenshot {
   episodeId?: string
   season?: number | null
   episodeNumber?: number | null
+  episodeTitle?: string
   title?: string
   sceneTitle?: string
   characters: string[]
@@ -99,6 +100,7 @@ export interface Screenshot {
 
 export interface ScreenshotUpdate {
   title?: string
+  episodeTitle?: string
   sceneTitle?: string
   notes?: string
   description?: string

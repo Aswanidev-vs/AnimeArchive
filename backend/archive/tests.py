@@ -1337,6 +1337,49 @@ class ScreenshotWriteTests(ArchiveBase):
         self.img_shrine.refresh_from_db()
         self.assertEqual(self.img_shrine.title, 'Renamed Frame')
 
+    def test_patch_sets_and_clears_episode_title(self):
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'episodeTitle': 'Under the Lantern'}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'Under the Lantern')
+        self.img_shrine.episode.refresh_from_db()
+        self.assertEqual(self.img_shrine.episode.title, 'Under the Lantern')
+
+        # Omitting episodeTitle leaves the reel title untouched.
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'title': 'Renamed Again'}, format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'Under the Lantern')
+
+        cleared = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'episodeTitle': ''}, format='json',
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK, cleared.content)
+        self.assertEqual(cleared.json()['episodeTitle'], '')
+
+    def test_patch_episode_title_applies_to_new_reel(self):
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {
+                'seriesName': 'Brand New Series',
+                'season': 2,
+                'episodeNumber': 3,
+                'episodeTitle': 'A New Reel',
+            },
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['episodeTitle'], 'A New Reel')
+        new_anime = Anime.objects.get(title='Brand New Series')
+        episode = Episode.objects.get(anime=new_anime, season=2, number=3)
+        self.assertEqual(episode.title, 'A New Reel')
+
     def test_patch_bumps_updated_at_but_not_uploaded_at(self):
         before = self.client.get(f'/api/screenshots/{self.img_shrine.pk}/').json()
         time.sleep(0.02)
@@ -1584,20 +1627,9 @@ class ScreenshotUploadTests(ArchiveBase):
             season=2, episodeNumber=7, episodeTitle='  The Long Night  '
         )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'The Long Night')
         episode = Episode.objects.get(pk=res.json()['episodeId'])
         self.assertEqual((episode.season, episode.number, episode.title), (2, 7, 'The Long Night'))
-
-    def test_upload_updates_existing_episode_title_when_given(self):
-        res = self.upload_frame(episodeNumber=2, episodeTitle='Renamed Reel')
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        self.edo_eps[1].refresh_from_db()
-        self.assertEqual(self.edo_eps[1].title, 'Renamed Reel')
-
-        # Leaving the title blank on a later upload preserves the stored title.
-        res = self.upload_frame(episodeNumber=2)
-        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
-        self.edo_eps[1].refresh_from_db()
-        self.assertEqual(self.edo_eps[1].title, 'Renamed Reel')
 
     def test_upload_episode_title_requires_episode_number(self):
         before = Image.objects.count()
@@ -1606,6 +1638,31 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertIn('episodeTitle', res.json())
         self.assertEqual(Image.objects.count(), before)
         self.assertFalse(Episode.objects.filter(title='Orphan Title').exists())
+
+    def test_upload_sets_episode_title_when_blank(self):
+        self.edo_eps[1].title = ''
+        self.edo_eps[1].save(update_fields=['title'])
+        res = self.upload_frame(episodeTitle='Decline in the Rain')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'Decline in the Rain')
+        self.edo_eps[1].refresh_from_db()
+        self.assertEqual(self.edo_eps[1].title, 'Decline in the Rain')
+
+    def test_upload_episode_title_never_clobbers_existing(self):
+        self.edo_eps[1].title = 'Established Title'
+        self.edo_eps[1].save(update_fields=['title'])
+        res = self.upload_frame(episodeTitle='Should Not Win')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'Established Title')
+        self.edo_eps[1].refresh_from_db()
+        self.assertEqual(self.edo_eps[1].title, 'Established Title')
+
+    def test_upload_without_episode_title_leaves_episode_blank(self):
+        res = self.upload_frame(season=3, episodeNumber=9)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeTitle'], '')
+        episode = Episode.objects.get(pk=res.json()['episodeId'])
+        self.assertEqual(episode.title, '')
 
     def test_upload_stores_timecode(self):
         res = self.upload_frame(timecode='01:02:03')
