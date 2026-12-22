@@ -128,11 +128,20 @@
           <label class="queue__field">
             <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
             <input
-              v-model.trim="activeItem.metadata.episodeTitle"
+              :value="activeItem.metadata.episodeTitle ?? ''"
               class="field"
               maxlength="255"
               placeholder="Name this episode"
+              aria-describedby="episode-title-hint"
+              :aria-invalid="itemHasEpisodeTitleConflict(activeItem)"
+              @input="onEpisodeTitleInput(activeItem, $event)"
             />
+            <span id="episode-title-hint" class="queue__hint">
+              Leave blank to keep this episode's current title; enter a name to create or rename it for every queued cut of the same episode.
+            </span>
+            <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
+              Another queued cut for this episode has a different title — make them match before uploading.
+            </p>
           </label>
 
           <label class="queue__field">
@@ -227,7 +236,10 @@
           </div>
 
           <div class="up-foot__actions">
-            <span v-if="invalidCount" class="upload__hint">
+            <span v-if="hasEpisodeTitleConflicts" class="upload__hint">
+              Align episode titles for queued cuts of the same episode before uploading.
+            </span>
+            <span v-else-if="invalidCount" class="upload__hint">
               Complete the fields marked * for every queued cut.
             </span>
             <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
@@ -235,7 +247,7 @@
               v-if="uploading || pendingCount"
               type="button"
               class="btn btn--primary"
-              :disabled="uploading || invalidCount > 0"
+              :disabled="uploading || invalidCount > 0 || hasEpisodeTitleConflicts"
               :aria-busy="uploading"
               @click="startUpload"
             >
@@ -359,6 +371,58 @@ const focusTagInput = (id: string) => {
 }
 
 const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+// Cuts that resolve to the same episode share one title: edits mirror onto the
+// other queued cuts of that episode, and conflicting values block uploading.
+const episodeGroupKey = (item: UploadItem): string => {
+  const series = normalizeSeriesTitle(item.metadata.seriesName)
+  const season = Number(item.metadata.season)
+  const number = Number(item.metadata.episodeNumber)
+  if (!series || !Number.isInteger(season) || season < 1) return ''
+  if (!Number.isInteger(number) || number < 1) return ''
+  return `${series}|${season}|${number}`
+}
+
+const onEpisodeTitleInput = (item: UploadItem, event: Event) => {
+  const value = (event.target as HTMLInputElement).value
+  item.metadata.episodeTitle = value
+  const key = episodeGroupKey(item)
+  if (!key) return
+  for (const other of queue.value) {
+    if (other.id === item.id || other.status === 'uploading' || other.status === 'done') continue
+    if (episodeGroupKey(other) === key && other.metadata.episodeTitle !== value) {
+      other.metadata.episodeTitle = value
+    }
+  }
+}
+
+const episodeTitleConflicts = computed(() => {
+  const groups = new Map<string, Set<string>>()
+  for (const item of queue.value) {
+    const key = episodeGroupKey(item)
+    const title = (item.metadata.episodeTitle ?? '').trim().toLowerCase()
+    if (!key || !title) continue
+    const titles = groups.get(key) ?? new Set<string>()
+    titles.add(title)
+    groups.set(key, titles)
+  }
+  return new Set(
+    [...groups.entries()]
+      .filter(([, titles]) => titles.size > 1)
+      .map(([key]) => key),
+  )
+})
+
+const hasEpisodeTitleConflicts = computed(() => episodeTitleConflicts.value.size > 0)
+
+const itemHasEpisodeTitleConflict = (item: UploadItem): boolean => {
+  const key = episodeGroupKey(item)
+  return Boolean(
+    key
+      && (item.metadata.episodeTitle ?? '').trim()
+      && episodeTitleConflicts.value.has(key),
+  )
+}
 
 const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
   const titles = new Set(
@@ -654,7 +718,7 @@ const uploadOne = async (item: UploadItem) => {
 }
 
 const startUpload = async () => {
-  if (uploading.value) return
+  if (uploading.value || hasEpisodeTitleConflicts.value) return
   const work = queue.value
     .filter((item) => item.status === 'queued')
     .map((item) => {
@@ -998,6 +1062,11 @@ const startUpload = async () => {
 .queue__optional {
   color: var(--text-muted);
   font-weight: 400;
+}
+.queue__hint {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
 }
 .req {
   color: var(--danger);
