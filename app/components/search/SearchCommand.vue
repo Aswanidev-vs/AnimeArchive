@@ -150,6 +150,7 @@ const trapTab = (e: KeyboardEvent) => {
 const go = (r: SearchResult) => {
   if (r.type === 'anime') router.push(`/anime/${r.id}`)
   else if (r.type === 'collection') router.push('/collections')
+  else if (r.type === 'screenshot') router.push({ path: '/gallery', query: { cut: r.id } })
   else router.push('/gallery')
   close()
 }
