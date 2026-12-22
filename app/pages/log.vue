@@ -66,7 +66,7 @@
 
       <div v-if="entries.length" class="panel log__panel">
         <ul class="entries">
-          <li v-for="entry in entries" :key="entry.id" class="entry">
+          <li v-for="entry in rows" :key="entry.id" class="entry">
             <span class="entry__icon">
               <component :is="kindIcon(entry.kind)" :size="16" />
               <span class="sr-only">{{ kindLabel(entry.kind) }}</span>
@@ -82,9 +82,8 @@
               </span>
               <span class="entry__actor">
                 {{ entry.actor || 'system' }} ·
-                <time :datetime="entry.createdAt" :title="shortDate(entry.createdAt)">
-                  {{ timeAgo(entry.createdAt) }}
-                </time>
+                <time :datetime="entry.createdAt">{{ entry.absoluteTime }}</time>
+                <span v-if="entry.relativeTime"> ({{ entry.relativeTime }})</span>
               </span>
             </div>
           </li>
@@ -119,7 +118,7 @@ import { RefreshCw, ScrollText, ShieldCheck, Upload } from '@lucide/vue'
 import { useAdminActivityQuery } from '~/services/api/queries'
 import { useAuth } from '~/composables/useAuth'
 import type { ActivityKind } from '~/services/api/types'
-import { shortDate, timeAgo } from '~/utils/catalog'
+import { shortDateTime, timeAgo } from '~/utils/catalog'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 
 type KindFilter = 'all' | ActivityKind
@@ -149,6 +148,16 @@ const {
 } = useAdminActivityQuery(kind, PAGE_SIZE, isStaff)
 
 const entries = computed(() => data.value?.pages.flatMap((page) => page.entries) ?? [])
+const rows = computed(() =>
+  entries.value.map((entry) => {
+    const ageMs = Date.now() - new Date(entry.createdAt).getTime()
+    return {
+      ...entry,
+      absoluteTime: shortDateTime(entry.createdAt),
+      relativeTime: ageMs < 30 * 86_400_000 ? timeAgo(entry.createdAt) : '',
+    }
+  }),
+)
 const total = computed(() => data.value?.pages[0]?.total ?? 0)
 
 const selectKind = (value: KindFilter) => {
@@ -267,8 +276,10 @@ const statusDotClass = (status: string) => ({
 .entry__actor {
   font-family: var(--font-mono);
   font-size: 10px;
+  line-height: 15px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .dot {
   width: 6px;
