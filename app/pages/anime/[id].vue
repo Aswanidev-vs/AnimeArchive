@@ -48,9 +48,9 @@
           <span>Episodes</span>
           <span class="episodes-capsule__count">{{ episodes.length }}</span>
           <span v-if="activeEpisodeItem" class="episodes-capsule__active">
-            S{{ String(activeEpisodeItem.season ?? 1).padStart(2, '0') }} ·
-            E{{ String(activeEpisodeItem.number).padStart(2, '0') }}
-            <template v-if="activeEpisodeItem.title"> — {{ activeEpisodeItem.title }}</template>
+            <span class="mono">S{{ String(activeEpisodeItem.season ?? 1).padStart(2, '0') }} ·
+            E{{ String(activeEpisodeItem.number).padStart(2, '0') }}</span>
+            <span v-if="activeEpisodeItem.title" class="episodes-capsule__title"> — {{ activeEpisodeItem.title }}</span>
           </span>
           <ChevronDown :size="14" aria-hidden="true" class="episodes-capsule__chevron" />
         </button>
@@ -192,7 +192,7 @@
           </button>
         </div>
 
-        <p v-if="!filteredEpisodes.length" class="ep-browser__empty">
+        <p v-if="!filteredEpisodes.length" role="status" class="ep-browser__empty">
           No episodes match “{{ episodeQuery }}”.
         </p>
         <div v-else class="ep-browser__grid">
@@ -205,7 +205,7 @@
             <button
               type="button"
               class="ep-tile__select"
-              :aria-pressed="activeEpisode === e.id"
+              :aria-current="activeEpisode === e.id ? 'true' : undefined"
               @click="selectEpisode(e.id)"
             >
               <span class="ep-tile__code">
@@ -241,8 +241,8 @@
       </div>
 
       <template #actions>
-        <span class="ep-browser__range">{{ episodeRange }}</span>
-        <template v-if="episodePageCount > 1">
+        <span class="ep-browser__range" aria-live="polite">{{ episodeRange }}</span>
+        <div v-if="episodePageCount > 1" class="ep-browser__pager">
           <button
             type="button"
             class="btn btn--sm btn--ghost"
@@ -260,7 +260,7 @@
           >
             Next
           </button>
-        </template>
+        </div>
       </template>
     </AppModal>
 
@@ -972,11 +972,13 @@ const confirmEpisodeDelete = async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+.episodes-capsule__title {
+  font-family: var(--font-sans);
 }
 .episodes-capsule__chevron {
   flex-shrink: 0;
@@ -1019,7 +1021,7 @@ const confirmEpisodeDelete = async () => {
 }
 .ep-browser__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
   gap: 8px;
 }
 .ep-tile {
@@ -1121,6 +1123,12 @@ const confirmEpisodeDelete = async () => {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
+.ep-browser__pager {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
 .ep-browser__page {
   padding: 0 4px;
   font-family: var(--font-mono);
@@ -1135,6 +1143,17 @@ const confirmEpisodeDelete = async () => {
   }
   .ep-browser__search .field {
     height: 44px;
+  }
+}
+/* Phone footer: range gets its own line, Prev/page/Next share one equal row
+   instead of wrapping raggedly under AppModal's generic full-width rule. */
+@media (max-width: 479px) {
+  .ep-browser__range {
+    flex: 1 1 100%;
+    margin-right: 0;
+  }
+  .ep-browser__pager {
+    flex: 1 1 100%;
   }
 }
 .missing,
