@@ -65,9 +65,10 @@
               </span>
               <span class="entry__actor">
                 {{ entry.actor || 'system' }} ·
-                <time :datetime="entry.createdAt" :title="shortDate(entry.createdAt)">
-                  {{ timeAgo(entry.createdAt) }}
+                <time :datetime="entry.createdAt" :title="shortDateTime(entry.createdAt)">
+                  {{ shortDateTime(entry.createdAt) }}
                 </time>
+                <span>{{ ` (${timeAgo(entry.createdAt)})` }}</span>
               </span>
             </div>
           </li>
@@ -100,7 +101,7 @@ import { computed, ref } from 'vue'
 import { RefreshCw, ScrollText, ShieldCheck, Upload } from '@lucide/vue'
 import { useAdminActivityQuery } from '~/services/api/queries'
 import type { ActivityKind } from '~/services/api/types'
-import { shortDate, timeAgo } from '~/utils/catalog'
+import { shortDateTime, timeAgo } from '~/utils/catalog'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 
 type KindFilter = 'all' | ActivityKind
@@ -246,8 +247,10 @@ const statusDotClass = (status: string) => ({
 .entry__actor {
   font-family: var(--font-mono);
   font-size: 10px;
+  line-height: 15px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 .dot {
   width: 6px;

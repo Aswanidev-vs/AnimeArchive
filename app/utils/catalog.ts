@@ -33,5 +33,14 @@ export const timeAgo = (iso: string) => {
 export const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: 'short', year: 'numeric' })
 
+export const shortDateTime = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+
 export const dimensions = (width?: number, height?: number) =>
   width && height ? `${width} × ${height}` : ''
