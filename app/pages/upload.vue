@@ -111,6 +111,7 @@
                 min="1"
                 class="field"
                 placeholder="1"
+                @change="episodeTitleAutofill.scheduleRefresh()"
               />
             </label>
             <label class="queue__field">
@@ -121,9 +122,25 @@
                 min="1"
                 class="field"
                 placeholder="1"
+                @change="episodeTitleAutofill.scheduleRefresh()"
               />
             </label>
           </div>
+
+          <label class="queue__field">
+            <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
+            <input
+              v-model.trim="activeItem.metadata.episodeTitle"
+              class="field"
+              maxlength="255"
+              placeholder="Optional — auto-filled when found"
+              @input="episodeTitleAutofill.onManualInput"
+              @change="episodeTitleAutofill.scheduleRefresh()"
+            />
+            <span v-if="episodeTitleAutofill.hint.value" class="queue__hint">
+              {{ episodeTitleAutofill.hint.value }}
+            </span>
+          </label>
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
@@ -250,7 +267,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check, X } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
@@ -260,6 +277,10 @@ import { api } from '~/services/api/client'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { MediaType, UploadItem } from '~/services/api/types'
 import type { AnimeSeriesSuggestion } from '~/services/anilist'
+import {
+  useEpisodeTitleAutofill,
+  type EpisodeTitleAutofillSnapshot,
+} from '~/composables/useEpisodeTitleAutofill'
 
 const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
   { value: 'series', label: 'Series' },
@@ -290,6 +311,38 @@ const modalOpen = ref(false)
 const activeId = ref('')
 const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
 const activeItem = computed(() => queue.value.find((item) => item.id === activeId.value) ?? queue.value[0] ?? null)
+
+// Episode-title lookup ids are session sidecar state, never uploaded:
+// the suggestion that supplied them may not be the typed series name.
+const episodeSeriesRefs = ref<Record<string, { malId: number | null; anilistId: number | null }>>({})
+const episodeTitleSnapshots = ref<Record<string, EpisodeTitleAutofillSnapshot>>({})
+const episodeTitleAutofill = useEpisodeTitleAutofill({
+  getValue: () => activeItem.value?.metadata.episodeTitle ?? '',
+  setValue: (value) => {
+    if (activeItem.value) activeItem.value.metadata.episodeTitle = value
+  },
+  getContext: () => ({
+    malId: activeItem.value ? (episodeSeriesRefs.value[activeItem.value.id]?.malId ?? null) : null,
+    anilistId: activeItem.value
+      ? (episodeSeriesRefs.value[activeItem.value.id]?.anilistId ?? null)
+      : null,
+    seriesName: activeItem.value?.metadata.seriesName ?? '',
+    season: activeItem.value?.metadata.season ?? 1,
+    episodeNumber: activeItem.value?.metadata.episodeNumber ?? null,
+  }),
+})
+watch(activeId, (nextId, prevId) => {
+  if (prevId && queue.value.some((q) => q.id === prevId)) {
+    episodeTitleSnapshots.value = {
+      ...episodeTitleSnapshots.value,
+      [prevId]: episodeTitleAutofill.snapshot(),
+    }
+  }
+  const next = queue.value.find((q) => q.id === nextId) ?? queue.value[0] ?? null
+  episodeTitleAutofill.prime(next?.metadata.episodeTitle ?? '')
+  const saved = next ? episodeTitleSnapshots.value[next.id] : undefined
+  if (saved) episodeTitleAutofill.restore(saved)
+})
 
 const statusLabel = (status: UploadItem['status']) =>
   ({ queued: 'Queued', uploading: 'Uploading', done: 'Done', error: 'Error' })[status]
@@ -384,7 +437,12 @@ const syncTypeFromSeries = (item: UploadItem) => {
 const onSeriesInput = (item: UploadItem, value: string) => {
   item.metadata.seriesName = value
   item.metadata.coverUrl = undefined
+  episodeSeriesRefs.value = {
+    ...episodeSeriesRefs.value,
+    [item.id]: { malId: null, anilistId: null },
+  }
   syncTypeFromSeries(item)
+  episodeTitleAutofill.scheduleRefresh()
 }
 
 const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => {
@@ -393,6 +451,11 @@ const onSeriesSelect = (item: UploadItem, suggestion: AnimeSeriesSuggestion) => 
   item.metadata.coverUrl = existing?.coverUrl || suggestion.coverUrl || undefined
   if (existing?.mediaType) item.metadata.mediaType = existing.mediaType
   else if (suggestion.mediaType) item.metadata.mediaType = suggestion.mediaType
+  episodeSeriesRefs.value = {
+    ...episodeSeriesRefs.value,
+    [item.id]: { malId: suggestion.malId, anilistId: suggestion.id },
+  }
+  episodeTitleAutofill.scheduleRefresh()
 }
 
 const missingFields = (item: UploadItem): string[] => {
@@ -468,6 +531,7 @@ const addFiles = (files: File[]) => {
         mediaType: 'series',
         season: 1,
         episodeNumber: 1,
+        episodeTitle: '',
         tags: [],
         timecode: '',
         notes: '',
@@ -488,6 +552,12 @@ const remove = (id: string) => {
   if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
+  const refs = { ...episodeSeriesRefs.value }
+  delete refs[id]
+  episodeSeriesRefs.value = refs
+  const snaps = { ...episodeTitleSnapshots.value }
+  delete snaps[id]
+  episodeTitleSnapshots.value = snaps
   if (activeId.value === id) activeId.value = queue.value[0]?.id ?? ''
   if (!queue.value.length) {
     modalOpen.value = false
@@ -620,6 +690,9 @@ const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
   queue.value = []
   tagDrafts.value = {}
+  episodeSeriesRefs.value = {}
+  episodeTitleSnapshots.value = {}
+  episodeTitleAutofill.reset()
   activeId.value = ''
   modalOpen.value = false
 }
@@ -987,6 +1060,11 @@ const startUpload = async () => {
 .queue__optional {
   color: var(--text-muted);
   font-weight: 400;
+}
+.queue__hint {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--text-muted);
 }
 .req {
   color: var(--danger);

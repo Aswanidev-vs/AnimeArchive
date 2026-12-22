@@ -1,0 +1,346 @@
+import { fetchAniListMediaById, normalizeSeriesQuery } from './anilist'
+
+export interface EpisodeTitleContext {
+  anilistId?: number | null
+  malId?: number | null
+  seriesName?: string
+  /** Archive season; partitions caches (MAL entries are per-season). */
+  season?: number | null
+}
+
+export type EpisodeTitleSource = 'jikan' | 'jikan-title-search' | 'anilist'
+
+export interface ResolvedEpisodeTitle {
+  title: string
+  source: EpisodeTitleSource
+}
+
+export interface JikanEpisode {
+  /** In the Jikan episodes list `mal_id` is the episode number. */
+  mal_id: number
+  title: string
+}
+
+const JIKAN_BASE = 'https://api.jikan.moe/v4'
+const JIKAN_MIN_INTERVAL_MS = 400
+const JIKAN_PAGE_SIZE = 100
+const JIKAN_MAX_PAGES = 50
+const LIST_CACHE_LIMIT = 50
+
+function cleanText(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed || null
+}
+
+function normalizeTitleKey(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+/**
+ * Parse an AniList streaming-episode title such as
+ * "Episode 1 - To You, 2,000 Years in the Future (1)".
+ * Returns null when no leading episode number can be read — never guess.
+ */
+export function parseStreamingEpisodeTitle(
+  raw: unknown,
+): { episodeNumber: number; title: string } | null {
+  const text = cleanText(raw)?.replace(/\s+/g, ' ')
+  if (!text) return null
+  const match =
+    text.match(/^episode\s+([\d,]+)\s*(?:[-–—:]\s*)?(.*)$/i) ??
+    text.match(/^([\d,]+)\s*[-–—:]\s*(.+)$/)
+  if (!match) return null
+  const rawNumber = match[1]
+  if (!rawNumber) return null
+  const episodeNumber = Number(rawNumber.replace(/,/g, ''))
+  const title = (match[2] ?? '').trim()
+  if (!Number.isInteger(episodeNumber) || episodeNumber < 1 || !title) return null
+  return { episodeNumber, title }
+}
+
+export function findStreamingEpisodeTitle(
+  titles: readonly string[],
+  episodeNumber: number,
+): string | null {
+  for (const raw of titles) {
+    const parsed = parseStreamingEpisodeTitle(raw)
+    if (parsed && parsed.episodeNumber === episodeNumber) return parsed.title
+  }
+  return null
+}
+
+/** Exact-number pick from a Jikan episode list (5 must never match 15/50). */
+export function pickJikanEpisodeTitle(
+  episodes: readonly JikanEpisode[],
+  episodeNumber: number,
+): string | null {
+  const hit = episodes.find((ep) => ep.mal_id === episodeNumber && ep.title.trim())
+  return hit ? hit.title.trim() : null
+}
+
+// --- Jikan throttle: single-flight chain, ~2.5 starts/sec (< 3/s limit) ---
+let jikanChain: Promise<unknown> = Promise.resolve()
+let nextJikanAt = 0
+
+function abortError(): Error {
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function scheduleJikan<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  const run = async (): Promise<T> => {
+    if (signal?.aborted) throw abortError()
+    const wait = Math.max(0, nextJikanAt - Date.now())
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+    if (signal?.aborted) throw abortError()
+    nextJikanAt = Date.now() + JIKAN_MIN_INTERVAL_MS
+    return fn()
+  }
+  const pending = jikanChain.then(run, run)
+  jikanChain = pending.then(
+    () => undefined,
+    () => undefined,
+  )
+  return pending
+}
+
+async function fetchJikanJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  return scheduleJikan(async () => {
+    const response = await fetch(url, { signal, headers: { Accept: 'application/json' } })
+    if (!response.ok) throw new Error(`Jikan request failed (${response.status})`)
+    return response.json()
+  }, signal)
+}
+
+// --- Jikan episode lists, cached per (MAL entry, season) ---
+interface EpisodeListCache {
+  titles: Map<number, string>
+  fetchedPages: Set<number>
+  inflight: Map<number, Promise<void>>
+  lastVisiblePage: number | null
+  complete: boolean
+}
+
+const episodeListCaches = new Map<string, EpisodeListCache>()
+
+function episodeListCacheFor(key: string): EpisodeListCache {
+  let cache = episodeListCaches.get(key)
+  if (!cache) {
+    cache = {
+      titles: new Map(),
+      fetchedPages: new Set(),
+      inflight: new Map(),
+      lastVisiblePage: null,
+      complete: false,
+    }
+    episodeListCaches.set(key, cache)
+    while (episodeListCaches.size > LIST_CACHE_LIMIT) {
+      const oldest = episodeListCaches.keys().next().value
+      if (oldest === undefined) break
+      episodeListCaches.delete(oldest)
+    }
+  }
+  return cache
+}
+
+async function loadJikanEpisodePage(
+  cache: EpisodeListCache,
+  malId: number,
+  page: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (cache.fetchedPages.has(page)) return
+  const existing = cache.inflight.get(page)
+  if (existing) return existing
+  const pending = (async () => {
+    const body = await fetchJikanJson(
+      `${JIKAN_BASE}/anime/${malId}/episodes?page=${page}`,
+      signal,
+    )
+    if (!body || typeof body !== 'object') throw new Error('Jikan episodes malformed')
+    const record = body as {
+      data?: unknown
+      pagination?: { has_next_page?: unknown; last_visible_page?: unknown }
+    }
+    const data = Array.isArray(record.data) ? record.data : []
+    data.forEach((item, index) => {
+      if (!item || typeof item !== 'object') return
+      const entry = item as {
+        mal_id?: unknown
+        title?: unknown
+        title_romanji?: unknown
+        title_japanese?: unknown
+      }
+      const title =
+        cleanText(entry.title) ?? cleanText(entry.title_romanji) ?? cleanText(entry.title_japanese)
+      if (!title) return
+      const malIdValue = entry.mal_id
+      const number =
+        typeof malIdValue === 'number' && Number.isInteger(malIdValue) && malIdValue >= 1
+          ? malIdValue
+          : (page - 1) * JIKAN_PAGE_SIZE + index + 1
+      if (!cache.titles.has(number)) cache.titles.set(number, title)
+    })
+    cache.fetchedPages.add(page)
+    const lastVisible = record.pagination?.last_visible_page
+    if (typeof lastVisible === 'number' && Number.isFinite(lastVisible) && lastVisible > 0) {
+      cache.lastVisiblePage = lastVisible
+    }
+    if (record.pagination?.has_next_page !== true) cache.complete = true
+  })().finally(() => {
+    cache.inflight.delete(page)
+  })
+  cache.inflight.set(page, pending)
+  return pending
+}
+
+async function findJikanEpisodeTitle(
+  ctx: EpisodeTitleContext,
+  malId: number,
+  episodeNumber: number,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  const cache = episodeListCacheFor(`${malId}:${ctx.season ?? 1}`)
+  const targetedPage = Math.ceil(episodeNumber / JIKAN_PAGE_SIZE)
+  try {
+    await loadJikanEpisodePage(cache, malId, targetedPage, signal)
+  } catch {
+    return null
+  }
+  if (cache.titles.has(episodeNumber)) return cache.titles.get(episodeNumber) ?? null
+  if (cache.complete) return null
+  // Targeted page missed (page-size heuristic) — scan in order until found.
+  for (let page = 1; page <= JIKAN_MAX_PAGES; page += 1) {
+    if (cache.fetchedPages.has(page)) continue
+    if (cache.lastVisiblePage !== null && page > cache.lastVisiblePage) break
+    try {
+      await loadJikanEpisodePage(cache, malId, page, signal)
+    } catch {
+      return cache.titles.get(episodeNumber) ?? null
+    }
+    if (cache.titles.has(episodeNumber)) return cache.titles.get(episodeNumber) ?? null
+    if (cache.complete) break
+  }
+  return cache.titles.get(episodeNumber) ?? null
+}
+
+// --- Jikan title search (only when no MAL id is known) ---
+const malIdSearchCache = new Map<string, Promise<number | null>>()
+
+function jikanSearchTitles(item: Record<string, unknown>): string[] {
+  const titles: string[] = []
+  for (const key of ['title', 'title_english', 'title_japanese'] as const) {
+    const value = cleanText(item[key])
+    if (value) titles.push(value)
+  }
+  if (Array.isArray(item.titles)) {
+    for (const entry of item.titles) {
+      if (entry && typeof entry === 'object') {
+        const value = cleanText((entry as { title?: unknown }).title)
+        if (value) titles.push(value)
+      }
+    }
+  }
+  if (Array.isArray(item.title_synonyms)) {
+    for (const synonym of item.title_synonyms) {
+      const value = cleanText(synonym)
+      if (value) titles.push(value)
+    }
+  }
+  return titles
+}
+
+async function searchJikanByTitle(
+  seriesName: string,
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const key = normalizeSeriesQuery(seriesName)
+  if (!key) return null
+  let pending = malIdSearchCache.get(key)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const url = `${JIKAN_BASE}/anime?q=${encodeURIComponent(seriesName.trim())}&limit=10&order_by=members&sort=desc&sfw=true`
+        const body = await fetchJikanJson(url, signal)
+        if (!body || typeof body !== 'object') return null
+        const data = (body as { data?: unknown }).data
+        if (!Array.isArray(data)) return null
+        const wanted = normalizeTitleKey(seriesName)
+        for (const item of data) {
+          if (!item || typeof item !== 'object') continue
+          const entry = item as Record<string, unknown>
+          const malId = entry.mal_id
+          if (typeof malId !== 'number' || !Number.isInteger(malId) || malId <= 0) continue
+          if (jikanSearchTitles(entry).some((t) => normalizeTitleKey(t) === wanted)) {
+            return malId
+          }
+        }
+        return null
+      } catch {
+        malIdSearchCache.delete(key)
+        return null
+      }
+    })()
+    malIdSearchCache.set(key, pending)
+    while (malIdSearchCache.size > LIST_CACHE_LIMIT) {
+      const oldest = malIdSearchCache.keys().next().value
+      if (oldest === undefined) break
+      malIdSearchCache.delete(oldest)
+    }
+  }
+  return pending
+}
+
+/**
+ * Resolve an episode title: Jikan (by MAL id, else exact title search) first,
+ * AniList streaming episodes as fallback. Never rejects — null means the
+ * caller leaves the field for manual entry.
+ */
+export async function resolveEpisodeTitle(
+  ctx: EpisodeTitleContext,
+  episodeNumber: number,
+  signal?: AbortSignal,
+): Promise<ResolvedEpisodeTitle | null> {
+  try {
+    if (!Number.isInteger(episodeNumber) || episodeNumber < 1) return null
+    let malId: number | null =
+      typeof ctx.malId === 'number' && ctx.malId > 0 ? ctx.malId : null
+    let streamingTitles: string[] | null = null
+
+    if (!malId && ctx.anilistId) {
+      const media = await fetchAniListMediaById(ctx.anilistId, signal)
+      streamingTitles = media.streamingTitles
+      malId = media.idMal
+    }
+
+    let source: EpisodeTitleSource = 'jikan'
+    if (!malId && ctx.seriesName?.trim()) {
+      malId = await searchJikanByTitle(ctx.seriesName, signal)
+      source = 'jikan-title-search'
+    }
+
+    if (malId) {
+      const title = await findJikanEpisodeTitle(ctx, malId, episodeNumber, signal)
+      if (title) return { title, source }
+    }
+
+    if (ctx.anilistId) {
+      streamingTitles ??= (await fetchAniListMediaById(ctx.anilistId, signal)).streamingTitles
+      const title = findStreamingEpisodeTitle(streamingTitles, episodeNumber)
+      if (title) return { title, source: 'anilist' }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** Test helper: clears lookup caches and the Jikan throttle clock. */
+export function resetEpisodeTitleCacheForTests(): void {
+  episodeListCaches.clear()
+  malIdSearchCache.clear()
+  jikanChain = Promise.resolve()
+  nextJikanAt = 0
+}

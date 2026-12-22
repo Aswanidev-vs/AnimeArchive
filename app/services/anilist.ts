@@ -2,6 +2,8 @@ import type { MediaType } from './api/types'
 
 export interface AnimeSeriesSuggestion {
   id: number
+  /** MyAnimeList id (`idMal`) when AniList knows it; drives Jikan episode lookup. */
+  malId: number | null
   /** Preferred series name: English when available, then romaji, then native. */
   title: string
   romaji: string | null
@@ -25,6 +27,7 @@ const SEARCH_QUERY = `query ($search: String!) {
   Page(perPage: ${PER_PAGE}) {
     media(search: $search, type: ANIME, sort: SEARCH_MATCH, isAdult: false) {
       id
+      idMal
       title { romaji english native }
       synonyms
       format
@@ -62,6 +65,7 @@ interface RawTitle {
 
 interface RawMedia {
   id?: unknown
+  idMal?: unknown
   title?: unknown
   synonyms?: unknown
   format?: unknown
@@ -218,6 +222,10 @@ function toSuggestion(raw: unknown): AnimeSeriesSuggestion | null {
   const format = cleanFormat(entry.format)
   const seasonYear =
     typeof entry.seasonYear === 'number' && Number.isFinite(entry.seasonYear) ? entry.seasonYear : null
+  const malId =
+    typeof entry.idMal === 'number' && Number.isFinite(entry.idMal) && entry.idMal > 0
+      ? entry.idMal
+      : null
   const episodes =
     typeof entry.episodes === 'number' && Number.isFinite(entry.episodes) ? entry.episodes : null
 
@@ -229,6 +237,7 @@ function toSuggestion(raw: unknown): AnimeSeriesSuggestion | null {
 
   return {
     id,
+    malId,
     title,
     romaji,
     english,
@@ -290,6 +299,13 @@ export async function searchAnimeSeries(
 
 const coverCache = new Map<string, Promise<string>>()
 
+/** Test helper: clears the in-memory AniList caches. */
+export function resetAniListCachesForTests(): void {
+  cache.clear()
+  coverCache.clear()
+  mediaByIdCache.clear()
+}
+
 /** Resolve a cover URL for an archive series missing `coverUrl`, via AniList. */
 export async function resolveAnimeCover(title: string, altTitle?: string): Promise<string> {
   const queries = [title, altTitle]
@@ -310,4 +326,77 @@ export async function resolveAnimeCover(title: string, altTitle?: string): Promi
     if (cover) return cover
   }
   return ''
+}
+
+export interface AniListMediaRef {
+  idMal: number | null
+  streamingTitles: string[]
+}
+
+const MEDIA_BY_ID_QUERY = `query ($id: Int!) {
+  Media(id: $id, type: ANIME) {
+    idMal
+    streamingEpisodes { title }
+  }
+}`
+
+const mediaByIdCache = new Map<number, Promise<AniListMediaRef>>()
+
+/**
+ * AniList media ref for episode-title fallback: the MAL id (for Jikan) and
+ * raw streaming-episode titles. Fail-soft: any failure resolves to empty
+ * data and evicts the cache entry so a later lookup may retry.
+ */
+export async function fetchAniListMediaById(
+  anilistId: number,
+  signal?: AbortSignal,
+): Promise<AniListMediaRef> {
+  const empty: AniListMediaRef = { idMal: null, streamingTitles: [] }
+  if (!Number.isInteger(anilistId) || anilistId <= 0) return empty
+  let pending = mediaByIdCache.get(anilistId)
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const response = await fetch(ANILIST_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ query: MEDIA_BY_ID_QUERY, variables: { id: anilistId } }),
+          signal,
+        })
+        if (!response.ok) throw new Error(`AniList lookup failed (${response.status})`)
+        const parsed = (await response.json()) as unknown
+        if (!parsed || typeof parsed !== 'object') return empty
+        const media = (parsed as { data?: { Media?: unknown } }).data?.Media
+        if (!media || typeof media !== 'object') return empty
+        const entry = media as { idMal?: unknown; streamingEpisodes?: unknown }
+        const idMal =
+          typeof entry.idMal === 'number' && Number.isFinite(entry.idMal) && entry.idMal > 0
+            ? entry.idMal
+            : null
+        const streamingTitles = Array.isArray(entry.streamingEpisodes)
+          ? entry.streamingEpisodes
+              .map((item) =>
+                item && typeof item === 'object'
+                  ? cleanText((item as { title?: unknown }).title)
+                  : null,
+              )
+              .filter((value): value is string => value !== null)
+          : []
+        return { idMal, streamingTitles }
+      } catch {
+        mediaByIdCache.delete(anilistId)
+        return empty
+      }
+    })()
+    mediaByIdCache.set(anilistId, pending)
+    while (mediaByIdCache.size > CACHE_LIMIT) {
+      const oldest = mediaByIdCache.keys().next().value
+      if (oldest === undefined) break
+      mediaByIdCache.delete(oldest)
+    }
+  }
+  return pending
 }

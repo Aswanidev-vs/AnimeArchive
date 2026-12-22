@@ -280,6 +280,7 @@ class ImageSerializer(serializers.ModelSerializer):
     episodeId = serializers.SerializerMethodField()
     season = serializers.SerializerMethodField()
     episodeNumber = serializers.SerializerMethodField()
+    episodeTitle = serializers.SerializerMethodField()
     title = serializers.CharField(allow_blank=True)
     sceneTitle = serializers.CharField(source='scene_title', allow_blank=True)
     characters = JSONOrListField()
@@ -301,7 +302,7 @@ class ImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Image
         fields = [
-            'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'title',
+            'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'episodeTitle', 'title',
             'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
             'storage', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
             'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
@@ -333,6 +334,9 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def get_episodeNumber(self, obj):
         return obj.episode.number if obj.episode_id and obj.episode else None
+
+    def get_episodeTitle(self, obj):
+        return obj.episode.title if obj.episode_id and obj.episode else ''
 
     def get_tags(self, obj):
         # Prefetched by the viewset; falls back to a query for ad-hoc use.
@@ -471,6 +475,9 @@ class ImageUpdateSerializer(serializers.Serializer):
     )
     season = serializers.IntegerField(required=False, min_value=1)
     episodeNumber = serializers.IntegerField(required=False, min_value=1, write_only=True)
+    episodeTitle = serializers.CharField(
+        required=False, allow_blank=True, write_only=True, max_length=255
+    )
 
     def validate(self, attrs):
         anime = attrs.get('anime')
@@ -504,6 +511,9 @@ class ImageUploadSerializer(serializers.Serializer):
     )
     season = serializers.IntegerField(required=False, min_value=1, default=1)
     episodeNumber = serializers.IntegerField(required=False, allow_null=True, write_only=True)
+    episodeTitle = serializers.CharField(
+        required=False, allow_blank=True, write_only=True, max_length=255, default=''
+    )
     title = serializers.CharField(required=False, allow_blank=True, default='')
     sceneTitle = serializers.CharField(
         source='scene_title', required=False, allow_blank=True, default=''
@@ -530,6 +540,7 @@ class ImageUploadSerializer(serializers.Serializer):
         season = attrs.pop('season', 1) or 1
         episode = attrs.get('episode')
         episode_number = attrs.pop('episodeNumber', None)
+        episode_title = (attrs.pop('episodeTitle', '') or '').strip()
 
         with transaction.atomic():
             if anime is None:
@@ -570,5 +581,10 @@ class ImageUploadSerializer(serializers.Serializer):
                     number=episode_number,
                 )
                 attrs['episode'] = episode
+
+            if episode_title and episode is not None and not episode.title:
+                # First resolved title wins; later uploads never clobber it.
+                episode.title = episode_title
+                episode.save(update_fields=['title'])
 
         return attrs

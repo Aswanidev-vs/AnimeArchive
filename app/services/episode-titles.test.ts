@@ -1,0 +1,286 @@
+import { ref } from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resetAniListCachesForTests } from './anilist'
+import {
+  findStreamingEpisodeTitle,
+  parseStreamingEpisodeTitle,
+  pickJikanEpisodeTitle,
+  resetEpisodeTitleCacheForTests,
+  resolveEpisodeTitle,
+} from './episode-titles'
+import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
+
+type AniListMediaStub = {
+  idMal: number | null
+  streamingTitles: string[]
+}
+
+let anilistMedia: AniListMediaStub = { idMal: null, streamingTitles: [] }
+let jikanEpisodesPage: (malId: number, page: number) => unknown
+let jikanSearchData: unknown[] = []
+let jikanFail = false
+let anilistQueries: string[] = []
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function installFetchStub() {
+  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input)
+    if (url.includes('api.jikan.moe')) {
+      if (jikanFail) return jsonResponse({ status: 429 }, 429)
+      if (url.includes('/episodes')) {
+        const match = url.match(/\/anime\/(\d+)\/episodes\?page=(\d+)/)
+        if (!match) return jsonResponse({}, 404)
+        return jsonResponse(jikanEpisodesPage(Number(match[1]), Number(match[2])))
+      }
+      if (url.includes('/anime?')) return jsonResponse({ data: jikanSearchData })
+      return jsonResponse({}, 404)
+    }
+    if (url.includes('graphql.anilist.co')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
+      anilistQueries.push(body.query ?? '')
+      return jsonResponse({
+        data: {
+          Media: {
+            idMal: anilistMedia.idMal,
+            streamingEpisodes: anilistMedia.streamingTitles.map((title) => ({ title })),
+          },
+        },
+      })
+    }
+    return jsonResponse({}, 404)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function jikanPage(
+  malId: number,
+  page: number,
+  titlesByNumber: Record<number, string>,
+  hasNext = false,
+) {
+  return (requestedMalId: number, requestedPage: number) => {
+    if (requestedMalId !== malId) return { data: [], pagination: { has_next_page: false, last_visible_page: 1 } }
+    if (requestedPage !== page) {
+      return { data: [], pagination: { has_next_page: hasNext, last_visible_page: page } }
+    }
+    return {
+      data: Object.entries(titlesByNumber).map(([number, title]) => ({
+        mal_id: Number(number),
+        title,
+      })),
+      pagination: { has_next_page: hasNext, last_visible_page: page },
+    }
+  }
+}
+
+beforeEach(() => {
+  resetEpisodeTitleCacheForTests()
+  resetAniListCachesForTests()
+  anilistMedia = { idMal: null, streamingTitles: [] }
+  jikanSearchData = []
+  jikanFail = false
+  anilistQueries = []
+  jikanEpisodesPage = () => ({ data: [], pagination: { has_next_page: false, last_visible_page: 1 } })
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('parseStreamingEpisodeTitle', () => {
+  it('parses the AniList "Episode N - Title" format', () => {
+    expect(
+      parseStreamingEpisodeTitle(
+        'Episode 1 - To You, 2,000 Years in the Future - The Fall of Zhiganshina (1)',
+      ),
+    ).toEqual({
+      episodeNumber: 1,
+      title: 'To You, 2,000 Years in the Future - The Fall of Zhiganshina (1)',
+    })
+    expect(parseStreamingEpisodeTitle('Episode 12: Wound')).toEqual({
+      episodeNumber: 12,
+      title: 'Wound',
+    })
+  })
+
+  it('rejects titles without a readable episode number', () => {
+    expect(parseStreamingEpisodeTitle('Special Episode')).toBeNull()
+    expect(parseStreamingEpisodeTitle('Episode 5')).toBeNull()
+    expect(parseStreamingEpisodeTitle('')).toBeNull()
+    expect(parseStreamingEpisodeTitle(42)).toBeNull()
+    expect(parseStreamingEpisodeTitle(null)).toBeNull()
+  })
+
+  it('matches episode numbers exactly, never by substring', () => {
+    const titles = ['Episode 5 - Five', 'Episode 15 - Fifteen', 'Episode 50 - Fifty']
+    expect(findStreamingEpisodeTitle(titles, 5)).toBe('Five')
+    expect(findStreamingEpisodeTitle(titles, 15)).toBe('Fifteen')
+    expect(findStreamingEpisodeTitle(titles, 1)).toBeNull()
+  })
+
+  it('picks Jikan titles by exact mal_id only', () => {
+    const episodes = [
+      { mal_id: 5, title: 'Five' },
+      { mal_id: 15, title: 'Fifteen' },
+      { mal_id: 50, title: '  ' },
+    ]
+    expect(pickJikanEpisodeTitle(episodes, 5)).toBe('Five')
+    expect(pickJikanEpisodeTitle(episodes, 50)).toBeNull()
+    expect(pickJikanEpisodeTitle(episodes, 1)).toBeNull()
+  })
+})
+
+describe('resolveEpisodeTitle', () => {
+  it('resolves from Jikan via the MAL id without calling AniList', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'To You', 2: 'That Day' })
+    const resolved = await resolveEpisodeTitle({ malId: 16498 }, 2)
+    expect(resolved).toEqual({ title: 'That Day', source: 'jikan' })
+    expect(anilistQueries).toHaveLength(0)
+  })
+
+  it('falls back to AniList streaming titles when Jikan misses', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'To You' })
+    anilistMedia = {
+      idMal: 16498,
+      streamingTitles: ['Episode 1 - To You', 'Episode 2 - That Day'],
+    }
+    const resolved = await resolveEpisodeTitle({ malId: 16498, anilistId: 16498 }, 2)
+    expect(resolved).toEqual({ title: 'That Day', source: 'anilist' })
+  })
+
+  it('uses the AniList media idMal when the suggestion has none', async () => {
+    installFetchStub()
+    anilistMedia = { idMal: 999, streamingTitles: [] }
+    jikanEpisodesPage = jikanPage(999, 1, { 3: 'Third' })
+    const resolved = await resolveEpisodeTitle({ anilistId: 555 }, 3)
+    expect(resolved).toEqual({ title: 'Third', source: 'jikan' })
+  })
+
+  it('falls back to an exact Jikan title search when no ids are known', async () => {
+    installFetchStub()
+    jikanSearchData = [
+      { mal_id: 1, title: 'Attack on Titan: Junior High' },
+      { mal_id: 16498, title_english: 'Attack on Titan', title: 'Shingeki no Kyojin' },
+    ]
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'To You' })
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
+    expect(resolved).toEqual({ title: 'To You', source: 'jikan-title-search' })
+  })
+
+  it('finds episodes beyond the first Jikan page', async () => {
+    installFetchStub()
+    const page1 = Object.fromEntries(
+      Array.from({ length: 100 }, (_, i) => [i + 1, `Episode ${i + 1}`]),
+    )
+    const combined = (malId: number, page: number) =>
+      page === 1
+        ? jikanPage(malId, 1, page1, true)(malId, page)
+        : jikanPage(malId, 2, { 150: 'Finale' })(malId, page)
+    jikanEpisodesPage = combined
+    const resolved = await resolveEpisodeTitle({ malId: 21 }, 150)
+    expect(resolved).toEqual({ title: 'Finale', source: 'jikan' })
+  })
+
+  it('caches episode lists per series so later episodes do not refetch', async () => {
+    const fetchMock = installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'One', 2: 'Two' })
+    await resolveEpisodeTitle({ malId: 16498 }, 1)
+    await resolveEpisodeTitle({ malId: 16498 }, 2)
+    const episodeFetches = fetchMock.mock.calls.filter(([input]) =>
+      String(input).includes('/episodes'),
+    )
+    expect(episodeFetches).toHaveLength(1)
+  })
+
+  it('returns null (never rejects) when every source fails', async () => {
+    installFetchStub()
+    jikanFail = true
+    anilistMedia = { idMal: 16498, streamingTitles: [] }
+    await expect(
+      resolveEpisodeTitle({ anilistId: 16498, seriesName: 'Attack on Titan' }, 1),
+    ).resolves.toBeNull()
+    await expect(resolveEpisodeTitle({ malId: 16498 }, 0)).resolves.toBeNull()
+  })
+})
+
+describe('useEpisodeTitleAutofill', () => {
+  function setup() {
+    const value = ref('')
+    const context = ref({
+      malId: null as number | null,
+      anilistId: null as number | null,
+      seriesName: 'Attack on Titan',
+      season: 1,
+      episodeNumber: 1 as number | null,
+    })
+    const autofill = useEpisodeTitleAutofill({
+      getValue: () => value.value,
+      setValue: (v) => {
+        value.value = v
+      },
+      getContext: () => context.value,
+    })
+    return { value, context, autofill }
+  }
+
+  it('auto-fills, preserves manual edits, and clears stale titles on a miss', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'Auto One', 2: 'Auto Two' })
+    const { value, context, autofill } = setup()
+    context.value.malId = 16498
+    autofill.prime('')
+    await autofill.refresh()
+    expect(value.value).toBe('Auto One')
+    expect(autofill.status.value).toBe('found')
+
+    // Manual edit wins over later lookups.
+    value.value = 'Mine'
+    autofill.onManualInput()
+    context.value.episodeNumber = 2
+    await autofill.refresh()
+    expect(value.value).toBe('Mine')
+    expect(autofill.status.value).toBe('manual')
+  })
+
+  it('refills clean values when the episode changes and clears on miss', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'Auto One', 2: 'Auto Two' })
+    const { value, context, autofill } = setup()
+    context.value.malId = 16498
+    autofill.prime('')
+    await autofill.refresh()
+    expect(value.value).toBe('Auto One')
+
+    context.value.episodeNumber = 2
+    await autofill.refresh()
+    expect(value.value).toBe('Auto Two')
+
+    context.value.episodeNumber = 99
+    await autofill.refresh()
+    expect(value.value).toBe('')
+    expect(autofill.status.value).toBe('miss')
+    expect(autofill.hint.value).toBe('No episode title found — enter it manually.')
+  })
+
+  it('does not overwrite a primed existing title for the same context', async () => {
+    const fetchMock = installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 5: 'Lookup Five' })
+    const { value, context, autofill } = setup()
+    context.value.malId = 16498
+    context.value.episodeNumber = 5
+    value.value = 'Existing Title'
+    autofill.prime('Existing Title')
+    await autofill.refresh()
+    expect(value.value).toBe('Existing Title')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
