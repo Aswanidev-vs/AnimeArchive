@@ -1579,6 +1579,34 @@ class ScreenshotUploadTests(ArchiveBase):
         episode = Episode.objects.get(pk=res.json()['episodeId'])
         self.assertEqual((episode.anime_id, episode.season, episode.number), (self.edo.pk, 2, 2))
 
+    def test_upload_with_episode_title_names_new_reel(self):
+        res = self.upload_frame(
+            season=2, episodeNumber=7, episodeTitle='  The Long Night  '
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        episode = Episode.objects.get(pk=res.json()['episodeId'])
+        self.assertEqual((episode.season, episode.number, episode.title), (2, 7, 'The Long Night'))
+
+    def test_upload_updates_existing_episode_title_when_given(self):
+        res = self.upload_frame(episodeNumber=2, episodeTitle='Renamed Reel')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.edo_eps[1].refresh_from_db()
+        self.assertEqual(self.edo_eps[1].title, 'Renamed Reel')
+
+        # Leaving the title blank on a later upload preserves the stored title.
+        res = self.upload_frame(episodeNumber=2)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.edo_eps[1].refresh_from_db()
+        self.assertEqual(self.edo_eps[1].title, 'Renamed Reel')
+
+    def test_upload_episode_title_requires_episode_number(self):
+        before = Image.objects.count()
+        res = self.upload_frame(episodeNumber=None, episodeTitle='Orphan Title')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('episodeTitle', res.json())
+        self.assertEqual(Image.objects.count(), before)
+        self.assertFalse(Episode.objects.filter(title='Orphan Title').exists())
+
     def test_upload_stores_timecode(self):
         res = self.upload_frame(timecode='01:02:03')
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)

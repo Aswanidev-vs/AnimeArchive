@@ -126,6 +126,16 @@
           </div>
 
           <label class="queue__field">
+            <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
+            <input
+              v-model.trim="activeItem.metadata.episodeTitle"
+              class="field"
+              maxlength="255"
+              placeholder="Name this episode"
+            />
+          </label>
+
+          <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
             <div class="tags-input" @click="focusTagInput(activeItem.id)">
               <span v-for="t in tagList(activeItem)" :key="t" class="tag-capsule">
@@ -468,6 +478,7 @@ const addFiles = (files: File[]) => {
         mediaType: 'series',
         season: 1,
         episodeNumber: 1,
+        episodeTitle: '',
         tags: [],
         timecode: '',
         notes: '',

@@ -340,8 +340,8 @@ before they can be previewed or deleted again.
   detail page with gallery and viewer, add from viewer, bulk remove from shelf.
 - **Favourites** and **Recently added** views.
 - **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
-  per-file progress, Title, Series combobox, Type, Season, Episode, tag
-  capsules, optional Timestamp and Notes. New series are created on first
+  per-file progress, Title, Series combobox, Type, Season, Episode, optional
+  Episode title, tag capsules, optional Timestamp and Notes. New series are created on first
   upload and reused by name. Queued thumbnails can be dragged to reorder the
   upload (or removed individually with their x button). Signing in is required
   to open the uploader.
