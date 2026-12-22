@@ -76,9 +76,10 @@
 
     <ImageViewer
       v-if="viewerOpen"
-      :items="items"
+      :key="viewerStart"
+      :items="viewerOverride ?? items"
       :start-id="viewerStart"
-      @close="viewerOpen = false"
+      @close="closeViewer"
       @deleted="onDeleted"
     />
 
@@ -163,6 +164,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw, Star, Tag, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
@@ -170,7 +172,7 @@ import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import { queryKeys, useAnimeQuery } from '~/services/api/queries'
-import type { BulkTagMode } from '~/services/api/types'
+import type { BulkTagMode, Screenshot } from '~/services/api/types'
 import AppModal from '~/components/ui/AppModal.vue'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
@@ -242,6 +244,45 @@ const openViewer = (id: string) => {
   viewerStart.value = id
   viewerOpen.value = true
 }
+const route = useRoute()
+const router = useRouter()
+const viewerOverride = ref<Screenshot[] | null>(null)
+const handledCutId = ref('')
+const closeViewer = () => {
+  viewerOpen.value = false
+  viewerOverride.value = null
+  handledCutId.value = ''
+}
+// Search palette deep-links screenshot results as /gallery?cut=<id>: open
+// that cut in the viewer (fetching it solo when filters hide it from the
+// list), then consume the param so refresh/back do not reopen it.
+const openCutFromQuery = async () => {
+  const raw = route.query.cut
+  const cutId = typeof raw === 'string' ? raw.trim() : ''
+  if (!cutId) {
+    handledCutId.value = ''
+    return
+  }
+  if (cutId === handledCutId.value || loading.value) return
+  handledCutId.value = cutId
+  if (items.value.some((shot) => shot.id === cutId)) {
+    viewerOverride.value = null
+    openViewer(cutId)
+  } else {
+    try {
+      const shot = await api.getScreenshot(cutId)
+      if (shot && typeof shot === 'object' && String(shot.id) === cutId) {
+        viewerOverride.value = [shot]
+        openViewer(cutId)
+      }
+    } catch {
+      // Unknown or deleted cut: stay on the gallery untouched.
+    }
+  }
+  void router.replace({ query: { ...route.query, cut: undefined } })
+}
+watch(() => route.query.cut, () => void openCutFromQuery(), { immediate: true })
+watch(items, () => void openCutFromQuery())
 const onDeleted = (id: string) => {
   if (selected.value.has(id)) {
     selected.value.delete(id)
@@ -250,7 +291,7 @@ const onDeleted = (id: string) => {
   queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
 }
 watch(items, (list) => {
-  if (viewerOpen.value && !list.length) viewerOpen.value = false
+  if (viewerOpen.value && !viewerOverride.value && !list.length) viewerOpen.value = false
 })
 watch(
   () => selected.value.size,
