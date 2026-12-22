@@ -582,9 +582,14 @@ class ImageUploadSerializer(serializers.Serializer):
                 )
                 attrs['episode'] = episode
 
-            if episode_title and episode is not None and not episode.title:
-                # First resolved title wins; later uploads never clobber it.
-                episode.title = episode_title
-                episode.save(update_fields=['title'])
+            if episode_title:
+                if episode is None:
+                    raise serializers.ValidationError(
+                        {'episodeTitle': 'Enter an episode number to title the episode.'}
+                    )
+                if not episode.title:
+                    # First resolved title wins; later uploads never clobber it.
+                    episode.title = episode_title
+                    episode.save(update_fields=['title'])
 
         return attrs

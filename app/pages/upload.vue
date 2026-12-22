@@ -130,17 +130,24 @@
           <label class="queue__field">
             <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
             <input
-              v-model.trim="activeItem.metadata.episodeTitle"
+              :value="activeItem.metadata.episodeTitle ?? ''"
               class="field"
               maxlength="255"
               placeholder="Optional — auto-filled when found"
-              @input="episodeTitleAutofill.onManualInput"
+              aria-describedby="episode-title-hint"
+              :aria-invalid="itemHasEpisodeTitleConflict(activeItem)"
+              @input="onEpisodeTitleInput(activeItem, $event)"
               @change="episodeTitleAutofill.scheduleRefresh()"
             />
+            <span id="episode-title-hint" class="queue__hint">
+              Leave blank to keep this episode's current title; enter a name to title a new or untitled episode.
+            </span>
             <span v-if="episodeTitleAutofill.hint.value" class="queue__hint">
               {{ episodeTitleAutofill.hint.value }}
             </span>
-          </label>
+            <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
+              Another queued cut for this episode has a different title — make them match before uploading.
+            </p>
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
@@ -234,7 +241,10 @@
           </div>
 
           <div class="up-foot__actions">
-            <span v-if="invalidCount" class="upload__hint">
+            <span v-if="hasEpisodeTitleConflicts" class="upload__hint">
+              Align episode titles for queued cuts of the same episode before uploading.
+            </span>
+            <span v-else-if="invalidCount" class="upload__hint">
               Complete the fields marked * for every queued cut.
             </span>
             <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
@@ -242,7 +252,7 @@
               v-if="uploading || pendingCount"
               type="button"
               class="btn btn--primary"
-              :disabled="uploading || invalidCount > 0"
+              :disabled="uploading || invalidCount > 0 || hasEpisodeTitleConflicts"
               :aria-busy="uploading"
               @click="startUpload"
             >
@@ -312,6 +322,31 @@ const activeId = ref('')
 const pendingCount = computed(() => queue.value.filter((item) => item.status === 'queued').length)
 const activeItem = computed(() => queue.value.find((item) => item.id === activeId.value) ?? queue.value[0] ?? null)
 
+const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+
+// Cuts that resolve to the same episode share one title: edits mirror onto the
+// other queued cuts of that episode, and conflicting values block uploading.
+const episodeGroupKey = (item: UploadItem): string => {
+  const series = normalizeSeriesTitle(item.metadata.seriesName)
+  const season = Number(item.metadata.season)
+  const number = Number(item.metadata.episodeNumber)
+  if (!series || !Number.isInteger(season) || season < 1) return ''
+  if (!Number.isInteger(number) || number < 1) return ''
+  return `${series}|${season}|${number}`
+}
+
+const applyEpisodeTitle = (item: UploadItem, value: string) => {
+  item.metadata.episodeTitle = value
+  const key = episodeGroupKey(item)
+  if (!key) return
+  for (const other of queue.value) {
+    if (other.id === item.id || other.status === 'uploading' || other.status === 'done') continue
+    if (episodeGroupKey(other) === key && other.metadata.episodeTitle !== value) {
+      other.metadata.episodeTitle = value
+    }
+  }
+}
+
 // Episode-title lookup ids are session sidecar state, never uploaded:
 // the suggestion that supplied them may not be the typed series name.
 const episodeSeriesRefs = ref<Record<string, { malId: number | null; anilistId: number | null }>>({})
@@ -319,7 +354,7 @@ const episodeTitleSnapshots = ref<Record<string, EpisodeTitleAutofillSnapshot>>(
 const episodeTitleAutofill = useEpisodeTitleAutofill({
   getValue: () => activeItem.value?.metadata.episodeTitle ?? '',
   setValue: (value) => {
-    if (activeItem.value) activeItem.value.metadata.episodeTitle = value
+    if (activeItem.value) applyEpisodeTitle(activeItem.value, value)
   },
   getContext: () => ({
     malId: activeItem.value ? (episodeSeriesRefs.value[activeItem.value.id]?.malId ?? null) : null,
@@ -401,7 +436,38 @@ const focusTagInput = (id: string) => {
   el?.focus()
 }
 
-const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toLowerCase()
+const onEpisodeTitleInput = (item: UploadItem, event: Event) => {
+  episodeTitleAutofill.onManualInput()
+  applyEpisodeTitle(item, (event.target as HTMLInputElement).value)
+}
+
+const episodeTitleConflicts = computed(() => {
+  const groups = new Map<string, Set<string>>()
+  for (const item of queue.value) {
+    const key = episodeGroupKey(item)
+    const title = (item.metadata.episodeTitle ?? '').trim().toLowerCase()
+    if (!key || !title) continue
+    const titles = groups.get(key) ?? new Set<string>()
+    titles.add(title)
+    groups.set(key, titles)
+  }
+  return new Set(
+    [...groups.entries()]
+      .filter(([, titles]) => titles.size > 1)
+      .map(([key]) => key),
+  )
+})
+
+const hasEpisodeTitleConflicts = computed(() => episodeTitleConflicts.value.size > 0)
+
+const itemHasEpisodeTitleConflict = (item: UploadItem): boolean => {
+  const key = episodeGroupKey(item)
+  return Boolean(
+    key
+      && (item.metadata.episodeTitle ?? '').trim()
+      && episodeTitleConflicts.value.has(key),
+  )
+}
 
 const archiveSeriesForSuggestion = (suggestion: AnimeSeriesSuggestion) => {
   const titles = new Set(
@@ -716,7 +782,7 @@ const uploadOne = async (item: UploadItem) => {
 }
 
 const startUpload = async () => {
-  if (uploading.value) return
+  if (uploading.value || hasEpisodeTitleConflicts.value) return
   const work = queue.value
     .filter((item) => item.status === 'queued')
     .map((item) => {

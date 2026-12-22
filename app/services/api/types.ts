@@ -386,8 +386,8 @@ export interface UploadMetadata {
   episodeId?: string
   season?: number
   episodeNumber?: number
-  title?: string
   episodeTitle?: string
+  title?: string
   sceneTitle?: string
   notes?: string
   description?: string

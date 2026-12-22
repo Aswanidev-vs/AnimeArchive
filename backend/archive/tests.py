@@ -1622,6 +1622,23 @@ class ScreenshotUploadTests(ArchiveBase):
         episode = Episode.objects.get(pk=res.json()['episodeId'])
         self.assertEqual((episode.anime_id, episode.season, episode.number), (self.edo.pk, 2, 2))
 
+    def test_upload_with_episode_title_names_new_reel(self):
+        res = self.upload_frame(
+            season=2, episodeNumber=7, episodeTitle='  The Long Night  '
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['episodeTitle'], 'The Long Night')
+        episode = Episode.objects.get(pk=res.json()['episodeId'])
+        self.assertEqual((episode.season, episode.number, episode.title), (2, 7, 'The Long Night'))
+
+    def test_upload_episode_title_requires_episode_number(self):
+        before = Image.objects.count()
+        res = self.upload_frame(episodeNumber=None, episodeTitle='Orphan Title')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('episodeTitle', res.json())
+        self.assertEqual(Image.objects.count(), before)
+        self.assertFalse(Episode.objects.filter(title='Orphan Title').exists())
+
     def test_upload_sets_episode_title_when_blank(self):
         self.edo_eps[1].title = ''
         self.edo_eps[1].save(update_fields=['title'])
