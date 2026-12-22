@@ -66,7 +66,8 @@ class DriveApiTests(GDriveTestCase):
         self.assertEqual(payload.get('filename'), 'frame.png')
         self.assertEqual(payload.get('mime_type'), 'image/png')
         self.assertEqual(payload.get('status'), 'available')
-        self.assertEqual(payload.get('source_google_email'), 'haru@example.com')
+        self.assertNotIn('source_google_email', payload)
+        self.assertNotIn('haru@example.com', str(payload))
         self.assertEqual(payload.get('uploader_username'), 'haruki')
 
         creates = file_create_calls(self.fake)
@@ -159,7 +160,8 @@ class DriveApiTests(GDriveTestCase):
         payload = response_payload(response)
         self.assertEqual(payload.get('connection_id'), self.conn_h.id)
         self.assertEqual(payload.get('google_account_id'), 'g-haru')
-        self.assertEqual(payload.get('google_email'), 'haru@example.com')
+        self.assertNotIn('google_email', payload)
+        self.assertNotIn('haru@example.com', str(payload))
         self.assertEqual(payload.get('limit'), 10995116277760)
         self.assertEqual(payload.get('usage'), 12345)
         self.assertEqual(payload.get('usageInDrive'), 10000)
@@ -172,7 +174,7 @@ class DriveApiTests(GDriveTestCase):
         payload = response_payload(response)
         self.assertEqual(payload.get('connection_id'), self.conn_m.id)
         self.assertEqual(payload.get('google_account_id'), 'g-miyu')
-        self.assertEqual(payload.get('google_email'), 'miyu@example.com')
+        self.assertNotIn('google_email', payload)
         self.assertEqual(payload.get('limit'), 2000)
         self.assertEqual(payload.get('remaining_bytes'), 1500)
 

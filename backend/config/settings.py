@@ -167,9 +167,11 @@ MAILERS = {
     },
 }
 
-# The archive is a two-person private tool: the API is open on purpose and the
-# members manage data through the Django admin. Set API_REQUIRE_AUTH=true before
-# this is ever exposed to the public internet.
+# The public deployment is read-only: anyone may look through the archive
+# (cuts, series, shared collections, search) but every mutation needs a
+# signed-in member, and staff-only surfaces (admin console, archive-wide
+# destructive actions) add `IsAdminUser` on top. Set API_REQUIRE_AUTH=true to
+# close reads behind sign-in as well.
 API_REQUIRE_AUTH = env_bool('API_REQUIRE_AUTH', False)
 
 REST_FRAMEWORK = {
@@ -179,7 +181,7 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated' if API_REQUIRE_AUTH
-        else 'rest_framework.permissions.AllowAny',
+        else 'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
     'DEFAULT_PARSER_CLASSES': [
         'rest_framework.parsers.JSONParser',

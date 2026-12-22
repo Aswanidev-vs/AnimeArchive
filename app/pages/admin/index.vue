@@ -6,7 +6,7 @@
       description="What the archive holds, where the bytes live, and who can reach them"
     >
       <template #actions>
-        <a :href="adminUrl" class="btn btn--primary" target="_blank" rel="noopener">
+        <a v-if="isStaff" :href="adminUrl" class="btn btn--primary" target="_blank" rel="noopener">
           <ShieldCheck :size="16" />
           Open Django admin
           <ExternalLink :size="14" />
@@ -14,8 +14,27 @@
       </template>
     </PageHeader>
 
+    <p v-if="sessionPending" class="admin__loading" role="status">Checking session…</p>
+
+    <!-- Staff-only surface: explain the gate instead of firing a 403 request -->
+    <section v-else-if="!isStaff" class="state-panel">
+      <EmptyState
+        title="Staff only"
+        :description="
+          isSignedIn
+            ? 'This account is not an admin. Ask an owner to grant admin access.'
+            : 'Sign in with a staff account to open the admin console.'
+        "
+      >
+        <NuxtLink v-if="!isSignedIn" to="/settings" class="btn btn--primary btn--sm">
+          Sign in
+        </NuxtLink>
+        <NuxtLink v-else to="/gallery" class="btn btn--sm">Back to the gallery</NuxtLink>
+      </EmptyState>
+    </section>
+
     <!-- One failed query makes every figure lie, so report it once and retry -->
-    <section v-if="failed" class="state-panel" aria-live="polite">
+    <section v-else-if="failed" class="state-panel" aria-live="polite">
       <EmptyState
         tone="error"
         title="The overview did not answer"
@@ -117,6 +136,16 @@
                   </span>
                 </span>
               </div>
+              <button
+                v-if="isStaff"
+                type="button"
+                class="btn btn--sm btn--ghost member__edit"
+                :aria-label="`Edit member ${member.username}`"
+                @click="openMemberEdit(member)"
+              >
+                <Pencil :size="14" />
+                Edit
+              </button>
             </li>
           </ul>
           <p v-else class="card__note">No member profiles exist yet.</p>
@@ -149,72 +178,113 @@
           </ul>
         </section>
 
-        <section v-if="overview.driveSync" class="panel card">
+        <section class="panel card card--wide">
           <header class="card__head">
-            <h2 class="card__title">Last Drive sync</h2>
-            <span class="label">{{ overview.driveSync.status }}</span>
+            <h2 class="card__title">Drive sync</h2>
+            <span class="label">
+              {{ overview.driveSyncs.length ? `${overview.driveSyncs.length} recent` : 'No syncs yet' }}
+            </span>
           </header>
-          <div class="rows">
-            <div class="row">
-              <span class="row__key">Connection</span>
-              <span class="row__val">{{ overview.driveSync.connection }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Type</span>
-              <span class="row__val">{{ overview.driveSync.syncType }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Started</span>
-              <span class="row__val">{{ shortDate(overview.driveSync.startedAt) }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Files processed</span>
-              <span class="row__val">{{ overview.driveSync.filesProcessed }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Errors</span>
-              <span class="row__val">{{ overview.driveSync.errorCount }}</span>
-            </div>
+          <div class="console-actions">
+            <button
+              type="button"
+              class="btn btn--sm btn--primary"
+              :disabled="!canSync || syncing"
+              @click="runDriveSync"
+            >
+              <RefreshCw :size="14" />
+              {{ syncing ? 'Syncing…' : 'Sync now' }}
+            </button>
+            <span v-if="!ownDriveConnected" class="card__note">
+              Connect your Google Drive in Settings to run a sync.
+            </span>
           </div>
+          <p v-if="syncNotice" class="form-note" role="status">{{ syncNotice }}</p>
+          <p v-if="syncError" class="form-error" role="alert">{{ syncError }}</p>
+          <ul v-if="overview.driveSyncs.length" class="jobs">
+            <li v-for="(sync, i) in overview.driveSyncs" :key="`${sync.startedAt}-${i}`" class="job">
+              <div class="job__main">
+                <span class="job__title">{{ sync.connection }} · {{ sync.syncType }}</span>
+                <span class="job__meta">
+                  {{ shortDate(sync.startedAt) }} · {{ sync.filesProcessed }} files ·
+                  {{ sync.errorCount }} errors
+                </span>
+                <span v-if="sync.errorDetails" class="job__error">{{ sync.errorDetails }}</span>
+              </div>
+              <span class="job__status" :class="`job__status--${sync.status}`">{{ sync.status }}</span>
+            </li>
+          </ul>
+          <p v-else class="card__note">
+            No Drive syncs recorded yet. Sync now reconciles your ScreenshotLibrary folder with the
+            gallery.
+          </p>
         </section>
 
-        <section v-if="overview.backups" class="panel card">
+        <section class="panel card card--wide">
           <header class="card__head">
             <h2 class="card__title">Backup jobs</h2>
-            <span class="label">{{ overview.backups.total }} total</span>
+            <span class="label">{{ overview.backups ? `${overview.backups.total} total` : 'No jobs' }}</span>
           </header>
-          <div class="rows">
-            <div class="row">
-              <span class="row__key">Verified</span>
-              <span class="row__val">{{ overview.backups.verified }}</span>
+          <template v-if="overview.backups">
+            <div class="rows">
+              <div class="row">
+                <span class="row__key">Verified</span>
+                <span class="row__val">{{ overview.backups.verified }}</span>
+              </div>
+              <div class="row">
+                <span class="row__key">Queued</span>
+                <span class="row__val">{{ overview.backups.queued }}</span>
+              </div>
+              <div class="row">
+                <span class="row__key">Running</span>
+                <span class="row__val">{{ overview.backups.running }}</span>
+              </div>
+              <div class="row">
+                <span class="row__key">Failed</span>
+                <span class="row__val">{{ overview.backups.failed }}</span>
+              </div>
             </div>
-            <div class="row">
-              <span class="row__key">Queued</span>
-              <span class="row__val">{{ overview.backups.queued }}</span>
+            <ul class="jobs">
+              <li v-for="job in overview.backups.jobs" :key="job.id" class="job">
+                <div class="job__main">
+                  <span class="job__title">{{ job.imageTitle || 'Untitled cut' }}</span>
+                  <span class="job__meta">
+                    {{ job.destination }} · {{ job.attempts }} attempts ·
+                    {{ shortDate(job.createdAt) }}
+                  </span>
+                  <span v-if="job.lastError" class="job__error">{{ job.lastError }}</span>
+                </div>
+                <span class="job__status" :class="`job__status--${job.status}`">{{ job.status }}</span>
+                <button
+                  v-if="job.status === 'failed'"
+                  type="button"
+                  class="btn btn--sm btn--ghost"
+                  :disabled="!isStaff || backupBusy"
+                  :aria-label="`Re-queue backup job ${job.id}`"
+                  @click="requeueJobs([job.id])"
+                >
+                  <RotateCcw :size="14" />
+                  Re-queue
+                </button>
+              </li>
+            </ul>
+            <div v-if="overview.backups.failed" class="console-actions">
+              <button
+                type="button"
+                class="btn btn--sm btn--primary"
+                :disabled="!isStaff || backupBusy"
+                @click="requeueJobs()"
+              >
+                <RotateCcw :size="14" />
+                Re-queue failed jobs
+              </button>
             </div>
-            <div class="row">
-              <span class="row__key">Running</span>
-              <span class="row__val">{{ overview.backups.running }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Failed</span>
-              <span class="row__val">{{ overview.backups.failed }}</span>
-            </div>
-            <div class="row">
-              <span class="row__key">Latest</span>
-              <span class="row__val">
-                {{ overview.backups.latest.imageTitle || 'Untitled cut' }} —
-                {{ overview.backups.latest.status }} ({{ overview.backups.latest.attempts }} attempts)
-              </span>
-            </div>
-          </div>
-          <p v-if="overview.backups.latest.lastError" class="backup-error">
-            {{ overview.backups.latest.lastError }}
+          </template>
+          <p v-else class="card__note">
+            No backup jobs yet — the backup worker is not wired, so nothing queues jobs.
           </p>
-          <p class="card__note">
-            Re-queue failed jobs from Django admin → Backup jobs. The worker is not wired yet, so
-            jobs only appear once something queues them.
-          </p>
+          <p v-if="backupNotice" class="form-note" role="status">{{ backupNotice }}</p>
+          <p v-if="backupError" class="form-error" role="alert">{{ backupError }}</p>
         </section>
 
         <section class="panel card card--wide">
@@ -225,8 +295,9 @@
             </a>
           </header>
           <p class="card__note">
-            This page is read-only. Editing models — series, episodes, covers, tags, backup jobs —
-            happens in Django admin, signed in with your member account.
+            Member roles, backup re-queue and Drive sync run from this page with a signed-in staff
+            account; bulk model edits (series, episodes, covers, tags) are also available in Django
+            admin and in the archive library itself.
           </p>
           <div class="links">
             <a
@@ -245,11 +316,51 @@
         </section>
       </div>
     </template>
+
+    <AppModal
+      :open="!!memberEditing"
+      kicker="Member"
+      :title="memberEditing ? `Edit ${memberEditing.username}` : 'Edit member'"
+      @close="closeMemberEdit"
+    >
+      <template v-if="memberEditing">
+        <label class="form-row">
+          <span class="form-label">Display name</span>
+          <input v-model="memberName" class="field" :disabled="memberSaving" />
+        </label>
+        <label class="form-row">
+          <span class="form-label">Role</span>
+          <select v-model="memberRole" class="field" :disabled="memberSaving">
+            <option value="owner">Owner</option>
+            <option value="collaborator">Collaborator</option>
+          </select>
+        </label>
+        <label class="check-row">
+          <input v-model="memberStaff" type="checkbox" :disabled="memberSaving" />
+          <span>Admin access (Django admin)</span>
+        </label>
+        <p v-if="memberError" class="form-error" role="alert">{{ memberError }}</p>
+      </template>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="memberSaving" @click="closeMemberEdit">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!memberName.trim() || memberSaving"
+          @click="saveMember"
+        >
+          {{ memberSaving ? 'Saving…' : 'Save' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowUpRight,
   Cloud,
@@ -262,18 +373,32 @@ import {
   KeyRound,
   Library,
   ListVideo,
+  Pencil,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Tag as TagIcon,
   Users,
 } from '@lucide/vue'
-import { apiBase } from '~/services/api/http'
-import { useAdminOverviewQuery } from '~/services/api/queries'
+import { api } from '~/services/api/client'
+import { apiBase, errorMessage } from '~/services/api/http'
+import { queryKeys, useAdminOverviewQuery } from '~/services/api/queries'
+import { useAuth } from '~/composables/useAuth'
 import type { AdminMember } from '~/services/api/types'
 import { cutNo, formatBytes, shortDate } from '~/utils/catalog'
+import AppModal from '~/components/ui/AppModal.vue'
 
-const { data, isError: failed, refetch } = useAdminOverviewQuery()
+const queryClient = useQueryClient()
+const { user: sessionUser, isSignedIn, isStaff, isPending: sessionPending } = useAuth()
+// The overview is staff-only; non-staff visitors get the gate, not a 403.
+const { data, isError: failed, refetch } = useAdminOverviewQuery(isStaff)
 const overview = computed(() => data.value ?? null)
+const ownDriveConnected = computed(() => {
+  const username = sessionUser.value?.username
+  if (!username || !overview.value) return false
+  const member = overview.value.members.find((m) => m.username === username)
+  return Boolean(member?.drive.connected)
+})
 
 const adminUrl = computed(() => `${apiBase().replace(/\/api\/?$/, '')}/admin/`)
 
@@ -299,9 +424,7 @@ const statItems = computed(() => {
 })
 
 const driveLabel = (drive: AdminMember['drive']) => {
-  if (drive.status === 'connected') {
-    return drive.googleEmail ? `Connected · ${drive.googleEmail}` : 'Connected'
-  }
+  if (drive.status === 'connected') return 'Connected'
   if (drive.status === 'reauth_required') return 'Reconnect required'
   if (drive.status === 'disconnected') return 'Disconnected'
   return 'Not connected'
@@ -327,6 +450,90 @@ const backOfficeLinks = computed(() => {
     { label: 'API tokens', href: `${base}api_access/apitoken/`, icon: KeyRound },
   ]
 })
+
+// --- Member editing ---
+const memberEditing = ref<AdminMember | null>(null)
+const memberName = ref('')
+const memberRole = ref<'owner' | 'collaborator'>('collaborator')
+const memberStaff = ref(false)
+const memberSaving = ref(false)
+const memberError = ref('')
+
+const openMemberEdit = (member: AdminMember) => {
+  if (!isStaff.value) return
+  memberEditing.value = member
+  memberName.value = member.name
+  memberRole.value = member.role
+  memberStaff.value = member.isStaff
+  memberError.value = ''
+}
+const closeMemberEdit = () => {
+  if (memberSaving.value) return
+  memberEditing.value = null
+  memberError.value = ''
+}
+const saveMember = async () => {
+  const target = memberEditing.value
+  if (!isStaff.value || !target || !memberName.value.trim() || memberSaving.value) return
+  memberSaving.value = true
+  memberError.value = ''
+  try {
+    await api.updateAdminMember(target.id, {
+      name: memberName.value.trim(),
+      role: memberRole.value,
+      isStaff: memberStaff.value,
+    })
+    memberEditing.value = null
+    await queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview })
+  } catch (error) {
+    memberError.value = errorMessage(error, 'Could not save the member.')
+  } finally {
+    memberSaving.value = false
+  }
+}
+
+// --- Backup console ---
+const backupBusy = ref(false)
+const backupNotice = ref('')
+const backupError = ref('')
+
+const requeueJobs = async (ids?: number[]) => {
+  if (!isStaff.value || backupBusy.value) return
+  backupBusy.value = true
+  backupNotice.value = ''
+  backupError.value = ''
+  try {
+    const result = await api.requeueBackups(ids)
+    backupNotice.value = `Re-queued ${result.requeued} backup ${result.requeued === 1 ? 'job' : 'jobs'}.`
+    await queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview })
+  } catch (error) {
+    backupError.value = errorMessage(error, 'Could not re-queue the backup jobs.')
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+// --- Drive sync console ---
+const syncing = ref(false)
+const syncNotice = ref('')
+const syncError = ref('')
+const canSync = computed(() => isStaff.value && ownDriveConnected.value)
+
+const runDriveSync = async () => {
+  if (!canSync.value || syncing.value) return
+  syncing.value = true
+  syncNotice.value = ''
+  syncError.value = ''
+  try {
+    const record = await api.triggerDriveSync('full')
+    syncNotice.value = `Sync ${record.status}: ${record.filesProcessed} files processed.`
+    await queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview })
+  } catch (error) {
+    syncError.value = errorMessage(error, 'Could not run the Drive sync.')
+  } finally {
+    syncing.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -743,6 +950,127 @@ const backOfficeLinks = computed(() => {
 }
 @media (hover: none) {
   .link-row {
+    min-height: 44px;
+  }
+}
+
+.member__edit {
+  flex-shrink: 0;
+}
+.console-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.jobs {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+.job {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  min-width: 0;
+}
+.job:last-child {
+  border-bottom: none;
+}
+.job__main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.job__title {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.job__meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.job__error {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+.job__status {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  text-transform: capitalize;
+  color: var(--text-2);
+}
+.job__status--failed {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.job__status--verified,
+.job__status--completed {
+  border-color: var(--positive);
+  color: var(--positive);
+}
+.job__status--queued,
+.job__status--running,
+.job__status--available {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.form-row .field {
+  width: 100%;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.check-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-fill);
+}
+.form-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
+}
+.form-note {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--positive);
+}
+@media (hover: none) {
+  .job .btn {
     min-height: 44px;
   }
 }

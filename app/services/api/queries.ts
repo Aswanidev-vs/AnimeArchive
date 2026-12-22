@@ -80,12 +80,20 @@ export function useApiTokensQuery(enabled: MaybeRefOrGetter<boolean> = true) {
   })
 }
 
-export function useStorageQuery() {
-  return useQuery({ queryKey: queryKeys.storage, queryFn: () => api.getStorageInfo() })
+export function useStorageQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.storage,
+    queryFn: () => api.getStorageInfo(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+  })
 }
 
-export function useAdminOverviewQuery() {
-  return useQuery({ queryKey: queryKeys.adminOverview, queryFn: () => api.adminOverview() })
+export function useAdminOverviewQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.adminOverview,
+    queryFn: () => api.adminOverview(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+  })
 }
 
 export function useSystemStatusQuery() {
@@ -95,6 +103,7 @@ export function useSystemStatusQuery() {
 export function useAdminActivityQuery(
   kind: MaybeRefOrGetter<string>,
   limit: MaybeRefOrGetter<number>,
+  enabled: MaybeRefOrGetter<boolean> = true,
 ) {
   return useInfiniteQuery({
     queryKey: computed(() => queryKeys.adminActivity(String(toValue(kind)), Number(toValue(limit)))),
@@ -105,6 +114,7 @@ export function useAdminActivityQuery(
       const next = lastPage.offset + lastPage.entries.length
       return lastPage.entries.length > 0 && next < lastPage.total ? next : undefined
     },
+    enabled: computed(() => Boolean(toValue(enabled))),
     // Keep the current rows visible while a new filter or page loads
     // instead of flashing the empty/pending state.
     placeholderData: keepPreviousData,
@@ -160,6 +170,16 @@ export async function invalidateScreenshotData(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
     queryClient.invalidateQueries({ queryKey: queryKeys.anime }),
     queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
+  ])
+}
+
+export async function invalidateAnimeData(queryClient: QueryClient) {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.anime }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview }),
     queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
   ])
 }

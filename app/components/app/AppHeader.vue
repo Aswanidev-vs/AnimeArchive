@@ -15,9 +15,13 @@
 
     <div class="appheader__right">
       <ThemeSwitcher />
-      <NuxtLink to="/upload" class="btn btn--primary btn--sm">
+      <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">
         <Plus :size="15" />
         Upload
+      </NuxtLink>
+      <NuxtLink v-else to="/settings" class="btn btn--sm">
+        <LogIn :size="15" />
+        Sign in
       </NuxtLink>
       <div v-if="members.length" class="avatars" role="group" aria-label="Collaborators">
         <span
@@ -43,10 +47,12 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Plus } from '@lucide/vue'
+import { Search, Plus, LogIn } from '@lucide/vue'
+import { useAuth } from '~/composables/useAuth'
 import { useMembersQuery } from '~/services/api/queries'
 import type { MemberProfile } from '~/services/api/types'
 
+const { isSignedIn } = useAuth()
 const { data: membersData } = useMembersQuery()
 const members = computed<MemberProfile[]>(() => membersData.value ?? [])
 const failedAvatars = ref<Record<string, string>>({})

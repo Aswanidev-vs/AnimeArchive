@@ -6,13 +6,30 @@
       description="Uploads, Drive syncs and admin actions — newest first"
     >
       <template #actions>
-        <button type="button" class="btn btn--sm" :disabled="isFetching" @click="refetch()">
+        <button v-if="isStaff" type="button" class="btn btn--sm" :disabled="isFetching" @click="refetch()">
           <RefreshCw :size="14" />
           Refresh
         </button>
       </template>
     </PageHeader>
 
+    <p v-if="sessionPending" class="log__loading" role="status">Checking session…</p>
+
+    <section v-else-if="!isStaff" class="state-panel">
+      <EmptyState
+        title="Staff only"
+        :description="
+          isSignedIn
+            ? 'This account is not an admin. Ask an owner to grant admin access.'
+            : 'Sign in with a staff account to open the activity log.'
+        "
+      >
+        <NuxtLink v-if="!isSignedIn" to="/settings" class="btn btn--primary btn--sm">Sign in</NuxtLink>
+        <NuxtLink v-else to="/gallery" class="btn btn--sm">Back to the gallery</NuxtLink>
+      </EmptyState>
+    </section>
+
+    <template v-else>
     <div class="log__filters" role="group" aria-label="Filter activity by kind">
       <button
         v-for="option in kindOptions"
@@ -92,6 +109,7 @@
         </button>
       </div>
     </template>
+    </template>
   </div>
 </template>
 
@@ -99,6 +117,7 @@
 import { computed, ref } from 'vue'
 import { RefreshCw, ScrollText, ShieldCheck, Upload } from '@lucide/vue'
 import { useAdminActivityQuery } from '~/services/api/queries'
+import { useAuth } from '~/composables/useAuth'
 import type { ActivityKind } from '~/services/api/types'
 import { shortDate, timeAgo } from '~/utils/catalog'
 import EmptyState from '~/components/gallery/EmptyState.vue'
@@ -106,6 +125,8 @@ import EmptyState from '~/components/gallery/EmptyState.vue'
 type KindFilter = 'all' | ActivityKind
 
 const PAGE_SIZE = 50
+
+const { isSignedIn, isStaff, isPending: sessionPending } = useAuth()
 
 const kindOptions: { value: KindFilter; label: string }[] = [
   { value: 'all', label: 'All activity' },
@@ -125,7 +146,7 @@ const {
   hasNextPage,
   fetchNextPage,
   refetch,
-} = useAdminActivityQuery(kind, PAGE_SIZE)
+} = useAdminActivityQuery(kind, PAGE_SIZE, isStaff)
 
 const entries = computed(() => data.value?.pages.flatMap((page) => page.entries) ?? [])
 const total = computed(() => data.value?.pages[0]?.total ?? 0)

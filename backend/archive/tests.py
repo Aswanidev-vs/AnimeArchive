@@ -51,6 +51,8 @@ class ArchiveBase(APITestCase):
 
     def setUp(self):
         self.client = APIClient()
+        # Anonymous-read tests build an unauthenticated client explicitly.
+        self.anon_client = APIClient()
 
         self.media_dir = tempfile.mkdtemp(prefix='aa-test-media-')
         self.cache_dir = tempfile.mkdtemp(prefix='aa-test-cache-')
@@ -69,6 +71,9 @@ class ArchiveBase(APITestCase):
         Profile.objects.create(user=self.owner, public_id='u1', role=Profile.OWNER)
         self.collab = User.objects.create_user(username='miyu', first_name='Miyu')
         Profile.objects.create(user=self.collab, public_id='u2', role=Profile.COLLABORATOR)
+        # Writes require a signed-in member now, so the default client is the
+        # owner; tests that exercise anonymous access switch to `anon_client`.
+        self.client.force_authenticate(user=self.owner)
 
         # Series.
         self.edo = Anime.objects.create(
@@ -282,6 +287,230 @@ class AnimeAndEpisodeTests(ArchiveBase):
         self.assertEqual(names, {'rain', 'night', 'neon', 'shrine'})
 
 
+class AnimeEpisodeCrudTests(ArchiveBase):
+    """Manual series and episode management through the archive API."""
+
+    def test_create_series_with_fields_and_defaults(self):
+        res = self.client.post('/api/anime/', {
+            'title': '  Moonlit Harbor  ',
+            'altTitle': 'Gekko Minato',
+            'mediaType': 'movie',
+            'description': 'A harbour at night.',
+            'coverUrl': 'https://example.com/cover.jpg',
+            'favourite': True,
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        body = res.json()
+        self.assertEqual(body['title'], 'Moonlit Harbor')
+        self.assertEqual(body['altTitle'], 'Gekko Minato')
+        self.assertEqual(body['mediaType'], 'movie')
+        self.assertEqual(body['description'], 'A harbour at night.')
+        self.assertEqual(body['coverUrl'], 'https://example.com/cover.jpg')
+        self.assertIs(body['favourite'], True)
+        self.assertEqual(body['screenshotCount'], 0)
+        self.assertEqual(body['episodeCount'], 0)
+        self.assertEqual(Anime.objects.get(pk=body['id']).title, 'Moonlit Harbor')
+
+    def test_create_series_validates_title(self):
+        for title in ('', '   '):
+            res = self.client.post('/api/anime/', {'title': title}, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+            self.assertIn('title', res.json())
+        res = self.client.post(
+            '/api/anime/', {'title': 'shadows of edo'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('title', res.json())
+        self.assertEqual(Anime.objects.count(), 3)
+
+    def test_create_series_rejects_bad_media_type_and_cover_url(self):
+        res = self.client.post(
+            '/api/anime/', {'title': 'Bad Type', 'mediaType': 'short'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('mediaType', res.json())
+        res = self.client.post(
+            '/api/anime/', {'title': 'Bad Cover', 'coverUrl': 'not-a-url'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('coverUrl', res.json())
+
+    def test_create_series_rejects_a_cover_url_longer_than_the_column(self):
+        long_cover = 'https://example.com/' + 'a' * 250
+        res = self.client.post(
+            '/api/anime/',
+            {'title': 'Long Cover Series', 'coverUrl': long_cover},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('coverUrl', res.json())
+        self.assertFalse(Anime.objects.filter(title='Long Cover Series').exists())
+        self.assertEqual(Anime.objects.count(), 3)
+
+    def test_update_series_fields_and_cover_image(self):
+        res = self.client.patch(f'/api/anime/{self.garden.pk}/', {
+            'title': 'The Last Garden Renamed',
+            'altTitle': 'Saigo no Niwa',
+            'mediaType': 'ova',
+            'description': 'Updated description.',
+            'coverImageId': str(self.img_rain.pk),
+            'favourite': True,
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['title'], 'The Last Garden Renamed')
+        self.assertEqual(body['altTitle'], 'Saigo no Niwa')
+        self.assertEqual(body['mediaType'], 'ova')
+        self.assertEqual(body['description'], 'Updated description.')
+        self.assertIs(body['favourite'], True)
+        # The cover resolves through the chosen cut's thumbnail (external URL
+        # fixture), not the series' own cover_url.
+        self.assertEqual(body['coverUrl'], self.img_rain.thumb_url)
+        self.assertEqual(Anime.objects.get(pk=self.garden.pk).cover_image_id, self.img_rain.pk)
+
+    def test_update_series_rejects_duplicate_title_but_allows_same_title(self):
+        res = self.client.patch(
+            f'/api/anime/{self.garden.pk}/', {'title': 'Neon Kowloon'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('title', res.json())
+        res = self.client.patch(
+            f'/api/anime/{self.garden.pk}/', {'title': 'The Last Garden'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+
+    def test_delete_series_removes_cuts_episodes_and_files(self):
+        upload = self.upload_frame()
+        self.assertEqual(upload.status_code, status.HTTP_201_CREATED, upload.content)
+        image = Image.objects.get(pk=upload.json()['id'])
+        thumbnail_path = image.thumbnail.path
+        original_path = image.original.path
+        self.assertTrue(os.path.exists(thumbnail_path))
+        self.assertTrue(os.path.exists(original_path))
+
+        res = self.client.delete(f'/api/anime/{self.edo.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Anime.objects.filter(pk=self.edo.pk).exists())
+        self.assertFalse(Episode.objects.filter(anime_id=self.edo.pk).exists())
+        self.assertFalse(Image.objects.filter(pk=image.pk).exists())
+        self.assertFalse(os.path.exists(thumbnail_path))
+        self.assertFalse(os.path.exists(original_path))
+        # The unrelated series' cuts are untouched.
+        self.assertEqual(
+            set(Image.objects.values_list('pk', flat=True)),
+            {self.img_neon.pk, self.img_rooftop.pk},
+        )
+
+    def test_delete_empty_series_removes_its_episodes(self):
+        res = self.client.delete(f'/api/anime/{self.garden.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Anime.objects.filter(pk=self.garden.pk).exists())
+        self.assertFalse(Episode.objects.filter(pk=self.garden_ep1.pk).exists())
+
+    def test_delete_series_reports_cuts_whose_drive_deletion_fails(self):
+        from unittest import mock
+
+        from gdrive.exceptions import GoogleAPIError
+
+        def fake_remove(image):
+            if image.pk == self.img_shrine.pk:
+                raise GoogleAPIError(code='GOOGLE_ERROR', message='drive down')
+            image.delete()
+
+        with mock.patch('archive.views.remove_image', fake_remove):
+            res = self.client.delete(f'/api/anime/{self.edo.pk}/')
+
+        self.assertEqual(res.status_code, status.HTTP_502_BAD_GATEWAY, res.content)
+        body = res.json()
+        self.assertEqual(body['deleted'], [str(self.img_rain.pk)])
+        self.assertEqual(body['failed'], [{
+            'id': str(self.img_shrine.pk),
+            'code': 'GOOGLE_ERROR',
+            'message': 'drive down',
+        }])
+        self.assertEqual(body['detail'], '1 cut(s) could not be deleted.')
+        # The successful cut is gone; the failed cut keeps its series alive.
+        self.assertFalse(Image.objects.filter(pk=self.img_rain.pk).exists())
+        self.assertTrue(Image.objects.filter(pk=self.img_shrine.pk).exists())
+        self.assertTrue(Anime.objects.filter(pk=self.edo.pk).exists())
+
+    def test_create_episode(self):
+        res = self.client.post('/api/episodes/', {
+            'animeId': str(self.garden.pk),
+            'season': 2,
+            'number': 1,
+            'title': 'Second Cour',
+            'airDate': '2026-01-15',
+        }, format='json')
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        body = res.json()
+        self.assertEqual(body['animeId'], str(self.garden.pk))
+        self.assertEqual(body['season'], 2)
+        self.assertEqual(body['number'], 1)
+        self.assertEqual(body['title'], 'Second Cour')
+        self.assertEqual(body['airDate'], '2026-01-15')
+        self.assertEqual(body['screenshotCount'], 0)
+
+    def test_create_episode_defaults_and_validation(self):
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 5}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['season'], 1)
+        self.assertEqual(res.json()['title'], '')
+        self.assertIsNone(res.json()['airDate'])
+
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 1}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('number', res.json())
+        res = self.client.post(
+            '/api/episodes/', {'animeId': '999999', 'number': 2}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('animeId', res.json())
+        res = self.client.post('/api/episodes/', {'number': 2}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('animeId', res.json())
+        res = self.client.post(
+            '/api/episodes/', {'animeId': str(self.garden.pk), 'number': 0}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('number', res.json())
+
+    def test_update_episode_and_validation(self):
+        res = self.client.patch(
+            f'/api/episodes/{self.garden_ep1.pk}/',
+            {'title': 'Garden Pilot', 'number': 3},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['title'], 'Garden Pilot')
+        self.assertEqual(res.json()['number'], 3)
+
+        res = self.client.patch(
+            f'/api/episodes/{self.edo_eps[0].pk}/', {'number': 2}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('number', res.json())
+        res = self.client.patch(
+            f'/api/episodes/{self.garden_ep1.pk}/',
+            {'animeId': str(self.edo.pk)},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('animeId', res.json())
+
+    def test_delete_episode_keeps_cuts_unfiled(self):
+        res = self.client.delete(f'/api/episodes/{self.edo_eps[0].pk}/')
+        self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
+        self.assertFalse(Episode.objects.filter(pk=self.edo_eps[0].pk).exists())
+        image = Image.objects.get(pk=self.img_rain.pk)
+        self.assertIsNone(image.episode_id)
+        self.assertEqual(image.anime_id, self.edo.pk)
+
+
 class CollectionTests(ArchiveBase):
     def test_collections_list_with_screenshot_ids(self):
         collections = self.get_list('/api/collections/')
@@ -359,13 +588,17 @@ class CollectionVisibilityTests(ArchiveBase):
         )
 
     def test_anonymous_private_create_is_rejected(self):
+        self.client.force_authenticate(user=None)
         res = self.client.post(
             '/api/collections/',
             {'name': 'Hidden Vault', 'visibility': 'private'},
             format='json',
         )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
-        self.assertIn('visibility', res.json())
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
         self.assertFalse(Collection.objects.filter(name='Hidden Vault').exists())
 
     def test_private_collection_is_visible_only_to_its_owner(self):
@@ -393,20 +626,25 @@ class CollectionVisibilityTests(ArchiveBase):
             self.assertEqual(
                 self.client.get(path).status_code, status.HTTP_404_NOT_FOUND
             )
-            self.assertEqual(
+            # Anonymous mutations fail the auth gate; the other member gets
+            # the same 404 as a missing shelf.
+            expected = (
+                (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)
+                if user is None
+                else (status.HTTP_404_NOT_FOUND,)
+            )
+            self.assertIn(
                 self.client.patch(path, {'name': 'Nope'}, format='json').status_code,
-                status.HTTP_404_NOT_FOUND,
+                expected,
             )
-            self.assertEqual(
-                self.client.delete(path).status_code, status.HTTP_404_NOT_FOUND
-            )
-            self.assertEqual(
+            self.assertIn(self.client.delete(path).status_code, expected)
+            self.assertIn(
                 self.client.post(
                     f'{path}add_image/',
                     {'imageId': str(self.img_shrine.pk)},
                     format='json',
                 ).status_code,
-                status.HTTP_404_NOT_FOUND,
+                expected,
             )
         self.assertTrue(Collection.objects.filter(pk=created['id']).exists())
 
@@ -445,15 +683,15 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertEqual(self.cinematic.owner_id, self.owner.pk)
 
     def test_member_making_an_ownerless_shared_collection_private_claims_it(self):
-        created = self.client.post(
-            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
-        ).json()
-        path = f"/api/collections/{created['id']}/"
+        # Legacy ownerless shelves still exist in the data; an anonymous
+        # create is no longer possible, so build one directly.
+        collection = Collection.objects.create(name='Ownerless Shelf')
+        path = f'/api/collections/{collection.pk}/'
 
         self.client.force_authenticate(user=self.collab)
         res = self.client.patch(path, {'visibility': 'private'}, format='json')
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        collection = Collection.objects.get(pk=created['id'])
+        collection.refresh_from_db()
         self.assertEqual(collection.visibility, Collection.PRIVATE)
         self.assertEqual(collection.owner_id, self.collab.pk)
 
@@ -463,16 +701,19 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertNotIn('Ownerless Shelf', self._names())
 
     def test_anonymous_cannot_privatise_an_ownerless_collection(self):
-        created = self.client.post(
-            '/api/collections/', {'name': 'Ownerless Shelf'}, format='json'
-        ).json()
+        collection = Collection.objects.create(name='Ownerless Shelf')
+        self.client.force_authenticate(user=None)
         res = self.client.patch(
-            f"/api/collections/{created['id']}/",
+            f'/api/collections/{collection.pk}/',
             {'visibility': 'private'},
             format='json',
         )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
-        collection = Collection.objects.get(pk=created['id'])
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
+        )
+        collection.refresh_from_db()
         self.assertEqual(collection.visibility, Collection.SHARED)
         self.assertIsNone(collection.owner_id)
 
@@ -512,18 +753,31 @@ class CollectionVisibilityTests(ArchiveBase):
         )
 
     def test_search_and_export_exclude_private_collections_for_non_owners(self):
+        # Export is a staff-only tool, so both members need staff access for
+        # the visibility assertions below to be about ownership, not permission.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         self._create_private('Secret Search Shelf')
 
         self.client.force_authenticate(user=None)
         hits = self.client.get('/api/search/?q=Secret').json()
         self.assertNotIn('collection', {hit['type'] for hit in hits})
+        # Export stays behind the staff gate for anonymous callers.
         res = self.client.get('/api/export/')
-        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
-        self.assertNotIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
 
         self.client.force_authenticate(user=self.collab)
         hits = self.client.get('/api/search/?q=Secret').json()
         self.assertNotIn('collection', {hit['type'] for hit in hits})
+        res = self.client.get('/api/export/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        exported = json.loads(b''.join(res.streaming_content).decode('utf-8'))
+        self.assertNotIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
 
         self.client.force_authenticate(user=self.owner)
         hits = self.client.get('/api/search/?q=Secret').json()
@@ -535,15 +789,25 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertIn('Secret Search Shelf', {c['name'] for c in exported['collections']})
 
     def test_admin_overview_collection_count_matches_visibility(self):
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         self._create_private('Secret Count Shelf')
         self.client.force_authenticate(user=None)
-        self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
+        self.assertIn(
+            self.client.get('/api/admin/overview/').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
         self.client.force_authenticate(user=self.owner)
         self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 3)
         self.client.force_authenticate(user=self.collab)
         self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
 
     def test_import_malformed_visibility_falls_back_with_a_warning(self):
+        # Import is a staff-only data-management tool.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
         payload = {
             'anime': [], 'episodes': [], 'tags': [], 'images': [],
             'collections': [
@@ -557,27 +821,32 @@ class CollectionVisibilityTests(ArchiveBase):
         for name in ('List Visibility', 'Object Visibility'):
             collection = Collection.objects.get(name=name)
             self.assertEqual(collection.visibility, Collection.SHARED)
-            self.assertIsNone(collection.owner_id)
+            self.assertEqual(collection.owner_id, self.owner.pk)
         self.assertEqual(
             sum('unknown visibility' in warning for warning in body['warnings']), 2
         )
 
     def test_import_visibility_rules(self):
+        # Import is a staff-only data-management tool.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         payload = {
             'anime': [], 'episodes': [], 'tags': [], 'images': [],
             'collections': [
                 {'name': 'Imported Private', 'description': 'mine', 'visibility': 'private'},
             ],
         }
-        # Anonymous imports cannot create private collections: shared + warning.
+        # Anonymous imports are rejected outright.
+        self.client.force_authenticate(user=None)
         res = self.client.post('/api/import/', payload, format='json')
-        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
-        imported = Collection.objects.get(name='Imported Private')
-        self.assertEqual(imported.visibility, Collection.SHARED)
-        self.assertIsNone(imported.owner_id)
-        self.assertTrue(
-            any('private visibility requires a signed-in owner' in w for w in res.json()['warnings'])
+        self.assertIn(
+            res.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            res.content,
         )
+        self.assertFalse(Collection.objects.filter(name='Imported Private').exists())
 
         # A signed-in import keeps the collection private and owned.
         self.client.force_authenticate(user=self.owner)
@@ -592,8 +861,8 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertEqual(owned.visibility, Collection.PRIVATE)
         self.assertEqual(owned.owner_id, self.owner.pk)
 
-        # An anonymous import cannot match or mutate a member's private shelf.
-        self.client.force_authenticate(user=None)
+        # Another member's import cannot match or mutate a private shelf.
+        self.client.force_authenticate(user=self.collab)
         res = self.client.post('/api/import/', {
             **payload,
             'collections': [
@@ -604,6 +873,7 @@ class CollectionVisibilityTests(ArchiveBase):
         owned.refresh_from_db()
         self.assertEqual(owned.description, 'mine')
         self.assertEqual(owned.visibility, Collection.PRIVATE)
+        self.assertEqual(owned.owner_id, self.owner.pk)
 
 
 class CollectionCoverTests(ArchiveBase):
@@ -1154,6 +1424,19 @@ class ScreenshotWriteTests(ArchiveBase):
         # The old series still has other cuts; its now-empty episode is pruned.
         self.assertTrue(Anime.objects.filter(pk=self.edo.pk).exists())
         self.assertFalse(Episode.objects.filter(pk=old_episode_id).exists())
+
+    def test_patch_rejects_a_cover_url_longer_than_the_column(self):
+        long_cover = 'https://example.com/' + 'a' * 250
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'seriesName': 'Overlong Cover Series', 'coverUrl': long_cover},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('coverUrl', res.json())
+        self.assertFalse(Anime.objects.filter(title='Overlong Cover Series').exists())
+        self.img_shrine.refresh_from_db()
+        self.assertEqual(self.img_shrine.anime_id, self.edo.pk)
 
     def test_patch_moving_only_cut_prunes_old_series(self):
         old_series = Anime.objects.create(title='Old Solo Series')
@@ -2107,6 +2390,13 @@ class AnimeCoverTests(ArchiveBase):
 class DataManagementTests(ArchiveBase):
     """Settings ? Data management: export, bulk delete, wipe-all."""
 
+    def setUp(self):
+        super().setUp()
+        # Wiping the whole archive is a staff-only action.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
+
     def test_export_streams_the_whole_archive_as_json(self):
         res = self.client.get('/api/export/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
@@ -2333,7 +2623,13 @@ class BulkWorkflowTests(ArchiveBase):
 
 
 class AdminOverviewTests(ArchiveBase):
-    """GET /api/admin/overview/ — read-only summary for the in-app /admin page."""
+    """GET /api/admin/overview/ — staff-only summary for the in-app /admin page."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
 
     def overview(self):
         res = self.client.get('/api/admin/overview/')
@@ -2382,10 +2678,13 @@ class AdminOverviewTests(ArchiveBase):
         by_user = {m['username']: m for m in data['members']}
         self.assertEqual(by_user['haruki']['drive']['status'], 'connected')
         self.assertTrue(by_user['haruki']['drive']['connected'])
-        self.assertEqual(by_user['haruki']['drive']['googleEmail'], 'haruki@example.com')
+        self.assertNotIn('googleEmail', by_user['haruki']['drive'])
         self.assertEqual(by_user['miyu']['drive']['status'], 'reauth_required')
         self.assertTrue(by_user['miyu']['drive']['reauthRequired'])
         self.assertFalse(by_user['miyu']['drive']['connected'])
+        # No Google email addresses anywhere in the overview payload.
+        self.assertNotIn('haruki@example.com', body)
+        self.assertNotIn('miyu@example.com', body)
         for secret in ('SECRET-ACCESS', 'SECRET-REFRESH', 'access_token', 'refresh_token'):
             self.assertNotIn(secret, body)
 
@@ -2413,14 +2712,16 @@ class AdminOverviewTests(ArchiveBase):
         data, body = self.overview()
         self.assertEqual(set(data['driveSync']), {
             'connection', 'syncType', 'status', 'startedAt', 'completedAt',
-            'filesProcessed', 'errorCount',
+            'filesProcessed', 'errorCount', 'errorDetails',
         })
-        self.assertEqual(data['driveSync']['connection'], 'haruki@example.com')
+        self.assertEqual(data['driveSync']['connection'], 'Haruki')
+        self.assertNotIn('haruki@example.com', body)
         self.assertEqual(data['driveSync']['syncType'], 'incremental')
         self.assertEqual(data['driveSync']['status'], 'completed')
         self.assertEqual(data['driveSync']['filesProcessed'], 12)
         self.assertEqual(data['driveSync']['errorCount'], 1)
         self.assertIsInstance(data['driveSync']['startedAt'], str)
+        self.assertEqual(data['driveSyncs'], [data['driveSync']])
         self.assertNotIn('SECRET-PAGE-TOKEN', body)
         self.assertEqual(data['backups']['total'], 1)
         self.assertEqual(data['backups']['failed'], 1)
@@ -2434,11 +2735,233 @@ class AdminOverviewTests(ArchiveBase):
         self.assertEqual(latest['status'], 'failed')
         self.assertEqual(latest['attempts'], 2)
         self.assertEqual(len(latest['lastError']), 240)
+        self.assertEqual(latest['destination'], 'Local archive disk')
         self.assertTrue(latest['createdAt'])
+        self.assertEqual(data['backups']['jobs'], [latest])
+
+
+class AdminConsoleTests(ArchiveBase):
+    """In-app admin console actions: members, backup re-queue, Drive sync."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
+
+    def _staff(self, user=None):
+        self.client.force_authenticate(user=user or self.owner)
+
+    def _failed_backup(self, **extra):
+        location = ImageLocation.objects.filter(image=self.img_rain).first()
+        return BackupJob.objects.create(
+            image=self.img_rain,
+            source_location=location,
+            destination_account=self.account,
+            status=BackupJob.FAILED,
+            attempts=1,
+            last_error='drive down',
+            **extra,
+        )
+
+    def test_member_endpoints_require_staff_authentication(self):
+        for client_user, expected in (
+            (None, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN)),
+            ('nonstaff', (status.HTTP_403_FORBIDDEN,)),
+        ):
+            if client_user == 'nonstaff':
+                self.collab.is_staff = False
+                self.collab.save(update_fields=['is_staff'])
+                self.client.force_authenticate(user=self.collab)
+            else:
+                self.client.force_authenticate(user=None)
+            res = self.client.get('/api/admin/members/')
+            self.assertIn(res.status_code, expected)
+            res = self.client.patch(
+                '/api/admin/members/u2/', {'role': 'owner'}, format='json'
+            )
+            self.assertIn(res.status_code, expected)
+
+        self._staff()
+        res = self.client.get('/api/admin/members/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        members = res.json()['members']
+        self.assertEqual([m['id'] for m in members], ['u1', 'u2'])
+
+    def test_member_patch_updates_role_name_and_staff(self):
+        self._staff()
+        res = self.client.patch(
+            '/api/admin/members/u2/',
+            {'role': 'owner', 'name': '  Miyu K.  ', 'isStaff': False},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        body = res.json()
+        self.assertEqual(body['role'], 'owner')
+        self.assertEqual(body['name'], 'Miyu K.')
+        self.assertFalse(body['isStaff'])
+        self.collab.refresh_from_db()
+        self.assertEqual(self.collab.first_name, 'Miyu K.')
+        self.assertFalse(self.collab.is_staff)
+        self.assertEqual(Profile.objects.get(user=self.collab).role, Profile.OWNER)
+
+        # Restore staff and demote back to collaborator (another owner remains).
+        res = self.client.patch(
+            '/api/admin/members/u2/', {'role': 'collaborator', 'isStaff': True}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['role'], 'collaborator')
+
+    def test_member_patch_guards(self):
+        self._staff()
+        # Cannot demote the only owner.
+        res = self.client.patch('/api/admin/members/u1/', {'role': 'collaborator'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('role', res.json())
+        # Cannot remove your own staff access.
+        res = self.client.patch('/api/admin/members/u1/', {'isStaff': False}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('isStaff', res.json())
+        # Validation and unknown member.
+        res = self.client.patch('/api/admin/members/u2/', {'role': 'admin'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('role', res.json())
+        res = self.client.patch('/api/admin/members/u2/', {'isStaff': 'yes'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('isStaff', res.json())
+        res = self.client.patch('/api/admin/members/u2/', {'name': '   '}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('name', res.json())
+        res = self.client.patch('/api/admin/members/nope/', {'role': 'owner'}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+        self.owner.refresh_from_db()
+        self.assertTrue(self.owner.is_staff)
+        self.assertEqual(Profile.objects.get(user=self.owner).role, Profile.OWNER)
+
+    def test_backup_requeue_requires_staff_and_requeues_failed(self):
+        failed = self._failed_backup()
+        location = ImageLocation.objects.filter(image=self.img_neon).first()
+        verified = BackupJob.objects.create(
+            image=self.img_neon,
+            source_location=location,
+            destination_account=self.account,
+            status=BackupJob.VERIFIED,
+        )
+
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.post('/api/admin/backups/requeue/', {}, format='json').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+        self.collab.is_staff = False
+        self.collab.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.collab)
+        self.assertEqual(
+            self.client.post('/api/admin/backups/requeue/', {}, format='json').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        failed.refresh_from_db()
+        self.assertEqual(failed.status, BackupJob.FAILED)
+
+        self._staff()
+        res = self.client.post('/api/admin/backups/requeue/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'requeued': 1})
+        failed.refresh_from_db()
+        self.assertEqual(failed.status, BackupJob.QUEUED)
+        self.assertEqual(failed.last_error, '')
+        self.assertIsNone(failed.completed_at)
+        verified.refresh_from_db()
+        self.assertEqual(verified.status, BackupJob.VERIFIED)
+
+        # Targeted re-queue and payload validation.
+        first = self._failed_backup()
+        second = self._failed_backup()
+        res = self.client.post(
+            '/api/admin/backups/requeue/', {'ids': [second.pk]}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json(), {'requeued': 1})
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual(first.status, BackupJob.FAILED)
+        self.assertEqual(second.status, BackupJob.QUEUED)
+        for payload in ({'ids': []}, {'ids': 'not-a-list'}):
+            res = self.client.post('/api/admin/backups/requeue/', payload, format='json')
+            self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, payload)
+
+    def test_drive_sync_trigger_requires_staff_and_connection(self):
+        from unittest import mock
+
+        self.client.force_authenticate(user=None)
+        self.assertIn(
+            self.client.post('/api/admin/drive/sync/', {}, format='json').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+        self._staff()
+        res = self.client.post('/api/admin/drive/sync/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertEqual(res.json()['code'], 'GOOGLE_NOT_CONNECTED')
+
+        res = self.client.post(
+            '/api/admin/drive/sync/', {'syncType': 'sideways'}, format='json'
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('syncType', res.json())
+
+        from gdrive.models import DriveSyncRecord, GoogleDriveConnection
+
+        connection = GoogleDriveConnection.objects.create(
+            user=self.owner,
+            google_account_id='g-sync-console',
+            google_email='owner@example.com',
+            is_connected=True,
+        )
+        record = DriveSyncRecord.objects.create(
+            connection=connection,
+            sync_type='incremental',
+            status='completed',
+            files_processed=4,
+            files_updated=3,
+            error_count=0,
+        )
+        with mock.patch(
+            'archive.admin_console.gdrive_services.sync_connection',
+            return_value=record,
+        ) as sync_mock:
+            res = self.client.post(
+                '/api/admin/drive/sync/', {'syncType': 'incremental'}, format='json'
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        sync_mock.assert_called_once_with(connection, sync_type='incremental')
+        body = res.json()
+        self.assertEqual(body['connection'], 'Haruki')
+        self.assertEqual(body['syncType'], 'incremental')
+        self.assertEqual(body['status'], 'completed')
+        self.assertEqual(body['filesProcessed'], 4)
+        self.assertEqual(set(body), {
+            'connection', 'syncType', 'status', 'startedAt', 'completedAt',
+            'filesProcessed', 'errorCount', 'errorDetails',
+        })
+
+        connection.reauth_required = True
+        connection.save(update_fields=['reauth_required'])
+        res = self.client.post('/api/admin/drive/sync/', {}, format='json')
+        self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED, res.content)
+        self.assertEqual(res.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
 
 
 class ArchiveImportTests(ArchiveBase):
     """Settings > Data management: metadata-only archive import."""
+
+    def setUp(self):
+        super().setUp()
+        # Export and import are staff-only data-management tools.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
 
     def _export(self):
         res = self.client.get('/api/export/')
@@ -2776,3 +3299,100 @@ class ArchiveImportTests(ArchiveBase):
             {self.img_rain.pk, self.img_neon.pk, self.img_shrine.pk},
         )
         self.assertEqual(Image.objects.count(), 4)
+
+
+class DriveAccountSelectionTests(ArchiveBase):
+    """Picking the StorageAccount that backs a member's Drive connection."""
+
+    def setUp(self):
+        super().setUp()
+        from gdrive.models import GoogleDriveConnection
+
+        self.connection = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-account-selection',
+            google_email='owner@example.com', is_connected=True,
+        )
+        self.reference = f'gdrive-connection:{self.connection.pk}'
+
+    def _drive_account_row(self, **overrides):
+        fields = {
+            'provider': StorageAccount.GDRIVE,
+            'account_label': 'owner@example.com',
+            'owner': self.owner,
+            'connection_status': StorageAccount.CONNECTED,
+        }
+        fields.update(overrides)
+        return StorageAccount.objects.create(**fields)
+
+    def _drive_accounts(self):
+        return StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
+
+    def test_account_bound_to_another_reference_is_not_reused(self):
+        from archive.ingest import _drive_account
+
+        foreign = self._drive_account_row(
+            credentials_reference='gdrive-connection:999999'
+        )
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertNotEqual(account.pk, foreign.pk)
+        self.assertEqual(account.credentials_reference, self.reference)
+        self.assertEqual(account.account_label, "Haruki's Drive")
+        foreign.refresh_from_db()
+        self.assertEqual(foreign.credentials_reference, 'gdrive-connection:999999')
+        self.assertEqual(self._drive_accounts().count(), 2)
+
+    def test_legacy_owner_account_without_a_reference_is_adopted(self):
+        from archive.ingest import _drive_account
+
+        legacy = self._drive_account_row(credentials_reference='')
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertEqual(account.pk, legacy.pk)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.credentials_reference, self.reference)
+        self.assertEqual(self._drive_accounts().count(), 1)
+
+    def test_account_with_the_matching_reference_is_reused(self):
+        from archive.ingest import _drive_account
+
+        existing = self._drive_account_row(credentials_reference=self.reference)
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertEqual(account.pk, existing.pk)
+        self.assertEqual(self._drive_accounts().count(), 1)
+
+
+class AccountLabelTests(APITestCase):
+    """Public storage-account labels never echo a stored Google address."""
+
+    def test_ownerless_legacy_drive_account_gets_a_generic_label(self):
+        from archive.labels import account_label
+
+        account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE,
+            account_label='legacy-secret@example.com',
+        )
+        self.assertIsNone(account.owner_id)
+
+        label = account_label(account)
+        self.assertEqual(label, 'Google Drive')
+        self.assertNotIn('legacy-secret@example.com', label)
+
+    def test_owned_drive_and_non_drive_accounts_keep_their_labels(self):
+        from archive.labels import account_label
+
+        owner = User.objects.create_user(
+            username='haruki', first_name='Haruki'
+        )
+        owned = StorageAccount.objects.create(
+            owner=owner, provider=StorageAccount.GDRIVE,
+            account_label='haruki-drive@example.com',
+        )
+        local = StorageAccount.objects.create(
+            owner=owner, provider=StorageAccount.LOCAL,
+            account_label='Local archive disk',
+        )
+
+        self.assertEqual(account_label(owned), "Haruki's Drive")
+        self.assertEqual(account_label(local), 'Local archive disk')

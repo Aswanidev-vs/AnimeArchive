@@ -6,14 +6,30 @@
       description="API, database, Drive and storage — checked live"
     >
       <template #actions>
-        <button type="button" class="btn btn--sm" :disabled="refreshing" @click="refresh">
+        <button v-if="isStaff" type="button" class="btn btn--sm" :disabled="refreshing" @click="refresh">
           <RefreshCw :size="14" />
           {{ refreshing ? 'Checking…' : 'Check again' }}
         </button>
       </template>
     </PageHeader>
 
-    <section v-if="failed" class="state-panel" aria-live="polite">
+    <p v-if="sessionPending" class="status__loading" role="status">Checking session…</p>
+
+    <section v-else-if="!isStaff" class="state-panel">
+      <EmptyState
+        title="Staff only"
+        :description="
+          isSignedIn
+            ? 'This account is not an admin. Ask an owner to grant admin access.'
+            : 'Sign in with a staff account to open the status board.'
+        "
+      >
+        <NuxtLink v-if="!isSignedIn" to="/settings" class="btn btn--primary btn--sm">Sign in</NuxtLink>
+        <NuxtLink v-else to="/gallery" class="btn btn--sm">Back to the gallery</NuxtLink>
+      </EmptyState>
+    </section>
+
+    <section v-else-if="failed" class="state-panel" aria-live="polite">
       <EmptyState
         tone="error"
         title="Status did not answer"
@@ -195,9 +211,12 @@
 import { computed, ref } from 'vue'
 import { CircleCheckBig, RefreshCw, TriangleAlert } from '@lucide/vue'
 import { useAdminOverviewQuery, useSystemStatusQuery } from '~/services/api/queries'
+import { useAuth } from '~/composables/useAuth'
 import type { AdminMember } from '~/services/api/types'
 import { formatBytes, shortDate } from '~/utils/catalog'
 import EmptyState from '~/components/gallery/EmptyState.vue'
+
+const { isSignedIn, isStaff, isPending: sessionPending } = useAuth()
 
 const {
   data: statusData,
@@ -210,7 +229,7 @@ const {
   isError: overviewFailed,
   isFetching: overviewFetching,
   refetch: refetchOverview,
-} = useAdminOverviewQuery()
+} = useAdminOverviewQuery(isStaff)
 
 const systemStatus = computed(() => statusData.value ?? null)
 const overview = computed(() => overviewData.value ?? null)
@@ -233,7 +252,7 @@ const usedRatio = computed(() => {
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
 const driveLabel = (drive: AdminMember['drive']) => {
-  if (drive.status === 'connected') return drive.googleEmail ? `Connected · ${drive.googleEmail}` : 'Connected'
+  if (drive.status === 'connected') return 'Connected'
   if (drive.status === 'reauth_required') return 'Reconnect required'
   if (drive.status === 'disconnected') return 'Disconnected'
   return 'Not connected'

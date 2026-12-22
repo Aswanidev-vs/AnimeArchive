@@ -1044,7 +1044,6 @@ def get_storage_quota(connection, service=None) -> dict:
     return {
         'connection_id': connection.id,
         'google_account_id': connection.google_account_id,
-        'google_email': connection.google_email,
         'limit': limit,
         'usage': usage_value,
         'usageInDrive': usage_in_drive_value,

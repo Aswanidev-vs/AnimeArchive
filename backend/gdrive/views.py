@@ -191,7 +191,12 @@ class AppSessionView(APIView):
     def get(self, request):
         user = request.user
         if user is not None and user.is_authenticated:
-            return Response({'id': user.id, 'username': user.username, 'csrfToken': get_token(request)})
+            return Response({
+                'id': user.id,
+                'username': user.username,
+                'isStaff': bool(user.is_staff),
+                'csrfToken': get_token(request),
+            })
         return Response(
             {
                 'code': 'NOT_AUTHENTICATED',
@@ -251,7 +256,12 @@ class AppLoginView(APIView):
         remember_session_metadata(request, force=True)
         # login() rotates the CSRF token; hand the SPA the fresh value in
         # the body for the same cross-subdomain reason as AppSessionView.
-        return Response({'id': user.id, 'username': user.username, 'csrfToken': get_token(request)})
+        return Response({
+            'id': user.id,
+            'username': user.username,
+            'isStaff': bool(user.is_staff),
+            'csrfToken': get_token(request),
+        })
 
 
 class AppSessionsView(APIView):
@@ -441,10 +451,9 @@ class GoogleCallbackView(APIView):
         if browser:
             return self._to_frontend('connected')
 
-        # Token material deliberately stays out of the response.
+        # Token material and account emails deliberately stay out of the response.
         return Response({
             'connected': True,
-            'google_email': connection.google_email,
             'google_account_id': connection.google_account_id,
         })
 
@@ -483,7 +492,6 @@ class GoogleStatusView(APIView):
         data = {
             'connected': bool(conn and conn.is_connected),
             'google_account_id': conn.google_account_id if conn else None,
-            'google_email': conn.google_email if conn else '',
             'status': conn_status,
             'reauth_required': bool(conn and conn.reauth_required),
             'has_refresh_token': bool(conn and conn.has_refresh_token),
@@ -498,15 +506,11 @@ class GoogleDisconnectView(APIView):
 
     def post(self, request):
         conn = services.require_user_connection(request.user)
-        # Capture the email before disconnecting: teardown may clear fields
-        # on the connection row, but the response should still name the
-        # account that was disconnected.
-        google_email = conn.google_email
         try:
             services.disconnect_connection(conn)
         except HttpError as exc:
             raise map_http_error(exc)
-        return Response({'connected': False, 'google_email': google_email})
+        return Response({'connected': False})
 
 
 class DriveStorageView(APIView):

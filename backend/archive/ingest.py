@@ -15,6 +15,7 @@ from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from rest_framework import serializers
 
+from archive.labels import drive_label
 from archive.models import Anime, Episode, Image, Tag
 from gdrive import services as drive_services
 from gdrive.exceptions import GoogleReauthRequired
@@ -144,15 +145,35 @@ def _drive_connection_for(uploader: User | None):
 
 
 def _drive_account(connection, uploader: User | None) -> StorageAccount:
-    account, _ = StorageAccount.objects.get_or_create(
-        provider=StorageAccount.GDRIVE,
-        account_label=connection.google_email or 'Google Drive',
-        defaults={
-            'owner': uploader,
-            'connection_status': StorageAccount.CONNECTED,
-            'credentials_reference': f'gdrive-connection:{connection.pk}',
-        },
-    )
+    # Reuse the connection's existing account (by reference, then an unclaimed
+    # legacy owner row) so relabelling old rows can never create a second
+    # account for one Drive.
+    reference = f'gdrive-connection:{connection.pk}'
+    account = StorageAccount.objects.filter(
+        provider=StorageAccount.GDRIVE, credentials_reference=reference,
+    ).first()
+    if account is None and uploader is not None:
+        # Only a row with no reference at all is a legacy row this connection
+        # may claim; an account bound to another connection's reference is
+        # never borrowed.
+        account = (
+            StorageAccount.objects.filter(
+                provider=StorageAccount.GDRIVE,
+                owner=uploader,
+                credentials_reference='',
+            ).order_by('pk').first()
+        )
+        if account is not None:
+            account.credentials_reference = reference
+            account.save(update_fields=['credentials_reference'])
+    if account is None:
+        account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE,
+            account_label=drive_label(connection),
+            owner=uploader,
+            connection_status=StorageAccount.CONNECTED,
+            credentials_reference=reference,
+        )
     return account
 
 

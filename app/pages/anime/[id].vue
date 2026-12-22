@@ -22,6 +22,17 @@
             <Heart :size="12" fill="currentColor" /> Favourite
           </span>
         </div>
+        <div v-if="isSignedIn" class="detail__actions">
+          <button type="button" class="btn btn--sm btn--ghost" @click="openSeriesEdit">
+            <Pencil :size="14" />
+            Edit series
+          </button>
+          <button type="button" class="btn btn--sm btn--ghost btn--danger" @click="openAnimeDelete">
+            <Trash2 :size="14" />
+            Delete series
+          </button>
+        </div>
+        <p v-if="seriesError" class="form-error" role="alert">{{ seriesError }}</p>
       </div>
     </div>
 
@@ -47,6 +58,49 @@
     </div>
 
     <div class="section-head">
+      <h2 class="section-title">Episodes</h2>
+      <div v-if="isSignedIn" class="section-tools">
+        <button type="button" class="btn btn--sm btn--ghost" @click="openEpisodeCreate">
+          <Plus :size="14" />
+          Add episode
+        </button>
+      </div>
+    </div>
+
+    <p v-if="!episodes.length" class="episodes-mgr__empty">
+      No episodes yet — add a reel by hand, or upload a cut with an episode number.
+    </p>
+    <ul v-else class="episodes-mgr__list">
+      <li v-for="e in episodes" :key="e.id" class="episode-row">
+        <span class="episode-row__no">
+          S{{ String(e.season ?? 1).padStart(2, '0') }}·E{{ String(e.number).padStart(2, '0') }}
+        </span>
+        <span class="episode-row__title">{{ e.title || 'Untitled episode' }}</span>
+        <span class="episode-row__count">
+          {{ e.screenshotCount }} {{ e.screenshotCount === 1 ? 'cut' : 'cuts' }}
+        </span>
+        <span v-if="isSignedIn" class="episode-row__actions">
+          <button
+            type="button"
+            class="btn btn--sm btn--ghost"
+            :aria-label="`Edit episode ${e.number}`"
+            @click="openEpisodeEdit(e)"
+          >
+            <Pencil :size="14" />
+          </button>
+          <button
+            type="button"
+            class="btn btn--sm btn--ghost btn--danger"
+            :aria-label="`Delete episode ${e.number}`"
+            @click="askEpisodeDelete(e)"
+          >
+            <Trash2 :size="14" />
+          </button>
+        </span>
+      </li>
+    </ul>
+
+    <div class="section-head">
       <h2 class="section-title">Cuts in this series</h2>
       <div class="section-tools">
         <span class="code">{{ filteredShots.length }} shown</span>
@@ -67,6 +121,7 @@
       mode="masonry"
       :selected="emptySelection"
       :selectable="false"
+      :editable="isSignedIn"
       @open="openViewer"
       @toggle-favourite="handleFav"
     />
@@ -81,6 +136,7 @@
           mode="masonry"
           :selected="emptySelection"
           :selectable="false"
+          :editable="isSignedIn"
           @open="openViewer"
           @toggle-favourite="handleFav"
         />
@@ -91,6 +147,114 @@
       :items="filteredShots"
       :start-id="viewerStart"
       @close="viewerOpen = false"
+    />
+
+    <AppModal :open="showSeriesEdit" kicker="Series" title="Edit series" @close="closeSeriesEdit">
+      <label class="form-row">
+        <span class="form-label">Title</span>
+        <input v-model="editTitle" class="field" :disabled="seriesSaving" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Alternative title</span>
+        <input v-model="editAltTitle" class="field" :disabled="seriesSaving" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Type</span>
+        <select v-model="editMediaType" class="field" :disabled="seriesSaving">
+          <option value="series">Series</option>
+          <option value="movie">Movie</option>
+          <option value="ova">OVA</option>
+          <option value="ona">ONA</option>
+        </select>
+      </label>
+      <label class="form-row">
+        <span class="form-label">Description</span>
+        <textarea v-model="editDescription" class="field" rows="3" :disabled="seriesSaving" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Cover URL</span>
+        <input v-model="editCoverUrl" class="field" placeholder="https://…" :disabled="seriesSaving" />
+      </label>
+      <label class="check-row">
+        <input v-model="editFavourite" type="checkbox" :disabled="seriesSaving" />
+        <span>Favourite series</span>
+      </label>
+      <p v-if="seriesError" class="form-error" role="alert">{{ seriesError }}</p>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="seriesSaving" @click="closeSeriesEdit">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!editTitle.trim() || seriesSaving"
+          @click="saveSeries"
+        >
+          {{ seriesSaving ? 'Saving…' : 'Save' }}
+        </button>
+      </template>
+    </AppModal>
+
+    <AppModal
+      :open="showEpisodeForm"
+      kicker="Episode"
+      :title="episodeEditingId ? 'Edit episode' : 'Add episode'"
+      @close="closeEpisodeForm"
+    >
+      <div class="form-pair">
+        <label class="form-row">
+          <span class="form-label">Season</span>
+          <input v-model="epSeason" class="field" type="number" min="1" :disabled="episodeSaving" />
+        </label>
+        <label class="form-row">
+          <span class="form-label">Episode number</span>
+          <input v-model="epNumber" class="field" type="number" min="1" :disabled="episodeSaving" />
+        </label>
+      </div>
+      <label class="form-row">
+        <span class="form-label">Title</span>
+        <input v-model="epTitle" class="field" placeholder="Optional episode title" :disabled="episodeSaving" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Air date</span>
+        <input v-model="epAirDate" class="field" type="date" :disabled="episodeSaving" />
+      </label>
+      <p v-if="episodeError" class="form-error" role="alert">{{ episodeError }}</p>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="episodeSaving" @click="closeEpisodeForm">
+          Cancel
+        </button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!episodeFormValid || episodeSaving"
+          @click="saveEpisode"
+        >
+          {{ episodeSaving ? 'Saving…' : episodeEditingId ? 'Save' : 'Add episode' }}
+        </button>
+      </template>
+    </AppModal>
+
+    <ConfirmationDialog
+      :open="showAnimeDelete"
+      title="Delete series"
+      :description="`“${anime.title}” and its ${anime.screenshotCount} ${anime.screenshotCount === 1 ? 'cut' : 'cuts'} will be removed from the archive — including any Drive files behind them. This cannot be undone.`"
+      confirm-label="Delete series"
+      @cancel="showAnimeDelete = false"
+      @confirm="deleteSeries"
+    />
+
+    <ConfirmationDialog
+      :open="!!episodeDeleteTarget"
+      title="Delete episode"
+      :description="
+        episodeDeleteTarget
+          ? `Episode ${episodeDeleteTarget.number} will be removed. Its ${episodeDeleteTarget.screenshotCount} ${episodeDeleteTarget.screenshotCount === 1 ? 'cut' : 'cuts'} stay in the archive, unfiled.`
+          : ''
+      "
+      confirm-label="Delete episode"
+      @cancel="episodeDeleteTarget = null"
+      @confirm="confirmEpisodeDelete"
     />
   </div>
 
@@ -120,17 +284,19 @@
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, Heart, Images, RefreshCw } from '@lucide/vue'
+import { ArrowLeft, Heart, Images, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
 import {
+  invalidateAnimeData,
   queryKeys,
   useAnimeDetailQuery,
   useEpisodesQuery,
   useScreenshotsQuery,
 } from '~/services/api/queries'
-import type { Anime, Screenshot, Episode } from '~/services/api/types'
+import type { Anime, Episode, MediaType, Screenshot } from '~/services/api/types'
 import { animeNo, cutNo } from '~/utils/catalog'
 import {
   alphaBucket,
@@ -143,11 +309,16 @@ import {
   timecodeSeconds,
   type SortDir,
 } from '~/utils/explorer'
+import AppModal from '~/components/ui/AppModal.vue'
+import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
+import { useAuth } from '~/composables/useAuth'
 
 const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const animeId = computed(() => String(route.params.id))
 const {
   data: animeData,
@@ -294,8 +465,177 @@ const retry = async () => {
   await Promise.all([refetchAnime(), refetchShots()])
 }
 const handleFav = async (id: string) => {
+  if (!isSignedIn.value) return
   await api.toggleFavourite(id)
   await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+}
+
+// --- Series editing / deletion ---
+const showSeriesEdit = ref(false)
+const editTitle = ref('')
+const editAltTitle = ref('')
+const editMediaType = ref<MediaType>('series')
+const editDescription = ref('')
+const editCoverUrl = ref('')
+const editFavourite = ref(false)
+const seriesSaving = ref(false)
+const seriesError = ref('')
+const showAnimeDelete = ref(false)
+
+const openSeriesEdit = () => {
+  if (!isSignedIn.value || !anime.value) return
+  editTitle.value = anime.value.title
+  editAltTitle.value = anime.value.altTitle ?? ''
+  editMediaType.value = anime.value.mediaType ?? 'series'
+  editDescription.value = anime.value.description ?? ''
+  editCoverUrl.value = anime.value.coverUrl ?? ''
+  editFavourite.value = Boolean(anime.value.favourite)
+  seriesError.value = ''
+  showSeriesEdit.value = true
+}
+const closeSeriesEdit = () => {
+  if (seriesSaving.value) return
+  showSeriesEdit.value = false
+  seriesError.value = ''
+}
+const saveSeries = async () => {
+  if (!isSignedIn.value || !anime.value || !editTitle.value.trim() || seriesSaving.value) return
+  seriesSaving.value = true
+  seriesError.value = ''
+  try {
+    const updated = await api.updateAnime(anime.value.id, {
+      title: editTitle.value.trim(),
+      altTitle: editAltTitle.value.trim(),
+      mediaType: editMediaType.value,
+      description: editDescription.value,
+      coverUrl: editCoverUrl.value.trim(),
+      favourite: editFavourite.value,
+    })
+    if (!updated) {
+      seriesError.value = 'This series is no longer available.'
+      return
+    }
+    showSeriesEdit.value = false
+    await invalidateAnimeData(queryClient)
+  } catch (error) {
+    seriesError.value = errorMessage(error, 'Could not save the series.')
+  } finally {
+    seriesSaving.value = false
+  }
+}
+const openAnimeDelete = () => {
+  if (!isSignedIn.value) return
+  seriesError.value = ''
+  showAnimeDelete.value = true
+}
+const deleteSeries = async () => {
+  if (!isSignedIn.value || !anime.value) return
+  showAnimeDelete.value = false
+  seriesError.value = ''
+  try {
+    await api.deleteAnime(anime.value.id)
+    await invalidateAnimeData(queryClient)
+    await router.push('/anime')
+  } catch (error) {
+    seriesError.value = errorMessage(error, 'Could not delete the series.')
+  }
+}
+
+// --- Episode management ---
+const showEpisodeForm = ref(false)
+const episodeEditingId = ref<string | null>(null)
+const epSeason = ref('1')
+const epNumber = ref('1')
+const epTitle = ref('')
+const epAirDate = ref('')
+const episodeSaving = ref(false)
+const episodeError = ref('')
+const episodeDeleteTarget = ref<Episode | null>(null)
+
+const parsedSeason = computed(() => Number(epSeason.value))
+const parsedNumber = computed(() => Number(epNumber.value))
+const episodeFormValid = computed(
+  () =>
+    Number.isInteger(parsedSeason.value) &&
+    parsedSeason.value >= 1 &&
+    Number.isInteger(parsedNumber.value) &&
+    parsedNumber.value >= 1,
+)
+
+const nextEpisodeNumber = () => {
+  const season1 = episodes.value.filter((e) => (e.season ?? 1) === 1)
+  return season1.reduce((max, e) => Math.max(max, e.number), 0) + 1
+}
+const openEpisodeCreate = () => {
+  if (!isSignedIn.value) return
+  episodeEditingId.value = null
+  epSeason.value = '1'
+  epNumber.value = String(nextEpisodeNumber())
+  epTitle.value = ''
+  epAirDate.value = ''
+  episodeError.value = ''
+  showEpisodeForm.value = true
+}
+const openEpisodeEdit = (episode: Episode) => {
+  if (!isSignedIn.value) return
+  episodeEditingId.value = episode.id
+  epSeason.value = String(episode.season ?? 1)
+  epNumber.value = String(episode.number)
+  epTitle.value = episode.title ?? ''
+  epAirDate.value = episode.airDate ?? ''
+  episodeError.value = ''
+  showEpisodeForm.value = true
+}
+const closeEpisodeForm = () => {
+  if (episodeSaving.value) return
+  showEpisodeForm.value = false
+  episodeError.value = ''
+}
+const saveEpisode = async () => {
+  if (!isSignedIn.value || !anime.value || !episodeFormValid.value || episodeSaving.value) return
+  episodeSaving.value = true
+  episodeError.value = ''
+  try {
+    const payload = {
+      season: parsedSeason.value,
+      number: parsedNumber.value,
+      title: epTitle.value.trim(),
+      airDate: epAirDate.value || null,
+    }
+    if (episodeEditingId.value) {
+      const updated = await api.updateEpisode(episodeEditingId.value, payload)
+      if (!updated) {
+        episodeError.value = 'This episode is no longer available.'
+        return
+      }
+    } else {
+      await api.createEpisode({ animeId: anime.value.id, ...payload })
+    }
+    showEpisodeForm.value = false
+    await invalidateAnimeData(queryClient)
+  } catch (error) {
+    episodeError.value = errorMessage(error, 'Could not save the episode.')
+  } finally {
+    episodeSaving.value = false
+  }
+}
+const askEpisodeDelete = (episode: Episode) => {
+  if (!isSignedIn.value) return
+  episodeDeleteTarget.value = episode
+}
+const confirmEpisodeDelete = async () => {
+  if (!isSignedIn.value) return
+  const target = episodeDeleteTarget.value
+  episodeDeleteTarget.value = null
+  if (!target) return
+  episodeError.value = ''
+  try {
+    await api.deleteEpisode(target.id)
+    if (activeEpisode.value === target.id) activeEpisode.value = null
+    await invalidateAnimeData(queryClient)
+  } catch (error) {
+    episodeError.value = errorMessage(error, 'Could not delete the episode.')
+  }
 }
 </script>
 
@@ -523,6 +863,104 @@ const handleFav = async (id: string) => {
   }
   .detail__cover {
     width: 160px;
+  }
+}
+.detail__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.episodes-mgr__empty {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.episodes-mgr__list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  overflow: hidden;
+}
+.episode-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.episode-row:last-child {
+  border-bottom: none;
+}
+.episode-row__no {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.episode-row__title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.episode-row__count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.episode-row__actions {
+  display: inline-flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.form-row .field {
+  width: 100%;
+}
+.form-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.check-row input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-fill);
+}
+.form-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
+}
+@media (hover: none) {
+  .episode-row {
+    min-height: 52px;
   }
 }
 </style>

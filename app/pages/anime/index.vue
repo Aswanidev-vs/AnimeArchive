@@ -2,6 +2,10 @@
   <div class="anime-page">
     <PageHeader kicker="Index / Anime" title="Anime library" :description="`${list.length} series boards`">
       <template #actions>
+        <button v-if="isSignedIn" type="button" class="btn btn--primary btn--sm" @click="openCreate">
+          <Plus :size="16" />
+          New series
+        </button>
         <label class="search-field">
           <Search :size="14" />
           <input
@@ -71,17 +75,61 @@
         title="No series boards yet"
         description="Upload a screenshot and its series board is created for you."
       >
-        <NuxtLink to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
       </EmptyState>
     </div>
+
+    <AppModal :open="showCreate" kicker="Series" title="New series" @close="closeCreate">
+      <label class="form-row">
+        <span class="form-label">Title</span>
+        <input v-model="newTitle" class="field" placeholder="e.g. Neon Kowloon" :disabled="creating" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Alternative title</span>
+        <input v-model="newAltTitle" class="field" placeholder="Optional romaji or alias" :disabled="creating" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Type</span>
+        <select v-model="newMediaType" class="field" :disabled="creating">
+          <option value="series">Series</option>
+          <option value="movie">Movie</option>
+          <option value="ova">OVA</option>
+          <option value="ona">ONA</option>
+        </select>
+      </label>
+      <label class="form-row">
+        <span class="form-label">Description</span>
+        <textarea v-model="newDescription" class="field" rows="3" :disabled="creating" />
+      </label>
+      <label class="form-row">
+        <span class="form-label">Cover URL</span>
+        <input v-model="newCoverUrl" class="field" placeholder="https://…" :disabled="creating" />
+      </label>
+      <p v-if="createError" class="form-error" role="alert">{{ createError }}</p>
+      <template #actions>
+        <button type="button" class="btn btn--ghost" :disabled="creating" @click="closeCreate">Cancel</button>
+        <button
+          type="button"
+          class="btn btn--primary"
+          :disabled="!newTitle.trim() || creating"
+          @click="createSeries"
+        >
+          {{ creating ? 'Creating…' : 'Create series' }}
+        </button>
+      </template>
+    </AppModal>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed } from 'vue'
-import { Search, RefreshCw } from '@lucide/vue'
-import { useAnimeQuery } from '~/services/api/queries'
-import type { Anime } from '~/services/api/types'
+import { useRouter } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
+import { Search, RefreshCw, Plus } from '@lucide/vue'
+import { api } from '~/services/api/client'
+import { errorMessage } from '~/services/api/http'
+import { queryKeys, useAnimeQuery } from '~/services/api/queries'
+import type { Anime, MediaType } from '~/services/api/types'
 import {
   alphaBucket,
   collator,
@@ -90,13 +138,68 @@ import {
   stamp,
   type SortDir,
 } from '~/utils/explorer'
+import AppModal from '~/components/ui/AppModal.vue'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
+import { useAuth } from '~/composables/useAuth'
 
+const router = useRouter()
+const queryClient = useQueryClient()
+const { isSignedIn } = useAuth()
 const { data: animeData, isPending: animePending, isError: animeFailed, refetch } = useAnimeQuery()
 const list = computed(() => animeData.value ?? [])
 const q = ref('')
+
+const showCreate = ref(false)
+const newTitle = ref('')
+const newAltTitle = ref('')
+const newMediaType = ref<MediaType>('series')
+const newDescription = ref('')
+const newCoverUrl = ref('')
+const creating = ref(false)
+const createError = ref('')
+
+const resetCreate = () => {
+  newTitle.value = ''
+  newAltTitle.value = ''
+  newMediaType.value = 'series'
+  newDescription.value = ''
+  newCoverUrl.value = ''
+  createError.value = ''
+}
+const openCreate = () => {
+  if (!isSignedIn.value) return
+  resetCreate()
+  showCreate.value = true
+}
+const closeCreate = () => {
+  if (creating.value) return
+  showCreate.value = false
+  resetCreate()
+}
+const createSeries = async () => {
+  if (!isSignedIn.value || !newTitle.value.trim() || creating.value) return
+  creating.value = true
+  createError.value = ''
+  try {
+    const created = await api.createAnime({
+      title: newTitle.value.trim(),
+      altTitle: newAltTitle.value.trim(),
+      mediaType: newMediaType.value,
+      description: newDescription.value,
+      coverUrl: newCoverUrl.value.trim(),
+    })
+    await queryClient.invalidateQueries({ queryKey: queryKeys.anime })
+    showCreate.value = false
+    resetCreate()
+    await router.push(`/anime/${created.id}`)
+  } catch (error) {
+    createError.value = errorMessage(error, 'Could not create the series.')
+  } finally {
+    creating.value = false
+  }
+}
 
 type LibrarySort = 'title' | 'modified' | 'created' | 'type'
 type LibraryGroup = 'none' | LibrarySort
@@ -257,5 +360,23 @@ const grouped = computed<SeriesGroup[]>(() => {
     width: 100%;
     min-width: 0;
   }
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.form-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.form-row .field {
+  width: 100%;
+}
+.form-error {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--danger);
 }
 </style>

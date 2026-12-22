@@ -24,6 +24,7 @@
       <span class="plate__code slug">{{ cutNo(item.id) }}</span>
 
       <button
+        v-if="editable"
         class="plate__fav"
         type="button"
         :aria-pressed="item.favourite"
@@ -80,8 +81,9 @@ const props = withDefaults(
     selected: boolean
     mode?: 'masonry' | 'grid' | 'compact'
     selectable?: boolean
+    editable?: boolean
   }>(),
-  { selectable: true },
+  { selectable: true, editable: true },
 )
 
 const emit = defineEmits<{

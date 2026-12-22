@@ -33,15 +33,17 @@ class ProfileAvatarTests(ArchiveBase):
 
     def test_profile_endpoints_require_authentication(self):
         self.assertEqual(
-            self.client.get(PROFILE_URL).status_code, status.HTTP_403_FORBIDDEN
+            self.anon_client.get(PROFILE_URL).status_code, status.HTTP_403_FORBIDDEN
         )
         upload = avatar_upload()
         self.assertEqual(
-            self.client.post(PROFILE_URL, {'avatar': upload}, format='multipart').status_code,
+            self.anon_client.post(
+                PROFILE_URL, {'avatar': upload}, format='multipart'
+            ).status_code,
             status.HTTP_403_FORBIDDEN,
         )
         self.assertEqual(
-            self.client.delete(PROFILE_URL).status_code, status.HTTP_403_FORBIDDEN
+            self.anon_client.delete(PROFILE_URL).status_code, status.HTTP_403_FORBIDDEN
         )
 
     def test_upload_sets_current_member_avatar_and_serves_processed_image(self):

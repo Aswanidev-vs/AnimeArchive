@@ -3,6 +3,12 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from archive.admin_console import (
+    AdminBackupRequeueView,
+    AdminDriveSyncView,
+    AdminMemberDetailView,
+    AdminMemberListView,
+)
 from archive.overview import AdminActivityView, AdminOverviewView, SystemStatusView
 from archive.views import (
     AnimeViewSet,
@@ -34,6 +40,18 @@ urlpatterns = [
     path('admin/overview/', AdminOverviewView.as_view(), name='admin-overview'),
     path('admin/activity/', AdminActivityView.as_view(), name='admin-activity'),
     path('status/', SystemStatusView.as_view(), name='system-status'),
+    path('admin/members/', AdminMemberListView.as_view(), name='admin-members'),
+    path(
+        'admin/members/<str:public_id>/',
+        AdminMemberDetailView.as_view(),
+        name='admin-member-detail',
+    ),
+    path(
+        'admin/backups/requeue/',
+        AdminBackupRequeueView.as_view(),
+        name='admin-backups-requeue',
+    ),
+    path('admin/drive/sync/', AdminDriveSyncView.as_view(), name='admin-drive-sync'),
     path('export/', ArchiveExportView.as_view(), name='archive-export'),
     path('import/', ArchiveImportView.as_view(), name='archive-import'),
 ]

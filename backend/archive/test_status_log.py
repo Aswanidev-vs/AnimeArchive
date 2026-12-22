@@ -21,10 +21,28 @@ class SystemStatusTests(ArchiveBase):
 
 
 class AdminActivityTests(ArchiveBase):
+    def setUp(self):
+        super().setUp()
+        # The activity ledger is a staff-only admin surface.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
+
     def activity(self, params=''):
         res = self.client.get(f'/api/admin/activity/{params}')
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
         return res.json(), res.content.decode()
+
+    def test_activity_requires_staff(self):
+        self.assertIn(
+            self.anon_client.get('/api/admin/activity/').status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+        self.client.force_authenticate(user=self.collab)
+        self.assertEqual(
+            self.client.get('/api/admin/activity/').status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
 
     def make_connection(self, user, email):
         return GoogleDriveConnection.objects.create(
@@ -62,6 +80,10 @@ class AdminActivityTests(ArchiveBase):
         self.assertEqual(upload['title'], 'rain.png')
         self.assertEqual(upload['status'], 'completed')
         self.assertEqual(upload['actor'], 'haruki')
+        # Sync rows identify the member by name, never by Google email.
+        self.assertNotIn('haruki@example.com', body)
+        sync = next(e for e in data['entries'] if e['kind'] == 'sync')
+        self.assertIn('Haruki', sync['detail'])
         self.assertNotIn('SECRET-PAGE-TOKEN', body)
         self.assertNotIn('last_page_token', body)
 

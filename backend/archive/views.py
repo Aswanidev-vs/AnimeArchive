@@ -29,12 +29,16 @@ from archive.ingest import (
     prune_empty_parents,
     remove_image,
 )
+from archive.labels import drive_label
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
+from archive.permissions import STAFF_PERMISSIONS
 from archive.serializers import (
     AnimeSerializer,
+    AnimeWriteSerializer,
     CollectionSerializer,
     CollectionWriteSerializer,
     EpisodeSerializer,
+    EpisodeWriteSerializer,
     ImageSerializer,
     ImageUpdateSerializer,
     ImageUploadSerializer,
@@ -95,6 +99,28 @@ def _split_existing_ids(wanted):
     return found, missing
 
 
+def _delete_images(images):
+    """Delete each image via `remove_image`, collecting per-cut failures.
+
+    A Drive failure on one cut must not stop the rest: the failing cut's row
+    survives (remove_image leaves it intact) and is reported back.
+    """
+    deleted, failed = [], []
+    for image in images:
+        image_id = str(image.pk)
+        try:
+            remove_image(image)
+        except (GoogleAPIError, GoogleReauthRequired) as exc:
+            failed.append({
+                'id': image_id,
+                'code': getattr(exc, 'code', 'GOOGLE_ERROR'),
+                'message': getattr(exc, 'message', str(exc)),
+            })
+            continue
+        deleted.append(image_id)
+    return deleted, failed
+
+
 def anime_queryset():
     return Anime.objects.select_related('cover_image').annotate(
         annotated_screenshot_count=Count('images', distinct=True),
@@ -123,6 +149,13 @@ class ImageViewSet(viewsets.ModelViewSet):
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_permissions(self):
+        # Wiping the whole archive is an admin-level action; ordinary curation
+        # (upload, edit, favourite, delete a cut) only needs a signed-in member.
+        if getattr(self, 'action', None) == 'wipe':
+            return [permission() for permission in STAFF_PERMISSIONS]
+        return super().get_permissions()
 
     def get_queryset(self):
         queryset = image_queryset()
@@ -308,27 +341,6 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.save(update_fields=['favourite'])
         return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
 
-    def _delete_many(self, images):
-        """Delete each image via `remove_image`, collecting per-cut failures.
-
-        A Drive failure on one cut must not stop the rest: the failing cut's
-        row survives (remove_image leaves it intact) and is reported back.
-        """
-        deleted, failed = [], []
-        for image in images:
-            image_id = str(image.pk)
-            try:
-                remove_image(image)
-            except (GoogleAPIError, GoogleReauthRequired) as exc:
-                failed.append({
-                    'id': image_id,
-                    'code': getattr(exc, 'code', 'GOOGLE_ERROR'),
-                    'message': getattr(exc, 'message', str(exc)),
-                })
-                continue
-            deleted.append(image_id)
-        return deleted, failed
-
     @action(detail=False, methods=['post'], url_path='bulk_delete')
     def bulk_delete(self, request):
         """`POST /api/screenshots/bulk_delete/` — delete a list of cuts."""
@@ -344,7 +356,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         images = {str(image.pk): image
                   for image in image_queryset().filter(pk__in=[i for i in wanted if i.isdigit()])}
 
-        deleted, failed = self._delete_many(
+        deleted, failed = _delete_images(
             [images[i] for i in wanted if i in images]
         )
         for missing in (i for i in wanted if i not in images):
@@ -457,20 +469,67 @@ class ImageViewSet(viewsets.ModelViewSet):
                 {'confirm': f'Type "{WIPE_CONFIRMATION_PHRASE}" to confirm.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        deleted, failed = self._delete_many(list(image_queryset()))
+        deleted, failed = _delete_images(list(image_queryset()))
         return Response({'deleted': len(deleted), 'failed': failed})
 
 
-class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
-    """`listAnime`, `getAnime`."""
+class AnimeViewSet(viewsets.ModelViewSet):
+    """`listAnime`, `getAnime`, plus manual series creation and editing."""
 
-    serializer_class = AnimeSerializer
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
         queryset = anime_queryset()
         if self.action == 'list' and _truthy(self.request.query_params.get('favourite')):
             queryset = queryset.filter(favourite=True)
         return queryset
+
+    def get_serializer_class(self):
+        if self.action in {'create', 'update', 'partial_update'}:
+            return AnimeWriteSerializer
+        return AnimeSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = AnimeWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        anime = serializer.save()
+        fresh = anime_queryset().get(pk=anime.pk)
+        return Response(
+            AnimeSerializer(fresh, context=self.get_serializer_context()).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        anime = self.get_object()
+        serializer = AnimeWriteSerializer(anime, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        fresh = anime_queryset().get(pk=anime.pk)
+        return Response(AnimeSerializer(fresh, context=self.get_serializer_context()).data)
+
+    def destroy(self, request, *args, **kwargs):
+        # Deleting a series removes its cuts (and their Drive/local bytes) the
+        # same way deleting each cut individually does. A cut whose Drive bytes
+        # cannot be removed keeps the series alive so the deletion can be
+        # retried, and the caller hears which cuts failed.
+        anime = self.get_object()
+        deleted, failed = _delete_images(list(anime.images.all()))
+        if failed:
+            return Response(
+                {
+                    'detail': f'{len(failed)} cut(s) could not be deleted.',
+                    'deleted': deleted,
+                    'failed': failed,
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        # remove_image prunes the now-empty series itself; this only clears the
+        # row when the series had no cuts to begin with.
+        Anime.objects.filter(pk=anime.pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=['get'])
     def episodes(self, request, pk=None):
@@ -480,8 +539,14 @@ class AnimeViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(EpisodeSerializer(episodes, many=True).data)
 
 
-class EpisodeViewSet(viewsets.ReadOnlyModelViewSet):
-    serializer_class = EpisodeSerializer
+class EpisodeViewSet(viewsets.ModelViewSet):
+    """`listEpisodes` / `getEpisode` plus manual episode management.
+
+    Deleting an episode leaves its cuts in the archive with no reel
+    (`Image.episode` is SET_NULL).
+    """
+
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
 
     def get_queryset(self):
         queryset = episode_queryset()
@@ -489,6 +554,31 @@ class EpisodeViewSet(viewsets.ReadOnlyModelViewSet):
         if anime_id:
             queryset = queryset.filter(anime_id=anime_id)
         return queryset
+
+    def get_serializer_class(self):
+        if self.action in {'create', 'update', 'partial_update'}:
+            return EpisodeWriteSerializer
+        return EpisodeSerializer
+
+    def create(self, request, *args, **kwargs):
+        serializer = EpisodeWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        episode = serializer.save()
+        fresh = episode_queryset().get(pk=episode.pk)
+        return Response(
+            EpisodeSerializer(fresh).data, status=status.HTTP_201_CREATED
+        )
+
+    def update(self, request, *args, **kwargs):
+        return self.partial_update(request, *args, **kwargs)
+
+    def partial_update(self, request, *args, **kwargs):
+        episode = self.get_object()
+        serializer = EpisodeWriteSerializer(episode, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        fresh = episode_queryset().get(pk=episode.pk)
+        return Response(EpisodeSerializer(fresh).data)
 
 
 class CollectionViewSet(viewsets.ModelViewSet):
@@ -698,7 +788,9 @@ def storage_summary():
         .values_list('storage_account_id', 'total')
     )
     connections = list(
-        GoogleDriveConnection.objects.filter(is_connected=True).order_by('id')
+        GoogleDriveConnection.objects.filter(is_connected=True)
+        .select_related('user', 'user__profile')
+        .order_by('id')
     )
     if connections:
         accounts = list(
@@ -720,8 +812,8 @@ def storage_summary():
             used_bytes += used
             volumes.append(
                 {
-                    'name': connection.google_email
-                    or (account.account_label if account else 'Google Drive'),
+                    # Never the Google account email: this endpoint is public.
+                    'name': drive_label(connection),
                     'usedBytes': used,
                     'totalBytes': quota,
                 }
@@ -844,6 +936,8 @@ class CurrentProfileView(APIView):
 class StorageInfoView(APIView):
     """`getStorageInfo()` — member Drive quotas and archive usage per account."""
 
+    permission_classes = STAFF_PERMISSIONS
+
     def get(self, request):
         return Response(storage_summary())
 
@@ -856,6 +950,8 @@ class ArchiveExportView(APIView):
     credentials; ids stay internal so the file is a snapshot, not a restore
     point.
     """
+
+    permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
         stamp = timezone.now()
@@ -905,6 +1001,7 @@ class ArchiveImportView(APIView):
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
+    permission_classes = STAFF_PERMISSIONS
 
     def post(self, request):
         content_type = (request.content_type or '').split(';')[0].strip().lower()

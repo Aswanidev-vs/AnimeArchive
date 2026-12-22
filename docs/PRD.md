@@ -117,11 +117,19 @@ separate.
   only, and clear those filters in one click.
 
 **Inspect**
+- As an anonymous visitor, I can browse the gallery, anime library and shared
+  collections, open the viewer and search read-only: no upload, edit, delete,
+  favourite or collection actions are shown or accepted without signing in.
+  *(added 2026-12-21)*
 - As either user, I open a frame in the viewer, arrow through the rest of the
   set, zoom in on detail, favourite it, and add it to a collection without
   leaving the viewer.
 - As either user, I browse the anime library, open a series, filter by episode
   reel, and open any frame from there.
+- As either user, I create a series by hand, edit its title, alternative
+  title, type, description, cover or favourite flag, delete a series with its
+  cuts, and add, edit or delete its episodes (deleting an episode leaves its
+  cuts unfiled). *(added 2026-12-21)*
 
 **Curate**
 - As either user, I create a collection with a name and description, add frames
@@ -140,6 +148,16 @@ separate.
   connection state and recent uploads, and jump into Django admin for model
   edits. Bulk favourite and bulk tag are available from the gallery selection
   bar. *(added 2026-12-20)*
+- As a signed-in staff member, I edit member roles, names and admin access,
+  re-queue failed backup jobs and trigger a Drive sync for my own connection
+  from the Admin console. *(added 2026-12-21)*
+- As a member, I upload cuts with a queue I can reorder by dragging thumbnails
+  and prune individually with each thumbnail's remove button. *(added
+  2026-12-21)*
+- Admin-only surfaces (Admin overview/console, storage info, export/import,
+  wipe-all, Django admin links) are hidden from non-staff visitors and require a
+  staff account; public API responses never expose Google account emails.
+  *(added 2026-12-21)*
 
 ## Success Criteria
 
@@ -185,8 +203,11 @@ and `storage`): every `ApiClient` method is a real `/api/` endpoint, the
 schema carries every field the UI renders (`width`/`height`, `characters`,
 `favourite`, `notes`, `thumb_url`, …), storage is phase 1 local disk behind
 `ImageLocation` rows, and the database is SQLite locally / Neon via
-`DATABASE_URL`. Still target-only: B2/Drive providers, presigned uploads, the
-backup worker, and auth (intentionally none — open API, Django admin manages).
+`DATABASE_URL`. Still target-only: B2/Drive providers, presigned uploads and
+the backup worker. Auth is enforced since 2026-12-21: the public API is
+read-only (writes require a signed-in member), staff-only surfaces cover the
+admin console and archive-wide destructive/data actions, and a signed-in
+Django admin remains the back-office.
 
 Previously listed as unfixed, now resolved: uploaded frames keep their episode
 (resolved against the series' own reels), and dialogs trap Tab with focus

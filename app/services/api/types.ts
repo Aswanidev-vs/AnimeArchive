@@ -21,13 +21,47 @@ export interface Anime {
   createdAt: string
 }
 
+export interface AnimeCreateInput {
+  title: string
+  altTitle?: string
+  mediaType?: MediaType
+  description?: string
+  coverUrl?: string
+}
+
+export interface AnimeUpdateInput {
+  title?: string
+  altTitle?: string
+  mediaType?: MediaType
+  description?: string
+  coverUrl?: string
+  favourite?: boolean
+  coverImageId?: string | null
+}
+
 export interface Episode {
   id: string
   animeId: string
   number: number
   title?: string
   season?: number
+  airDate?: string | null
   screenshotCount: number
+}
+
+export interface EpisodeCreateInput {
+  animeId: string
+  season?: number
+  number: number
+  title?: string
+  airDate?: string | null
+}
+
+export interface EpisodeUpdateInput {
+  season?: number
+  number?: number
+  title?: string
+  airDate?: string | null
 }
 
 export interface Tag {
@@ -152,6 +186,7 @@ export interface UploadItem {
 export interface AppUser {
   id: number
   username: string
+  isStaff: boolean
 }
 
 export interface MemberProfile {
@@ -173,7 +208,6 @@ export interface UserSession {
 export interface GoogleStatus {
   connected: boolean
   googleAccountId: string | null
-  googleEmail: string
   status: 'connected' | 'disconnected' | 'reauth_required' | 'not_connected'
   reauthRequired: boolean
   hasRefreshToken: boolean
@@ -182,7 +216,6 @@ export interface GoogleStatus {
 export interface DriveQuota {
   connectionId: number
   googleAccountId: string
-  googleEmail: string
   limit: number | null
   usage: number
   usageInDrive: number
@@ -235,7 +268,6 @@ export interface AdminMember {
     status: DriveConnectionStatus
     connected: boolean
     reauthRequired: boolean
-    googleEmail: string
     lastSyncedAt: string | null
   }
 }
@@ -248,6 +280,19 @@ export interface AdminDriveSync {
   completedAt: string | null
   filesProcessed: number
   errorCount: number
+  errorDetails: string
+}
+
+export interface AdminBackupJob {
+  id: number
+  imageId: string
+  imageTitle: string
+  destination: string
+  status: 'queued' | 'running' | 'verified' | 'failed'
+  attempts: number
+  lastError: string
+  createdAt: string
+  completedAt: string | null
 }
 
 export interface AdminBackupSummary {
@@ -256,15 +301,18 @@ export interface AdminBackupSummary {
   running: number
   verified: number
   failed: number
-  latest: {
-    id: number
-    imageId: string
-    imageTitle: string
-    status: 'queued' | 'running' | 'verified' | 'failed'
-    attempts: number
-    lastError: string
-    createdAt: string
-  }
+  latest: AdminBackupJob
+  jobs: AdminBackupJob[]
+}
+
+export interface AdminMemberUpdate {
+  role?: User['role']
+  name?: string
+  isStaff?: boolean
+}
+
+export interface BackupRequeueResult {
+  requeued: number
 }
 
 export interface AdminOverview {
@@ -280,6 +328,7 @@ export interface AdminOverview {
   members: AdminMember[]
   recentUploads: Screenshot[]
   driveSync: AdminDriveSync | null
+  driveSyncs: AdminDriveSync[]
   backups: AdminBackupSummary | null
 }
 

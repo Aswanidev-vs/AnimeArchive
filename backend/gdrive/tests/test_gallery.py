@@ -56,13 +56,14 @@ class GalleryApiTests(GDriveTestCase):
         self.assertIn('file-miyu-1', by_file_id)
 
         haru_item = by_file_id['file-haru-1']
-        self.assertEqual(haru_item['source_google_email'], 'haru@example.com')
+        self.assertNotIn('source_google_email', haru_item)
+        self.assertNotIn('haru@example.com', str(response_payload(response)))
         self.assertEqual(haru_item['source_google_account_id'], 'g-haru')
         self.assertEqual(haru_item['uploader_id'], self.haruki.id)
         self.assertEqual(haru_item['uploader_username'], 'haruki')
 
         miyu_item = by_file_id['file-miyu-1']
-        self.assertEqual(miyu_item['source_google_email'], 'miyu@example.com')
+        self.assertNotIn('source_google_email', miyu_item)
         self.assertEqual(miyu_item['source_google_account_id'], 'g-miyu')
         self.assertEqual(miyu_item['uploader_id'], self.miyu.id)
         self.assertEqual(miyu_item['uploader_username'], 'miyu')

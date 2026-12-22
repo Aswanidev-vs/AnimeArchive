@@ -352,3 +352,78 @@ the decisions themselves predate it.
   Django admin stay shared or invisible if legacy rows are private). Other
   deferred #70 items (in-app series/episode CRUD, backup/sync console, member
   management UI) remain open.
+
+## 2026-12-21 — In-app series/episode CRUD, admin console actions and member management (#70)
+
+- **Decision:** finish the remaining #70 deferrals in the archive itself.
+  `AnimeViewSet`/`EpisodeViewSet` become writable (`AnimeWriteSerializer`,
+  `EpisodeWriteSerializer`): series create/edit covers title, alt title, media
+  type, description, cover URL or a cut as cover, favourite; titles are unique
+  case-insensitively; deleting a series removes its cuts through `remove_image`
+  (Drive + local bytes) and deleting an episode keeps its cuts unfiled
+  (`Image.episode` SET_NULL). `(anime, season, number)` is validated on the
+  `number` field, and an episode cannot move to another series. The admin
+  overview gains recent Drive-sync rows and backup-job rows; new staff-only
+  endpoints (`IsAuthenticated` + `IsAdminUser`) handle member edits
+  (`GET /api/admin/members/`, `PATCH /api/admin/members/<public_id>/` —
+  role, display name, staff access, with last-owner, own-staff and last-staff
+  guards), backup re-queue (`POST /api/admin/backups/requeue/`, failed jobs
+  only, optional `ids`) and a Drive sync trigger
+  (`POST /api/admin/drive/sync/`, the calling member's own connection via
+  `gdrive.services.sync_connection`). The library gets a New-series modal, the
+  series page gets edit/delete plus an episode management panel, and the
+  `/admin` page gets a member edit modal, backup job list with re-queue
+  buttons and a Drive sync console.
+- **Alternatives:** leave series/episode edits and member management in Django
+  admin only; leave admin mutations open to anonymous requests like the rest
+  of the API; build the backup worker before exposing a console.
+- **Why:** these were the last workflows that still forced a member to switch
+  to Django admin for routine curation (renaming a series, fixing a reel,
+  changing a cover or role). The console actions build on the existing
+  `sync_connection` service and the Django admin re-queue logic rather than a
+  new worker, and staff gating keeps those mutations deliberate while the
+  read-only overview stays open like the rest of the archive API.
+- **Consequence:** deleting a series is destructive (its cuts and Drive/local
+  bytes go with it) and the UI confirms it before calling; re-queued backup
+  jobs still wait for the future worker to run them. No DB migration ships;
+  episodes serialize `airDate`.
+
+## 2026-12-21 â€” Public read-only API, staff-only admin surfaces and email-free responses
+
+- **Decision:** stop letting anonymous visitors act. `REST_FRAMEWORK`'s default
+  permission becomes `IsAuthenticatedOrReadOnly` (or `IsAuthenticated` when
+  `API_REQUIRE_AUTH=true`): GET reads of cuts, series, episodes, shared
+  collections, tags and search stay public, while every write (upload, PATCH,
+  DELETE, favourite/bulk actions, series/episode/collection CRUD, import)
+  requires a signed-in member via session or API token. Staff-only
+  `IsAuthenticated` + `IsAdminUser` now also covers `GET /api/admin/overview/`,
+  `/api/storage/`, `/api/export/`, `/api/import/` and the wipe action
+  (`ImageViewSet.get_permissions`). `AppSessionView`/`AppLoginView` return
+  `isStaff`, and the SPA adds a `useAuth()` composable: anonymous visitors get a
+  read-only viewer/gallery/library (`editable`/`selectable` off, favourite,
+  edit, delete, collection and upload controls hidden; `/upload` shows a
+  sign-in prompt), while the Admin nav entry and `/admin` page require staff
+  (non-staff get a gate and the overview query stays disabled). Email exposure
+  is removed end to end: `archive.labels` derives public labels from
+  display name/username (`<name>'s Drive` for storage volumes and backup
+  destinations); `googleEmail` is gone from the admin overview and OAuth status,
+  `google_email` from the quota serializer and Drive gallery
+  `source_google_email` removed; new Drive storage accounts are labelled
+  without emails (reusing existing accounts by `credentials_reference`/owner)
+  and the quota dict no longer carries `google_email`.
+- **Alternatives:** flip `API_REQUIRE_AUTH=true` for everything (breaks public
+  read-only viewing the product still wants); leave the API open and only hide
+  UI controls (security by obscurity â€” anyone can curl the API); keep emails
+  but mask them in CSS/UI only (they still leak in JSON).
+- **Why:** the Wasmer-hosted site is reachable by anyone, so the UI must not be
+  the only gate; read-only browsing is still desired for sharing the archive,
+  and the existing member/staff roles already express "curator" vs "admin".
+  Emails had leaked through the public admin overview, storage summary, Drive
+  gallery and quota/status payloads, and labels derived from `google_email`
+  were persisted into storage-account rows.
+- **Consequence:** existing tests that intentionally created anonymous content
+  were rewritten around the auth gate (anonymous reads stay public; anonymous
+  writes get 401/403; legacy ownerless shared collections remain claimable on
+  privatise). Front-end controls are hidden, not just disabled, and the API
+  re-checks every permission. `API_REQUIRE_AUTH=true` still closes reads if a
+  fully private deployment is wanted.
