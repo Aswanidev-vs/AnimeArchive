@@ -195,7 +195,7 @@
                 :class="{ [`is-${item.status}`]: true }"
                 :aria-pressed="item.id === activeId"
                 :aria-label="`Edit ${item.file.name} (drag or use left and right arrow keys to reorder)`"
-                @click="activeId = item.id"
+                @click="selectQueueItem(item)"
                 @keydown.left.prevent="moveQueueItem(item.id, -1)"
                 @keydown.right.prevent="moveQueueItem(item.id, 1)"
               >
@@ -515,8 +515,19 @@ type QueuePress = {
   moved: boolean
 }
 let queuePress: QueuePress | null = null
+// A completed drag still emits a click on the moved thumbnail; swallow that
+// one click so reordering never changes the active editing cut.
+let suppressQueueClick = false
 
 const DRAG_THRESHOLD_PX = 6
+
+const selectQueueItem = (item: UploadItem) => {
+  if (suppressQueueClick) {
+    suppressQueueClick = false
+    return
+  }
+  activeId.value = item.id
+}
 
 const reorderQueue = (sourceId: string, targetId: string) => {
   const from = queue.value.findIndex((q) => q.id === sourceId)
@@ -551,6 +562,13 @@ function endQueuePress() {
   window.removeEventListener('pointerup', endQueuePress)
   window.removeEventListener('pointercancel', endQueuePress)
   window.removeEventListener('blur', endQueuePress)
+  if (queuePress?.moved) {
+    suppressQueueClick = true
+    // Fallback for gestures that end without a click (e.g. pointercancel).
+    window.setTimeout(() => {
+      suppressQueueClick = false
+    }, 0)
+  }
   queuePress = null
   draggingQueueId.value = ''
   dragOverQueueId.value = ''
