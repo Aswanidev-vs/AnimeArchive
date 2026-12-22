@@ -148,6 +148,7 @@
             <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
               Another queued cut for this episode has a different title — make them match before uploading.
             </p>
+          </label>
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
