@@ -17,6 +17,9 @@ class StorageInfoTests(APITestCase):
     def setUp(self):
         self.client = APIClient()
         self.owner = User.objects.create_user(username='haruki')
+        # Storage info is a staff-only surface.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
         self.client.force_authenticate(user=self.owner)
         self.anime = Anime.objects.create(title='Shadows of Edo')
         self.account = StorageAccount.objects.create(
@@ -272,3 +275,9 @@ class StorageInfoTests(APITestCase):
     def test_storage_info_requires_sign_in(self):
         res = APIClient().get('/api/storage/')
         self.assertIn(res.status_code, (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN))
+
+    def test_storage_info_rejects_signed_in_non_staff_member(self):
+        member = User.objects.create_user(username='miyu')
+        self.client.force_authenticate(user=member)
+        res = self.client.get('/api/storage/')
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, res.content)

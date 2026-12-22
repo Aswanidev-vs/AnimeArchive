@@ -23,6 +23,8 @@
   --accent-soft: rgba(88, 102, 224, 0.2);
   --positive: #4ade80;
   --danger: #ff7d7d;
+  /* Ink that reads on a filled --danger surface */
+  --danger-ink: #10131b;
 
   /* Lines */
   --line: rgba(243, 246, 255, 0.09);
@@ -107,6 +109,8 @@
   --accent-soft: rgba(84, 98, 222, 0.12);
   --positive: #1f7a4d;
   --danger: #c03434;
+  /* Ink that reads on a filled --danger surface */
+  --danger-ink: #ffffff;
 
   --line: rgba(23, 27, 40, 0.1);
   --line-strong: rgba(23, 27, 40, 0.18);

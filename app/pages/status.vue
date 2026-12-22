@@ -13,7 +13,9 @@
       </template>
     </PageHeader>
 
-    <section v-if="!isStaff" class="state-panel">
+    <p v-if="sessionPending" class="status__loading" role="status">Checking session…</p>
+
+    <section v-else-if="!isStaff" class="state-panel">
       <EmptyState
         title="Staff only"
         :description="
@@ -214,7 +216,7 @@ import type { AdminMember } from '~/services/api/types'
 import { formatBytes, shortDate } from '~/utils/catalog'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 
-const { isSignedIn, isStaff } = useAuth()
+const { isSignedIn, isStaff, isPending: sessionPending } = useAuth()
 
 const {
   data: statusData,

@@ -568,12 +568,20 @@ class PublicReadOnlyAccessTests(ArchiveBase):
             ('get', '/api/admin/members/'),
             ('post', '/api/admin/backups/requeue/'),
             ('post', '/api/admin/drive/sync/'),
+            ('get', '/api/storage/'),
+            ('get', '/api/export/'),
         ):
             if method == 'get':
                 res = self.client.get(path)
             else:
                 res = self.client.post(path, {}, format='json')
             self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, (path, res.content))
+        res = self.client.post(
+            '/api/import/',
+            {'anime': [], 'episodes': [], 'tags': [], 'collections': [], 'images': []},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN, res.content)
         res = self.client.post(
             '/api/screenshots/wipe/', {'confirm': 'DELETE ALL CUTS'}, format='json'
         )
@@ -606,7 +614,9 @@ class PublicReadOnlyAccessTests(ArchiveBase):
                      '/api/tags/', '/api/search/?q=rain'):
             res = self.anon_client.get(path)
             self.assertNotIn('owner-secret@example.com', res.content.decode())
-        # Storage is member-only and also email-free.
+        # Storage is a staff-only surface and also email-free.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
         self.client.force_authenticate(user=self.owner)
         res = self.client.get('/api/storage/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)

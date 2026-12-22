@@ -27,10 +27,10 @@ def account_label(account) -> str:
     """Safe display label for a storage account (never a Google email)."""
     if account is None:
         return ''
-    if (
-        account.provider == StorageAccount.GDRIVE
-        and account.owner_id is not None
-        and account.owner is not None
-    ):
+    if account.provider == StorageAccount.GDRIVE:
+        if account.owner_id is None or account.owner is None:
+            # Legacy Drive rows stored the Google address in `account_label`
+            # and lose their owner through SET_NULL; never echo that back.
+            return 'Google Drive'
         return f"{member_label(account.owner)}'s Drive"
     return account.account_label

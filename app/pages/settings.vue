@@ -305,7 +305,7 @@
         </template>
       </section>
 
-      <section v-if="sessionUser" class="panel card card--wide">
+      <section v-if="isStaff" class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Storage</h2>
           <span class="label">{{ storage?.provider }}</span>
@@ -489,7 +489,7 @@
         </div>
       </section>
 
-      <section v-if="sessionUser" class="panel card card--wide">
+      <section v-if="isStaff" class="panel card card--wide">
         <header class="card__head">
           <h2 class="card__title">Data management</h2>
         </header>
@@ -602,7 +602,7 @@ const queryClient = useQueryClient()
 const { data: sessionData } = useSessionQuery()
 const sessionUser = computed(() => sessionData.value ?? null)
 const isStaff = computed(() => Boolean(sessionUser.value?.isStaff))
-const { data: storageData } = useStorageQuery(computed(() => Boolean(sessionUser.value)))
+const { data: storageData } = useStorageQuery(isStaff)
 const storage = computed(() => storageData.value ?? null)
 const usedRatio = computed(() => {
   if (!storage.value || storage.value.totalBytes <= 0) return 0

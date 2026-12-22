@@ -180,6 +180,7 @@ export async function invalidateAnimeData(queryClient: QueryClient) {
     queryClient.invalidateQueries({ queryKey: queryKeys.screenshots }),
     queryClient.invalidateQueries({ queryKey: queryKeys.collections }),
     queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.storage }),
   ])
 }
 

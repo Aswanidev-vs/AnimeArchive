@@ -99,6 +99,28 @@ def _split_existing_ids(wanted):
     return found, missing
 
 
+def _delete_images(images):
+    """Delete each image via `remove_image`, collecting per-cut failures.
+
+    A Drive failure on one cut must not stop the rest: the failing cut's row
+    survives (remove_image leaves it intact) and is reported back.
+    """
+    deleted, failed = [], []
+    for image in images:
+        image_id = str(image.pk)
+        try:
+            remove_image(image)
+        except (GoogleAPIError, GoogleReauthRequired) as exc:
+            failed.append({
+                'id': image_id,
+                'code': getattr(exc, 'code', 'GOOGLE_ERROR'),
+                'message': getattr(exc, 'message', str(exc)),
+            })
+            continue
+        deleted.append(image_id)
+    return deleted, failed
+
+
 def anime_queryset():
     return Anime.objects.select_related('cover_image').annotate(
         annotated_screenshot_count=Count('images', distinct=True),
@@ -319,27 +341,6 @@ class ImageViewSet(viewsets.ModelViewSet):
         image.save(update_fields=['favourite'])
         return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
 
-    def _delete_many(self, images):
-        """Delete each image via `remove_image`, collecting per-cut failures.
-
-        A Drive failure on one cut must not stop the rest: the failing cut's
-        row survives (remove_image leaves it intact) and is reported back.
-        """
-        deleted, failed = [], []
-        for image in images:
-            image_id = str(image.pk)
-            try:
-                remove_image(image)
-            except (GoogleAPIError, GoogleReauthRequired) as exc:
-                failed.append({
-                    'id': image_id,
-                    'code': getattr(exc, 'code', 'GOOGLE_ERROR'),
-                    'message': getattr(exc, 'message', str(exc)),
-                })
-                continue
-            deleted.append(image_id)
-        return deleted, failed
-
     @action(detail=False, methods=['post'], url_path='bulk_delete')
     def bulk_delete(self, request):
         """`POST /api/screenshots/bulk_delete/` — delete a list of cuts."""
@@ -355,7 +356,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         images = {str(image.pk): image
                   for image in image_queryset().filter(pk__in=[i for i in wanted if i.isdigit()])}
 
-        deleted, failed = self._delete_many(
+        deleted, failed = _delete_images(
             [images[i] for i in wanted if i in images]
         )
         for missing in (i for i in wanted if i not in images):
@@ -468,7 +469,7 @@ class ImageViewSet(viewsets.ModelViewSet):
                 {'confirm': f'Type "{WIPE_CONFIRMATION_PHRASE}" to confirm.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        deleted, failed = self._delete_many(list(image_queryset()))
+        deleted, failed = _delete_images(list(image_queryset()))
         return Response({'deleted': len(deleted), 'failed': failed})
 
 
@@ -509,13 +510,26 @@ class AnimeViewSet(viewsets.ModelViewSet):
         fresh = anime_queryset().get(pk=anime.pk)
         return Response(AnimeSerializer(fresh, context=self.get_serializer_context()).data)
 
-    def perform_destroy(self, instance):
+    def destroy(self, request, *args, **kwargs):
         # Deleting a series removes its cuts (and their Drive/local bytes) the
-        # same way deleting each cut individually does. remove_image prunes the
-        # now-empty series itself, so the final delete only clears leftovers.
-        for image in list(instance.images.all()):
-            remove_image(image)
-        instance.delete()
+        # same way deleting each cut individually does. A cut whose Drive bytes
+        # cannot be removed keeps the series alive so the deletion can be
+        # retried, and the caller hears which cuts failed.
+        anime = self.get_object()
+        deleted, failed = _delete_images(list(anime.images.all()))
+        if failed:
+            return Response(
+                {
+                    'detail': f'{len(failed)} cut(s) could not be deleted.',
+                    'deleted': deleted,
+                    'failed': failed,
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        # remove_image prunes the now-empty series itself; this only clears the
+        # row when the series had no cuts to begin with.
+        Anime.objects.filter(pk=anime.pk).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=['get'])
     def episodes(self, request, pk=None):
@@ -922,7 +936,7 @@ class CurrentProfileView(APIView):
 class StorageInfoView(APIView):
     """`getStorageInfo()` — member Drive quotas and archive usage per account."""
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
         return Response(storage_summary())
@@ -937,7 +951,7 @@ class ArchiveExportView(APIView):
     point.
     """
 
-    permission_classes = [IsAuthenticated]
+    permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
         stamp = timezone.now()
@@ -987,7 +1001,7 @@ class ArchiveImportView(APIView):
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
-    permission_classes = [IsAuthenticated]
+    permission_classes = STAFF_PERMISSIONS
 
     def post(self, request):
         content_type = (request.content_type or '').split(';')[0].strip().lower()

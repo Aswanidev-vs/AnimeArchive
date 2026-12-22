@@ -185,20 +185,19 @@
                 'is-dragging': item.id === draggingQueueId,
                 'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
               }"
-              draggable="true"
-              title="Drag to reorder"
-              @dragstart="onQueueDragStart(item, $event)"
-              @dragover.prevent="onQueueDragOver(item)"
-              @drop.prevent="onQueueDrop(item)"
-              @dragend="onQueueDragEnd"
+              :data-queue-id="item.id"
+              title="Drag, or press the arrow keys, to reorder"
+              @pointerdown="onQueuePointerDown(item, $event)"
             >
               <button
                 type="button"
                 class="up-thumb"
                 :class="{ [`is-${item.status}`]: true }"
                 :aria-pressed="item.id === activeId"
-                :aria-label="`Edit ${item.file.name}`"
+                :aria-label="`Edit ${item.file.name} (drag or use left and right arrow keys to reorder)`"
                 @click="activeId = item.id"
+                @keydown.left.prevent="moveQueueItem(item.id, -1)"
+                @keydown.right.prevent="moveQueueItem(item.id, 1)"
               >
                 <img :src="item.previewUrl" alt="" draggable="false" />
                 <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
@@ -209,6 +208,7 @@
                 :disabled="item.status === 'uploading'"
                 :aria-label="`Remove ${item.file.name} from queue`"
                 title="Remove from queue"
+                @pointerdown.stop
                 @click.stop="remove(item.id)"
               >
                 <X :size="11" />
@@ -250,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onUnmounted, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Upload, Check, X } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
@@ -484,6 +484,7 @@ const addFiles = (files: File[]) => {
 
 const remove = (id: string) => {
   const item = queue.value.find((q) => q.id === id)
+  if (item?.status === 'uploading') return
   if (item) URL.revokeObjectURL(item.previewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
@@ -499,14 +500,32 @@ const remove = (id: string) => {
 
 // --- Queue reordering ------------------------------------------------------
 // The strip is the upload order: drag a thumbnail onto another to move it,
-// and the x on each thumbnail drops that cut from the queue individually.
+// move it with the left/right arrows when it has focus, and the x on each
+// thumbnail drops that cut from the queue individually.
 const draggingQueueId = ref('')
 const dragOverQueueId = ref('')
+
+// The press itself is not rendered from, so it stays out of reactivity; the
+// window listeners below drive the classes instead.
+type QueuePress = {
+  id: string
+  pointerId: number
+  startX: number
+  startY: number
+  moved: boolean
+}
+let queuePress: QueuePress | null = null
+
+const DRAG_THRESHOLD_PX = 6
 
 const reorderQueue = (sourceId: string, targetId: string) => {
   const from = queue.value.findIndex((q) => q.id === sourceId)
   const to = queue.value.findIndex((q) => q.id === targetId)
   if (from < 0 || to < 0 || from === to) return
+  const source = queue.value[from]
+  const target = queue.value[to]
+  // Keep an in-flight cut's position stable for both pointer and keyboard moves.
+  if (source?.status === 'uploading' || target?.status === 'uploading') return
   const next = [...queue.value]
   const [moved] = next.splice(from, 1)
   if (!moved) return
@@ -514,36 +533,70 @@ const reorderQueue = (sourceId: string, targetId: string) => {
   queue.value = next
 }
 
-const onQueueDragStart = (item: UploadItem, event: DragEvent) => {
-  if (item.status === 'uploading') {
-    event.preventDefault()
-    return
-  }
-  draggingQueueId.value = item.id
-  dragOverQueueId.value = item.id
-  if (event.dataTransfer) {
-    event.dataTransfer.effectAllowed = 'move'
-    // Firefox requires data to be set for a drag to start.
-    event.dataTransfer.setData('text/plain', item.id)
-  }
+const moveQueueItem = (id: string, delta: number) => {
+  const from = queue.value.findIndex((q) => q.id === id)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= queue.value.length) return
+  const source = queue.value[from]
+  const neighbour = queue.value[to]
+  if (source?.status === 'uploading' || neighbour?.status === 'uploading') return
+  const next = [...queue.value]
+  next.splice(from, 1)
+  if (source) next.splice(to, 0, source)
+  queue.value = next
 }
 
-const onQueueDragOver = (item: UploadItem) => {
-  if (!draggingQueueId.value || draggingQueueId.value === item.id) return
-  dragOverQueueId.value = item.id
-  reorderQueue(draggingQueueId.value, item.id)
-}
-
-const onQueueDrop = (item: UploadItem) => {
-  if (!draggingQueueId.value || draggingQueueId.value === item.id) return
-  reorderQueue(draggingQueueId.value, item.id)
-  dragOverQueueId.value = item.id
-}
-
-const onQueueDragEnd = () => {
+function endQueuePress() {
+  window.removeEventListener('pointermove', onQueuePointerMove)
+  window.removeEventListener('pointerup', endQueuePress)
+  window.removeEventListener('pointercancel', endQueuePress)
+  window.removeEventListener('blur', endQueuePress)
+  queuePress = null
   draggingQueueId.value = ''
   dragOverQueueId.value = ''
 }
+
+function onQueuePointerMove(event: PointerEvent) {
+  const press = queuePress
+  if (!press || event.pointerId !== press.pointerId) return
+  if (!press.moved) {
+    const dx = event.clientX - press.startX
+    const dy = event.clientY - press.startY
+    if (dx * dx + dy * dy < DRAG_THRESHOLD_PX * DRAG_THRESHOLD_PX) return
+    press.moved = true
+    draggingQueueId.value = press.id
+    dragOverQueueId.value = press.id
+  }
+  // Below the threshold the press is still a tap; past it the strip owns the
+  // gesture, so the browser must not pan or select.
+  event.preventDefault()
+  const slot = document.elementFromPoint(event.clientX, event.clientY)?.closest('.up-slot')
+  const targetId = slot instanceof HTMLElement ? slot.dataset.queueId : undefined
+  if (!targetId || targetId === press.id) return
+  reorderQueue(press.id, targetId)
+  dragOverQueueId.value = targetId
+}
+
+const onQueuePointerDown = (item: UploadItem, event: PointerEvent) => {
+  if (item.status === 'uploading') return
+  if (event.button !== 0) return
+  if (event.target instanceof Element && event.target.closest('.up-thumb__remove')) return
+  queuePress = {
+    id: item.id,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    moved: false,
+  }
+  window.addEventListener('pointermove', onQueuePointerMove)
+  window.addEventListener('pointerup', endQueuePress)
+  window.addEventListener('pointercancel', endQueuePress)
+  window.addEventListener('blur', endQueuePress)
+}
+
+// A press that outlives the strip (modal closed, cut removed) would otherwise
+// leave window listeners and the dragging classes behind.
+onUnmounted(endQueuePress)
 
 const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
@@ -592,7 +645,9 @@ const startUpload = async () => {
     while (cursor < work.length) {
       const item = work[cursor]
       cursor += 1
-      if (item) await uploadOne(item)
+      // The cut may have been dropped from the queue while earlier ones ran.
+      if (!item || !queue.value.some((q) => q.id === item.id)) continue
+      await uploadOne(item)
     }
   }
   await Promise.all(
@@ -730,9 +785,11 @@ const startUpload = async () => {
 .up-strip {
   display: flex;
   flex-shrink: 0;
-  gap: 8px;
+  gap: 12px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  /* The per-thumb x hangs outside the thumb box, so the scroll container needs
+     its own room or it clips the button and the first drop-target ring. */
+  padding: 8px 8px 4px 2px;
 }
 .up-slot {
   position: relative;
@@ -741,6 +798,9 @@ const startUpload = async () => {
   flex: 0 0 auto;
   border-radius: var(--r-2);
   cursor: grab;
+  /* Pointer reordering needs the vertical pan too, otherwise a touch drag
+     scrolls the page instead of picking the thumbnail up. */
+  touch-action: none;
   transition: opacity var(--dur-1) var(--ease);
 }
 .up-slot.is-dragging {
@@ -794,13 +854,13 @@ const startUpload = async () => {
 }
 .up-thumb__remove {
   position: absolute;
-  top: -5px;
-  right: -5px;
+  top: -6px;
+  right: -6px;
   z-index: 2;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 1px solid var(--line-strong);
   border-radius: var(--r-pill);
@@ -816,7 +876,7 @@ const startUpload = async () => {
 .up-thumb__remove:focus-visible {
   background: var(--danger);
   border-color: var(--danger);
-  color: #fff;
+  color: var(--danger-ink);
 }
 .up-thumb__remove:disabled {
   opacity: 0.4;
@@ -1045,9 +1105,15 @@ const startUpload = async () => {
     width: 24px;
     height: 24px;
   }
+  .up-strip {
+    /* The larger remove target hangs 8px past the thumb. */
+    padding: 10px 10px 4px 2px;
+  }
   .up-thumb__remove {
-    width: 26px;
-    height: 26px;
+    top: -8px;
+    right: -8px;
+    width: 30px;
+    height: 30px;
   }
 }
 </style>

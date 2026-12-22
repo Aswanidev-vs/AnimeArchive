@@ -18,6 +18,10 @@ from archive.models import Anime, Collection, Episode, Image, Profile, Tag
 from gdrive.services import build_drive_preview_path
 from storage.models import ImageLocation, StorageAccount
 
+# Every write serializer that carries a cover URL stores it in
+# `Anime.cover_url`, so validation must match the column's own limit.
+ANIME_COVER_URL_MAX_LENGTH = Anime._meta.get_field('cover_url').max_length
+
 
 def public_user_id(user: User | None) -> str:
     if user is None:
@@ -204,7 +208,7 @@ class AnimeWriteSerializer(serializers.ModelSerializer):
     )
     description = serializers.CharField(required=False, allow_blank=True)
     coverUrl = serializers.URLField(
-        source='cover_url', required=False, allow_blank=True, max_length=500
+        source='cover_url', required=False, allow_blank=True, max_length=ANIME_COVER_URL_MAX_LENGTH
     )
     coverImageId = serializers.PrimaryKeyRelatedField(
         source='cover_image', queryset=Image.objects.all(), required=False, allow_null=True
@@ -462,7 +466,8 @@ class ImageUpdateSerializer(serializers.Serializer):
         choices=Anime.MEDIA_TYPE_CHOICES, required=False, write_only=True
     )
     coverUrl = serializers.URLField(
-        source='cover_url', required=False, allow_blank=True, write_only=True, max_length=500
+        source='cover_url', required=False, allow_blank=True, write_only=True,
+        max_length=ANIME_COVER_URL_MAX_LENGTH,
     )
     season = serializers.IntegerField(required=False, min_value=1)
     episodeNumber = serializers.IntegerField(required=False, min_value=1, write_only=True)
@@ -491,7 +496,8 @@ class ImageUploadSerializer(serializers.Serializer):
         choices=Anime.MEDIA_TYPE_CHOICES, required=False, write_only=True,
     )
     coverUrl = serializers.URLField(
-        source='cover_url', required=False, allow_blank=True, write_only=True, max_length=500,
+        source='cover_url', required=False, allow_blank=True, write_only=True,
+        max_length=ANIME_COVER_URL_MAX_LENGTH,
     )
     episodeId = serializers.PrimaryKeyRelatedField(
         source='episode', queryset=Episode.objects.all(), required=False, allow_null=True

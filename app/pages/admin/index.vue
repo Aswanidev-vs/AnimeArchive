@@ -14,8 +14,10 @@
       </template>
     </PageHeader>
 
+    <p v-if="sessionPending" class="admin__loading" role="status">Checking session…</p>
+
     <!-- Staff-only surface: explain the gate instead of firing a 403 request -->
-    <section v-if="!isStaff" class="state-panel">
+    <section v-else-if="!isStaff" class="state-panel">
       <EmptyState
         title="Staff only"
         :description="
@@ -148,10 +150,6 @@
           </ul>
           <p v-else class="card__note">No member profiles exist yet.</p>
 
-          <p v-if="!isSignedIn" class="card__note">
-            <NuxtLink to="/settings" class="section-link">Sign in</NuxtLink>
-            to edit member roles and admin access.
-          </p>
           <p class="card__note">
             Drive state is read from each member's own connection; tokens and OAuth states stay
             out of this page and live only in Django admin.
@@ -197,11 +195,7 @@
               <RefreshCw :size="14" />
               {{ syncing ? 'Syncing…' : 'Sync now' }}
             </button>
-            <span v-if="!signedIn" class="card__note">
-              <NuxtLink to="/settings" class="section-link">Sign in</NuxtLink>
-              to run a Drive sync.
-            </span>
-            <span v-else-if="!ownDriveConnected" class="card__note">
+            <span v-if="!ownDriveConnected" class="card__note">
               Connect your Google Drive in Settings to run a sync.
             </span>
           </div>
@@ -285,10 +279,6 @@
                 Re-queue failed jobs
               </button>
             </div>
-            <p v-if="!isSignedIn" class="card__note">
-              <NuxtLink to="/settings" class="section-link">Sign in</NuxtLink>
-              to re-queue failed jobs.
-            </p>
           </template>
           <p v-else class="card__note">
             No backup jobs yet — the backup worker is not wired, so nothing queues jobs.
@@ -399,8 +389,7 @@ import { cutNo, formatBytes, shortDate } from '~/utils/catalog'
 import AppModal from '~/components/ui/AppModal.vue'
 
 const queryClient = useQueryClient()
-const { user: sessionUser, isSignedIn, isStaff } = useAuth()
-const signedIn = isSignedIn
+const { user: sessionUser, isSignedIn, isStaff, isPending: sessionPending } = useAuth()
 // The overview is staff-only; non-staff visitors get the gate, not a 403.
 const { data, isError: failed, refetch } = useAdminOverviewQuery(isStaff)
 const overview = computed(() => data.value ?? null)

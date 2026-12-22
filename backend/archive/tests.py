@@ -335,6 +335,18 @@ class AnimeEpisodeCrudTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('coverUrl', res.json())
 
+    def test_create_series_rejects_a_cover_url_longer_than_the_column(self):
+        long_cover = 'https://example.com/' + 'a' * 250
+        res = self.client.post(
+            '/api/anime/',
+            {'title': 'Long Cover Series', 'coverUrl': long_cover},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('coverUrl', res.json())
+        self.assertFalse(Anime.objects.filter(title='Long Cover Series').exists())
+        self.assertEqual(Anime.objects.count(), 3)
+
     def test_update_series_fields_and_cover_image(self):
         res = self.client.patch(f'/api/anime/{self.garden.pk}/', {
             'title': 'The Last Garden Renamed',
@@ -394,6 +406,33 @@ class AnimeEpisodeCrudTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_204_NO_CONTENT, res.content)
         self.assertFalse(Anime.objects.filter(pk=self.garden.pk).exists())
         self.assertFalse(Episode.objects.filter(pk=self.garden_ep1.pk).exists())
+
+    def test_delete_series_reports_cuts_whose_drive_deletion_fails(self):
+        from unittest import mock
+
+        from gdrive.exceptions import GoogleAPIError
+
+        def fake_remove(image):
+            if image.pk == self.img_shrine.pk:
+                raise GoogleAPIError(code='GOOGLE_ERROR', message='drive down')
+            image.delete()
+
+        with mock.patch('archive.views.remove_image', fake_remove):
+            res = self.client.delete(f'/api/anime/{self.edo.pk}/')
+
+        self.assertEqual(res.status_code, status.HTTP_502_BAD_GATEWAY, res.content)
+        body = res.json()
+        self.assertEqual(body['deleted'], [str(self.img_rain.pk)])
+        self.assertEqual(body['failed'], [{
+            'id': str(self.img_shrine.pk),
+            'code': 'GOOGLE_ERROR',
+            'message': 'drive down',
+        }])
+        self.assertEqual(body['detail'], '1 cut(s) could not be deleted.')
+        # The successful cut is gone; the failed cut keeps its series alive.
+        self.assertFalse(Image.objects.filter(pk=self.img_rain.pk).exists())
+        self.assertTrue(Image.objects.filter(pk=self.img_shrine.pk).exists())
+        self.assertTrue(Anime.objects.filter(pk=self.edo.pk).exists())
 
     def test_create_episode(self):
         res = self.client.post('/api/episodes/', {
@@ -714,12 +753,18 @@ class CollectionVisibilityTests(ArchiveBase):
         )
 
     def test_search_and_export_exclude_private_collections_for_non_owners(self):
+        # Export is a staff-only tool, so both members need staff access for
+        # the visibility assertions below to be about ownership, not permission.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         self._create_private('Secret Search Shelf')
 
         self.client.force_authenticate(user=None)
         hits = self.client.get('/api/search/?q=Secret').json()
         self.assertNotIn('collection', {hit['type'] for hit in hits})
-        # Export requires a signed-in member.
+        # Export stays behind the staff gate for anonymous callers.
         res = self.client.get('/api/export/')
         self.assertIn(
             res.status_code,
@@ -760,6 +805,9 @@ class CollectionVisibilityTests(ArchiveBase):
         self.assertEqual(self.client.get('/api/admin/overview/').json()['counts']['collections'], 2)
 
     def test_import_malformed_visibility_falls_back_with_a_warning(self):
+        # Import is a staff-only data-management tool.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
         payload = {
             'anime': [], 'episodes': [], 'tags': [], 'images': [],
             'collections': [
@@ -779,6 +827,11 @@ class CollectionVisibilityTests(ArchiveBase):
         )
 
     def test_import_visibility_rules(self):
+        # Import is a staff-only data-management tool.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.collab.is_staff = True
+        self.collab.save(update_fields=['is_staff'])
         payload = {
             'anime': [], 'episodes': [], 'tags': [], 'images': [],
             'collections': [
@@ -1371,6 +1424,19 @@ class ScreenshotWriteTests(ArchiveBase):
         # The old series still has other cuts; its now-empty episode is pruned.
         self.assertTrue(Anime.objects.filter(pk=self.edo.pk).exists())
         self.assertFalse(Episode.objects.filter(pk=old_episode_id).exists())
+
+    def test_patch_rejects_a_cover_url_longer_than_the_column(self):
+        long_cover = 'https://example.com/' + 'a' * 250
+        res = self.client.patch(
+            f'/api/screenshots/{self.img_shrine.pk}/',
+            {'seriesName': 'Overlong Cover Series', 'coverUrl': long_cover},
+            format='json',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('coverUrl', res.json())
+        self.assertFalse(Anime.objects.filter(title='Overlong Cover Series').exists())
+        self.img_shrine.refresh_from_db()
+        self.assertEqual(self.img_shrine.anime_id, self.edo.pk)
 
     def test_patch_moving_only_cut_prunes_old_series(self):
         old_series = Anime.objects.create(title='Old Solo Series')
@@ -2890,6 +2956,13 @@ class AdminConsoleTests(ArchiveBase):
 class ArchiveImportTests(ArchiveBase):
     """Settings > Data management: metadata-only archive import."""
 
+    def setUp(self):
+        super().setUp()
+        # Export and import are staff-only data-management tools.
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
+
     def _export(self):
         res = self.client.get('/api/export/')
         self.assertEqual(res.status_code, status.HTTP_200_OK)
@@ -3226,3 +3299,100 @@ class ArchiveImportTests(ArchiveBase):
             {self.img_rain.pk, self.img_neon.pk, self.img_shrine.pk},
         )
         self.assertEqual(Image.objects.count(), 4)
+
+
+class DriveAccountSelectionTests(ArchiveBase):
+    """Picking the StorageAccount that backs a member's Drive connection."""
+
+    def setUp(self):
+        super().setUp()
+        from gdrive.models import GoogleDriveConnection
+
+        self.connection = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-account-selection',
+            google_email='owner@example.com', is_connected=True,
+        )
+        self.reference = f'gdrive-connection:{self.connection.pk}'
+
+    def _drive_account_row(self, **overrides):
+        fields = {
+            'provider': StorageAccount.GDRIVE,
+            'account_label': 'owner@example.com',
+            'owner': self.owner,
+            'connection_status': StorageAccount.CONNECTED,
+        }
+        fields.update(overrides)
+        return StorageAccount.objects.create(**fields)
+
+    def _drive_accounts(self):
+        return StorageAccount.objects.filter(provider=StorageAccount.GDRIVE)
+
+    def test_account_bound_to_another_reference_is_not_reused(self):
+        from archive.ingest import _drive_account
+
+        foreign = self._drive_account_row(
+            credentials_reference='gdrive-connection:999999'
+        )
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertNotEqual(account.pk, foreign.pk)
+        self.assertEqual(account.credentials_reference, self.reference)
+        self.assertEqual(account.account_label, "Haruki's Drive")
+        foreign.refresh_from_db()
+        self.assertEqual(foreign.credentials_reference, 'gdrive-connection:999999')
+        self.assertEqual(self._drive_accounts().count(), 2)
+
+    def test_legacy_owner_account_without_a_reference_is_adopted(self):
+        from archive.ingest import _drive_account
+
+        legacy = self._drive_account_row(credentials_reference='')
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertEqual(account.pk, legacy.pk)
+        legacy.refresh_from_db()
+        self.assertEqual(legacy.credentials_reference, self.reference)
+        self.assertEqual(self._drive_accounts().count(), 1)
+
+    def test_account_with_the_matching_reference_is_reused(self):
+        from archive.ingest import _drive_account
+
+        existing = self._drive_account_row(credentials_reference=self.reference)
+        account = _drive_account(self.connection, self.owner)
+
+        self.assertEqual(account.pk, existing.pk)
+        self.assertEqual(self._drive_accounts().count(), 1)
+
+
+class AccountLabelTests(APITestCase):
+    """Public storage-account labels never echo a stored Google address."""
+
+    def test_ownerless_legacy_drive_account_gets_a_generic_label(self):
+        from archive.labels import account_label
+
+        account = StorageAccount.objects.create(
+            provider=StorageAccount.GDRIVE,
+            account_label='legacy-secret@example.com',
+        )
+        self.assertIsNone(account.owner_id)
+
+        label = account_label(account)
+        self.assertEqual(label, 'Google Drive')
+        self.assertNotIn('legacy-secret@example.com', label)
+
+    def test_owned_drive_and_non_drive_accounts_keep_their_labels(self):
+        from archive.labels import account_label
+
+        owner = User.objects.create_user(
+            username='haruki', first_name='Haruki'
+        )
+        owned = StorageAccount.objects.create(
+            owner=owner, provider=StorageAccount.GDRIVE,
+            account_label='haruki-drive@example.com',
+        )
+        local = StorageAccount.objects.create(
+            owner=owner, provider=StorageAccount.LOCAL,
+            account_label='Local archive disk',
+        )
+
+        self.assertEqual(account_label(owned), "Haruki's Drive")
+        self.assertEqual(account_label(local), 'Local archive disk')

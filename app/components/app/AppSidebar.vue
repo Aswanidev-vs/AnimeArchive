@@ -111,7 +111,7 @@
     </nav>
 
     <div class="sidebar__foot">
-      <div v-if="!isCollapsed && isSignedIn && storage" class="storage">
+      <div v-if="!isCollapsed && isStaff && storage" class="storage">
         <div class="storage__head">
           <span class="storage__title">Storage</span>
           <span class="storage__pct">{{ usedPct }}%</span>
@@ -126,8 +126,8 @@
         to="/settings"
         class="settings-link"
         :class="{ 'settings-link--active': isActive('/settings') }"
-        aria-label="Settings"
-        :title="isCollapsed ? 'Settings' : undefined"
+        :aria-label="isSignedIn ? 'Settings' : 'Sign in'"
+        :title="isCollapsed ? (isSignedIn ? 'Settings' : 'Sign in') : undefined"
       >
         <Settings :size="18" />
         <span v-if="!isCollapsed">{{ isSignedIn ? 'Settings' : 'Sign in' }}</span>
@@ -183,7 +183,7 @@ const isCollapsed = computed(() => !props.expanded && collapsed.value)
 
 const { data: collectionsData } = useCollectionsQuery()
 const { data: animeData } = useAnimeQuery()
-const { data: storageData } = useStorageQuery(isSignedIn)
+const { data: storageData } = useStorageQuery(isStaff)
 const { data: favouritesData } = useScreenshotsQuery({ favourite: true })
 const collections = computed(() => (collectionsData.value ?? []).slice(0, 4))
 const recentAnime = computed(() => (animeData.value ?? []).slice(0, 3))

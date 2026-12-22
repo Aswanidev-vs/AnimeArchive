@@ -580,7 +580,7 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span></td>
                   <td><code>/api/search/?q=</code> · <code>/api/storage/</code></td>
-                  <td>Search cuts, series and collections (public); read member Drive quota and archive usage (signed-in members; labels are member names, never emails).</td>
+                  <td>Search cuts, series and collections (public); read member Drive quota and archive usage (staff accounts; labels are member names, never emails).</td>
                 </tr>
                 <tr>
                   <td><span class="method method--get">GET</span></td>
@@ -595,7 +595,7 @@ for cut in res.json():
                 <tr>
                   <td><span class="method method--get">GET</span> <span class="method method--post">POST</span></td>
                   <td><code>/api/export/</code> · <code>/api/import/</code></td>
-                  <td>Stream a metadata JSON export; import it back (multipart <code>file</code> or raw JSON, metadata-only and idempotent). Both require a signed-in member.</td>
+                  <td>Stream a metadata JSON export; import it back (multipart <code>file</code> or raw JSON, metadata-only and idempotent). Both require a staff account.</td>
                 </tr>
               </tbody>
             </table>

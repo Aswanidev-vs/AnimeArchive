@@ -13,7 +13,9 @@
       </template>
     </PageHeader>
 
-    <section v-if="!isStaff" class="state-panel">
+    <p v-if="sessionPending" class="log__loading" role="status">Checking session…</p>
+
+    <section v-else-if="!isStaff" class="state-panel">
       <EmptyState
         title="Staff only"
         :description="
@@ -124,7 +126,7 @@ type KindFilter = 'all' | ActivityKind
 
 const PAGE_SIZE = 50
 
-const { isSignedIn, isStaff } = useAuth()
+const { isSignedIn, isStaff, isPending: sessionPending } = useAuth()
 
 const kindOptions: { value: KindFilter; label: string }[] = [
   { value: 'all', label: 'All activity' },

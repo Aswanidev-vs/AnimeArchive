@@ -145,18 +145,27 @@ def _drive_connection_for(uploader: User | None):
 
 
 def _drive_account(connection, uploader: User | None) -> StorageAccount:
-    # Reuse the connection's existing account (by reference, then owner) so
-    # relabelling old rows can never create a second account for one Drive.
+    # Reuse the connection's existing account (by reference, then an unclaimed
+    # legacy owner row) so relabelling old rows can never create a second
+    # account for one Drive.
     reference = f'gdrive-connection:{connection.pk}'
     account = StorageAccount.objects.filter(
         provider=StorageAccount.GDRIVE, credentials_reference=reference,
     ).first()
     if account is None and uploader is not None:
+        # Only a row with no reference at all is a legacy row this connection
+        # may claim; an account bound to another connection's reference is
+        # never borrowed.
         account = (
             StorageAccount.objects.filter(
-                provider=StorageAccount.GDRIVE, owner=uploader,
+                provider=StorageAccount.GDRIVE,
+                owner=uploader,
+                credentials_reference='',
             ).order_by('pk').first()
         )
+        if account is not None:
+            account.credentials_reference = reference
+            account.save(update_fields=['credentials_reference'])
     if account is None:
         account = StorageAccount.objects.create(
             provider=StorageAccount.GDRIVE,
