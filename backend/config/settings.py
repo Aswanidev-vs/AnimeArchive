@@ -74,6 +74,9 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    # Records the device category / last-seen time for signed-in sessions
+    # shown in Settings → Active sessions.
+    'api_access.middleware.SessionActivityMiddleware',
     # DRF views are CSRF-exempt and anonymous writes have no session CSRF
     # check, so cross-origin browser mutations are rejected here.
     'api_access.middleware.ApiOriginGuardMiddleware',
@@ -205,6 +208,20 @@ CORS_ALLOWED_ORIGINS = env_list(
 )
 
 CSRF_TRUSTED_ORIGINS = env_list('CSRF_TRUSTED_ORIGINS', 'http://localhost:3000,http://127.0.0.1:3000')
+
+# Session/CSRF cookies: Lax by default (same-site local dev). Hosted front end
+# and API live on different *.wasmer.app subdomains, which browsers treat as
+# cross-site (shared public suffix), so Lax cookies are dropped on fetch and
+# every authenticated call 401s. Wasmer deploys set SameSite=None via env
+# (backend/app.yaml); None requires Secure, hence the coupling below.
+SESSION_COOKIE_SAMESITE = os.environ.get('SESSION_COOKIE_SAMESITE', 'Lax')
+CSRF_COOKIE_SAMESITE = os.environ.get('CSRF_COOKIE_SAMESITE', SESSION_COOKIE_SAMESITE)
+SESSION_COOKIE_SECURE = env_bool(
+    'SESSION_COOKIE_SECURE', SESSION_COOKIE_SAMESITE.strip().lower() == 'none'
+)
+CSRF_COOKIE_SECURE = env_bool(
+    'CSRF_COOKIE_SECURE', CSRF_COOKIE_SAMESITE.strip().lower() == 'none'
+)
 
 # Where the browser is sent after the Google consent flow finishes (the callback
 # is a top-level navigation Google redirects to, so it must return the user to

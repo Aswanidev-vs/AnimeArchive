@@ -165,6 +165,17 @@ class ServiceQuotaAndCredentialsTests(GDriveTestCase):
         self.conn.refresh_from_db()
         self.assertTrue(self.conn.reauth_required)
 
+    def test_lazy_refresh_failure_marks_reauth(self):
+        # Local expiry is still in the future, so get_credentials returns
+        # credentials without refreshing; the lazy refresh during an API call
+        # must still mark the connection and raise GoogleReauthRequired.
+        FakeCreds.refresh_raises = True
+        credentials = services.get_credentials(self.conn)
+        with self.assertRaises(GoogleReauthRequired):
+            credentials.refresh(None)
+        self.conn.refresh_from_db()
+        self.assertTrue(self.conn.reauth_required)
+
 
 class ServiceUploadAndSyncTests(GDriveTestCase):
     def setUp(self):

@@ -22,6 +22,7 @@ from django.contrib.auth import authenticate, login, logout, update_session_auth
 from django.contrib.auth.forms import PasswordChangeForm
 from django.core import signing
 from django.http import FileResponse, HttpResponseRedirect, StreamingHttpResponse
+from django.middleware.csrf import get_token
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
@@ -38,12 +39,14 @@ from api_access.origin import (
     origin_is_trusted as _origin_is_trusted,
     trusted_origins as _trusted_login_origins,
 )
+from api_access.sessions import list_active_sessions, remember_session_metadata
 from gdrive import services
 from gdrive.exceptions import (
     FileTooLarge,
     GalleryFileNotFound,
     GoogleAPIError,
     GoogleNotConnected,
+    GoogleReauthRequired,
     InvalidFile,
     InvalidOAuthState,
     PermissionDenied,
@@ -144,10 +147,24 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
 
     try:
         chunks = services.download_screenshot(shot)
+        # Fetch the first chunk before sending headers: a revoked token or
+        # Drive failure then maps to a typed 401/error response instead of an
+        # exception crashing an already-started stream (the 500 HTML page).
+        first_chunk = next(chunks, None)
     except HttpError as exc:
         raise map_http_error(exc)
 
-    stream = services.stream_cached_drive_bytes(shot.google_file_id, chunks)
+    def _ordered_chunks():
+        if first_chunk is not None:
+            yield first_chunk
+        try:
+            yield from chunks
+        except (HttpError, GoogleAPIError, GoogleReauthRequired):
+            return
+
+    stream = services.stream_cached_drive_bytes(
+        shot.google_file_id, _ordered_chunks()
+    )
     response = StreamingHttpResponse(stream, content_type=content_type)
     response['Content-Disposition'] = disposition
     if shot.file_size:
@@ -161,7 +178,13 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class AppSessionView(APIView):
-    """Who is signed in — and the CSRF cookie the SPA needs for its POSTs."""
+    """Who is signed in — and the CSRF token the SPA needs for its POSTs.
+
+    The token travels in the body as well as the cookie: when the SPA and
+    API live on different subdomains (Wasmer), JavaScript cannot read the
+    API-host cookie, so `http.ts` caches this value and echoes it as the
+    `X-CSRFToken` header instead.
+    """
 
     permission_classes = [AllowAny]
 
@@ -172,9 +195,14 @@ class AppSessionView(APIView):
                 'id': user.id,
                 'username': user.username,
                 'isStaff': bool(user.is_staff),
+                'csrfToken': get_token(request),
             })
         return Response(
-            {'code': 'NOT_AUTHENTICATED', 'message': 'Not signed in.'},
+            {
+                'code': 'NOT_AUTHENTICATED',
+                'message': 'Not signed in.',
+                'csrfToken': get_token(request),
+            },
             status=status.HTTP_401_UNAUTHORIZED,
         )
 
@@ -225,11 +253,29 @@ class AppLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
         login(request, user)
+        remember_session_metadata(request, force=True)
+        # login() rotates the CSRF token; hand the SPA the fresh value in
+        # the body for the same cross-subdomain reason as AppSessionView.
         return Response({
             'id': user.id,
             'username': user.username,
             'isStaff': bool(user.is_staff),
+            'csrfToken': get_token(request),
         })
+
+
+class AppSessionsView(APIView):
+    """`GET auth/app-sessions/` — the signed-in user's active sessions.
+
+    Read-only list for Settings: device category (phone/mobile or desktop),
+    a current-session marker and activity timestamps. Session keys, payloads
+    and raw User-Agent strings never leave the server.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(list_active_sessions(request))
 
 
 class AppLogoutView(APIView):

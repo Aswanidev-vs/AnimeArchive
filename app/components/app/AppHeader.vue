@@ -23,19 +23,55 @@
         <LogIn :size="15" />
         Sign in
       </NuxtLink>
-      <div class="avatars" aria-label="Collaborators">
-        <span class="avatar" title="Haruki">H</span>
-        <span class="avatar" title="Miyu">M</span>
+      <div v-if="members.length" class="avatars" role="group" aria-label="Collaborators">
+        <span
+          v-for="member in members"
+          :key="member.id"
+          class="avatar"
+          role="img"
+          :aria-label="member.name"
+          :title="member.name"
+        >
+          <img
+            v-if="avatarForMember(member)"
+            :src="avatarForMember(member)"
+            alt=""
+            @error="markAvatarFailed(member)"
+          />
+          <template v-else>{{ initial(member) }}</template>
+        </span>
       </div>
     </div>
   </header>
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { Search, Plus, LogIn } from '@lucide/vue'
 import { useAuth } from '~/composables/useAuth'
+import { useMembersQuery } from '~/services/api/queries'
+import type { MemberProfile } from '~/services/api/types'
 
 const { isSignedIn } = useAuth()
+const { data: membersData } = useMembersQuery()
+const members = computed<MemberProfile[]>(() => membersData.value ?? [])
+const failedAvatars = ref<Record<string, string>>({})
+
+const avatarForMember = (member: MemberProfile) =>
+  member.avatarUrl && failedAvatars.value[member.id] !== member.avatarUrl
+    ? member.avatarUrl
+    : ''
+
+const markAvatarFailed = (member: MemberProfile) => {
+  if (member.avatarUrl) {
+    failedAvatars.value = { ...failedAvatars.value, [member.id]: member.avatarUrl }
+  }
+}
+
+const initial = (member: MemberProfile) => {
+  const name = (member.name || member.username || '?').trim()
+  return (name.charAt(0) || '?').toUpperCase()
+}
 
 const openSearch = () => {
   window.dispatchEvent(new CustomEvent('aa:open-search'))
@@ -149,12 +185,19 @@ const openSearch = () => {
   place-items: center;
   width: 30px;
   height: 30px;
+  overflow: hidden;
   border-radius: var(--r-pill);
   background: var(--raised);
   border: 2px solid var(--surface);
   font-size: 11px;
   font-weight: 700;
   color: var(--text-2);
+}
+.avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .avatar + .avatar {
   margin-left: -8px;

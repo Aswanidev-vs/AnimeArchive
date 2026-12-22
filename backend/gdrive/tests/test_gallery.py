@@ -1,8 +1,10 @@
 """Gallery API tests: unified listing, membership, detail/preview/download."""
 
 from datetime import timedelta
+from unittest import mock
 
 from django.utils import timezone
+from google.auth.exceptions import RefreshError
 from rest_framework.test import APIClient
 
 from .fakes import (
@@ -174,6 +176,19 @@ class GalleryApiTests(GDriveTestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(response_body_bytes(second), png_bytes)
         self.assertEqual(self.fake.files_resource.get_media_calls, [])
+
+    def test_preview_revoked_token_returns_401_and_marks_reauth(self):
+        self._shot(self.conn_h, self.haruki, 'file-revoked-preview')
+        with mock.patch.object(
+            FakeMediaIoBaseDownload,
+            'next_chunk',
+            side_effect=RefreshError('invalid_grant: Token has been expired or revoked.'),
+        ):
+            response = self.client.get(file_url('file-revoked-preview', 'preview'))
+        self.assertEqual(response.status_code, 401, response.content)
+        self.assertEqual(response.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
+        self.conn_h.refresh_from_db()
+        self.assertTrue(self.conn_h.reauth_required)
 
     def test_preview_disconnected_connection_returns_400(self):
         self._shot(self.conn_m, self.miyu, 'file-miyu-disc')

@@ -5,8 +5,9 @@
  * composable keeps calling `api.*` and never learns where the data lives.
  */
 
-import { apiBase, csrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
+import { apiBase, ensureCsrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
 import type {
+  ActivityPage,
   AdminDriveSync,
   AdminMember,
   AdminMemberUpdate,
@@ -31,12 +32,15 @@ import type {
   EpisodeUpdateInput,
   GoogleStatus,
   ImportResult,
+  MemberProfile,
   Screenshot,
   ScreenshotFilters,
   ScreenshotUpdate,
   SearchResult,
   StorageInfo,
+  SystemStatus,
   UploadItem,
+  UserSession,
   WipeResult,
 } from './types'
 
@@ -68,6 +72,10 @@ export interface ApiClient {
   appSession(): Promise<AppUser | null>
   appLogin(username: string, password: string): Promise<AppUser>
   appLogout(): Promise<void>
+  listMembers(): Promise<MemberProfile[]>
+  uploadProfileAvatar(file: File): Promise<MemberProfile>
+  removeProfileAvatar(): Promise<MemberProfile>
+  listAppSessions(): Promise<UserSession[]>
   appChangePassword(currentPassword: string, newPassword: string, confirmPassword: string): Promise<void>
   listApiTokens(): Promise<ApiToken[]>
   createApiToken(name: string): Promise<ApiTokenCreated>
@@ -85,6 +93,8 @@ export interface ApiClient {
   updateAdminMember(publicId: string, patch: AdminMemberUpdate): Promise<AdminMember>
   requeueBackups(ids?: number[]): Promise<BackupRequeueResult>
   triggerDriveSync(syncType?: 'full' | 'incremental'): Promise<AdminDriveSync>
+  systemStatus(): Promise<SystemStatus>
+  adminActivity(kind: string, limit: number, offset?: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
 }
 
@@ -111,12 +121,15 @@ function appendList(form: FormData, key: string, value: unknown) {
   if (list && list.length) form.append(key, JSON.stringify(list))
 }
 
-function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+async function uploadWithProgress(item: UploadItem, form: FormData): Promise<Screenshot> {
+  // Resolve the CSRF token before opening the request: cross-subdomain
+  // deployments cannot read the API cookie, so the token comes from the
+  // session/login response cached by http.ts.
+  const token = await ensureCsrfToken()
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', `${apiBase()}/screenshots/`)
     xhr.withCredentials = true
-    const token = csrfToken()
     if (token) xhr.setRequestHeader('X-CSRFToken', token)
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) {
@@ -379,6 +392,24 @@ export const api: ApiClient = {
     await request('/auth/app-logout/', { method: 'POST' })
   },
 
+  async listMembers() {
+    return await request<MemberProfile[]>('/members/')
+  },
+
+  async uploadProfileAvatar(file) {
+    const form = new FormData()
+    form.append('avatar', file, file.name || 'avatar')
+    return await request<MemberProfile>('/auth/profile/', { method: 'POST', body: form })
+  },
+
+  async removeProfileAvatar() {
+    return await request<MemberProfile>('/auth/profile/', { method: 'DELETE' })
+  },
+
+  async listAppSessions() {
+    return await request<UserSession[]>('/auth/app-sessions/')
+  },
+
   async appChangePassword(currentPassword, newPassword, confirmPassword) {
     await request('/auth/app-change-password/', {
       method: 'POST',
@@ -495,6 +526,16 @@ export const api: ApiClient = {
     return await request<AdminDriveSync>('/admin/drive/sync/', {
       method: 'POST',
       body: { syncType },
+    })
+  },
+
+  async systemStatus() {
+    return await request<SystemStatus>('/status/')
+  },
+
+  async adminActivity(kind, limit, offset = 0) {
+    return await request<ActivityPage>('/admin/activity/', {
+      query: { kind, limit: String(limit), offset: String(offset) },
     })
   },
 

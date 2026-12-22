@@ -189,6 +189,22 @@ export interface AppUser {
   isStaff: boolean
 }
 
+export interface MemberProfile {
+  id: string
+  username: string
+  name: string
+  avatarUrl: string
+  role: 'owner' | 'collaborator'
+}
+
+export interface UserSession {
+  id: string
+  device: 'mobile' | 'desktop'
+  current: boolean
+  startedAt: string | null
+  lastSeenAt: string | null
+}
+
 export interface GoogleStatus {
   connected: boolean
   googleAccountId: string | null
@@ -314,6 +330,32 @@ export interface AdminOverview {
   driveSync: AdminDriveSync | null
   driveSyncs: AdminDriveSync[]
   backups: AdminBackupSummary | null
+}
+
+export interface SystemStatus {
+  status: 'ok' | 'degraded'
+  database: 'ok' | 'error'
+  checkedAt: string
+}
+
+export type ActivityKind = 'upload' | 'sync' | 'admin'
+
+export interface ActivityEntry {
+  id: string
+  kind: ActivityKind
+  title: string
+  detail: string
+  status: string
+  actor: string
+  createdAt: string
+}
+
+export interface ActivityPage {
+  entries: ActivityEntry[]
+  kind: string
+  limit: number
+  offset: number
+  total: number
 }
 
 export interface WipeResult {

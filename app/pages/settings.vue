@@ -59,6 +59,56 @@
           </div>
         </div>
 
+        <div v-if="sessionUser" class="profile-section api-section">
+          <h3 class="api-section__title">Profile photo</h3>
+          <div class="profile-section__row">
+            <span class="profile-photo" aria-hidden="true">
+              <img v-if="profileAvatar" :src="profileAvatar" alt="" @error="markProfileAvatarFailed" />
+              <span v-else>{{ profileInitial }}</span>
+            </span>
+            <div class="profile-section__body">
+              <p class="profile-section__name">{{ profileDisplayName }}</p>
+              <p id="profile-photo-hint" class="card__note">
+                Shown with your collaborator avatar in the header. Uploaded to the archive media
+                volume — never to Google Drive. JPG, PNG, WebP or GIF up to 5 MB.
+              </p>
+              <input
+                ref="avatarInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                hidden
+                @change="onAvatarPick"
+              />
+              <div class="profile-section__actions">
+                <button
+                  type="button"
+                  class="btn btn--sm btn--primary"
+                  :disabled="avatarSaving"
+                  :aria-describedby="profilePhotoDescribedBy"
+                  @click="openAvatarPicker"
+                >
+                  <Camera :size="14" aria-hidden="true" />
+                  {{ avatarSaving ? 'Saving…' : profileAvatar ? 'Change photo' : 'Upload photo' }}
+                </button>
+                <button
+                  v-if="profileAvatar"
+                  type="button"
+                  class="btn btn--sm btn--ghost btn--danger"
+                  :disabled="avatarSaving"
+                  @click="removeAvatar"
+                >
+                  <Trash2 :size="14" aria-hidden="true" />
+                  Remove
+                </button>
+              </div>
+              <p v-if="avatarNotice" class="form-note" role="status">{{ avatarNotice }}</p>
+              <p v-if="avatarError" id="profile-photo-error" class="form-error" role="alert">
+                {{ avatarError }}
+              </p>
+            </div>
+          </div>
+        </div>
+
         <form v-if="sessionUser" class="password-form api-section" @submit.prevent="changePassword">
           <h3 class="api-section__title">Change password</h3>
           <label class="password-form__field">
@@ -127,6 +177,72 @@
           </span>
         </div>
         <p class="card__note">Dark is the night desk. Light is the paper sheet.</p>
+      </section>
+
+      <section class="panel card card--wide">
+        <header class="card__head">
+          <h2 class="card__title">Active sessions</h2>
+          <span class="label">{{ sessionSummary }}</span>
+        </header>
+
+        <p v-if="!sessionUser" class="card__note">
+          Sign in above to see where your account is signed in.
+        </p>
+
+        <template v-else>
+          <div v-if="sessionsPending" class="session-list__loading" role="status" aria-live="polite">
+            <span class="sr-only">Loading active sessions…</span>
+            <span class="token-skeleton shimmer" aria-hidden="true" />
+            <span class="token-skeleton token-skeleton--short shimmer" aria-hidden="true" />
+          </div>
+
+          <div v-else-if="sessionsError" class="session-list__error" role="alert">
+            <p class="form-error">{{ errorMessage(sessionsError, 'Could not load active sessions.') }}</p>
+            <button type="button" class="btn btn--sm" @click="refetchSessions()">
+              <RefreshCw :size="14" aria-hidden="true" />
+              Try again
+            </button>
+          </div>
+
+          <p v-else-if="!sessions.length" class="session-list__empty">No active sessions found.</p>
+
+          <ul v-else class="session-list">
+            <li
+              v-for="session in sessions"
+              :key="session.id"
+              class="session-row"
+              :class="{ 'session-row--current': session.current }"
+            >
+              <span class="session-row__icon" aria-hidden="true">
+                <component :is="session.device === 'mobile' ? Smartphone : Monitor" :size="18" />
+              </span>
+              <div class="session-row__main">
+                <div class="session-row__title">
+                  <span class="session-row__device">{{ sessionDeviceLabel(session.device) }}</span>
+                  <span v-if="session.current" class="session-badge">
+                    <span class="dot" aria-hidden="true" />
+                    Current session
+                  </span>
+                </div>
+                <div class="session-row__meta">
+                  <span class="session-row__meta-item">
+                    <template v-if="session.current">Active now</template>
+                    <template v-else-if="session.lastSeenAt">Last active {{ formatSessionTime(session.lastSeenAt) }}</template>
+                    <template v-else>Active session</template>
+                  </span>
+                  <span v-if="session.startedAt" class="session-row__meta-item">
+                    Started {{ formatSessionTime(session.startedAt) }}
+                  </span>
+                </div>
+              </div>
+            </li>
+          </ul>
+
+          <p class="card__note">
+            Each browser you sign in with appears here until you sign out or its session expires.
+            Use Sign out in the Account card to end this session.
+          </p>
+        </template>
       </section>
 
       <section class="panel card card--wide">
@@ -457,19 +573,28 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Trash2, Upload } from '@lucide/vue'
+import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
-import type { ApiToken, ApiTokenCreated, ImportResult } from '~/services/api/types'
+import type {
+  ApiToken,
+  ApiTokenCreated,
+  ImportResult,
+  MemberProfile,
+  UserSession,
+} from '~/services/api/types'
 import {
   invalidateGoogleData,
   queryKeys,
   useApiTokensQuery,
+  useAppSessionsQuery,
   useGoogleQuotaQuery,
   useGoogleStatusQuery,
+  useMembersQuery,
   useSessionQuery,
   useStorageQuery,
 } from '~/services/api/queries'
+import { AVATAR_MAX_BYTES, isAvatarType } from '~/utils/avatar'
 import { formatBytes, shortDate } from '~/utils/catalog'
 
 const { theme } = useTheme()
@@ -488,6 +613,67 @@ const usedPct = computed(() => Math.round(usedRatio.value * 100))
 const username = ref('')
 const password = ref('')
 const authError = ref('')
+
+const { data: membersData } = useMembersQuery()
+const members = computed<MemberProfile[]>(() => membersData.value ?? [])
+const currentMember = computed(
+  () => members.value.find((member) => member.username === sessionUser.value?.username) ?? null,
+)
+const profileDisplayName = computed(
+  () => currentMember.value?.name || sessionUser.value?.username || '',
+)
+const profileAvatarUrl = computed(() => currentMember.value?.avatarUrl || '')
+const avatarLoadFailedUrl = ref('')
+const profileAvatar = computed(() =>
+  profileAvatarUrl.value && avatarLoadFailedUrl.value !== profileAvatarUrl.value
+    ? profileAvatarUrl.value
+    : '',
+)
+const markProfileAvatarFailed = () => {
+  avatarLoadFailedUrl.value = profileAvatarUrl.value
+}
+const profileInitial = computed(() => {
+  const name = (profileDisplayName.value || '?').trim()
+  return (name.charAt(0) || '?').toUpperCase()
+})
+const avatarInput = ref<HTMLInputElement | null>(null)
+const avatarSaving = ref(false)
+const avatarNotice = ref('')
+const avatarError = ref('')
+const profilePhotoDescribedBy = computed(() =>
+  avatarError.value ? 'profile-photo-hint profile-photo-error' : 'profile-photo-hint',
+)
+
+const sessionsEnabled = computed(() => Boolean(sessionUser.value))
+const {
+  data: sessionsData,
+  isPending: sessionsPending,
+  error: sessionsError,
+  refetch: refetchSessions,
+} = useAppSessionsQuery(sessionsEnabled)
+const sessions = computed<UserSession[]>(() => sessionsData.value ?? [])
+const sessionSummary = computed(() => {
+  if (!sessionUser.value) return 'Sign in first'
+  if (sessionsPending.value) return 'Loading…'
+  if (sessionsError.value) return 'Unavailable'
+  const count = sessions.value.length
+  if (!count) return 'None'
+  return `${count} ${count === 1 ? 'session' : 'sessions'}`
+})
+const sessionDeviceLabel = (device: UserSession['device']) =>
+  device === 'mobile' ? 'Phone / mobile' : 'Desktop'
+const formatSessionTime = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime())
+    ? 'Unknown'
+    : date.toLocaleString(undefined, {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+}
 
 const currentPassword = ref('')
 const newPassword = ref('')
@@ -781,6 +967,7 @@ const signIn = async () => {
     tokenCreateError.value = ''
     tokenRevokeError.value = ''
     queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+    queryClient.removeQueries({ queryKey: queryKeys.appSessions })
     queryClient.setQueryData(queryKeys.session, user)
     queryClient.removeQueries({ queryKey: queryKeys.google })
     await queryClient.invalidateQueries({ queryKey: queryKeys.google })
@@ -788,6 +975,61 @@ const signIn = async () => {
     authError.value = errorMessage(error, 'Sign-in failed.')
   } finally {
     busy.value = false
+  }
+}
+
+const openAvatarPicker = () => {
+  if (!avatarSaving.value) avatarInput.value?.click()
+}
+
+const onAvatarPick = async (event: Event) => {
+  const input = event.target as HTMLInputElement | null
+  const file = input?.files?.[0] ?? null
+  if (input) input.value = ''
+  if (!file || avatarSaving.value || !sessionUser.value) return
+  avatarNotice.value = ''
+  avatarError.value = ''
+  if (!isAvatarType(file.type)) {
+    avatarError.value = 'Choose a JPG, PNG, WebP or GIF image.'
+    return
+  }
+  if (file.size > AVATAR_MAX_BYTES) {
+    avatarError.value = 'Choose an image smaller than 5 MB.'
+    return
+  }
+  avatarSaving.value = true
+  try {
+    const updated = await api.uploadProfileAvatar(file)
+    queryClient.setQueryData<MemberProfile[]>(queryKeys.members, (current) =>
+      current?.map((member) => (member.id === updated.id ? updated : member)),
+    )
+    avatarLoadFailedUrl.value = ''
+    avatarNotice.value = 'Profile photo updated.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+  } catch (error) {
+    avatarError.value = errorMessage(error, 'Could not upload the profile photo.')
+  } finally {
+    avatarSaving.value = false
+  }
+}
+
+const removeAvatar = async () => {
+  if (avatarSaving.value || !sessionUser.value) return
+  avatarNotice.value = ''
+  avatarError.value = ''
+  avatarSaving.value = true
+  try {
+    const updated = await api.removeProfileAvatar()
+    queryClient.setQueryData<MemberProfile[]>(queryKeys.members, (current) =>
+      current?.map((member) => (member.id === updated.id ? updated : member)),
+    )
+    avatarLoadFailedUrl.value = ''
+    avatarNotice.value = 'Profile photo removed.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.members })
+  } catch (error) {
+    avatarError.value = errorMessage(error, 'Could not remove the profile photo.')
+  } finally {
+    avatarSaving.value = false
   }
 }
 
@@ -806,11 +1048,14 @@ const signOut = async () => {
   queryClient.setQueryData(queryKeys.session, null)
   queryClient.removeQueries({ queryKey: queryKeys.google })
   queryClient.removeQueries({ queryKey: queryKeys.apiTokens })
+  queryClient.removeQueries({ queryKey: queryKeys.appSessions })
   dismissNewToken()
   tokenName.value = ''
   tokenCreateError.value = ''
   tokenRevokeError.value = ''
   googleError.value = ''
+  avatarNotice.value = ''
+  avatarError.value = ''
   currentPassword.value = ''
   newPassword.value = ''
   confirmPassword.value = ''
@@ -1362,6 +1607,157 @@ const disconnectGoogle = async () => {
 }
 .token-row__revoke {
   flex: 0 0 auto;
+}
+.profile-section__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}
+.profile-photo {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text-2);
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 700;
+}
+.profile-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-section__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-width: 0;
+}
+.profile-section__name {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.profile-section__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.session-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.session-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.session-row:first-child {
+  padding-top: 0;
+}
+.session-row:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.session-row__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  color: var(--text-muted);
+}
+.session-row--current .session-row__icon {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.session-row__main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+.session-row__title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.session-row__device {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.session-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.session-row__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.session-row__meta-item + .session-row__meta-item::before {
+  content: '·';
+  margin-right: 8px;
+}
+.session-list__loading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 0;
+}
+.session-list__empty {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.session-list__error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 @media (max-width: 599px) {
   .api-endpoint-row {

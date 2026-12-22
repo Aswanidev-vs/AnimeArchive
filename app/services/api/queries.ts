@@ -1,5 +1,5 @@
 import { computed, toValue, type MaybeRefOrGetter } from 'vue'
-import { useQuery, type QueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/vue-query'
 import { api } from './client'
 import type { ScreenshotFilters } from './types'
 
@@ -25,7 +25,11 @@ export const queryKeys = {
   apiTokens: ['apiTokens'] as const,
   storage: ['storage'] as const,
   adminOverview: ['adminOverview'] as const,
+  systemStatus: ['systemStatus'] as const,
+  adminActivity: (kind: string, limit: number) => ['adminActivity', kind, limit] as const,
   session: ['session'] as const,
+  members: ['members'] as const,
+  appSessions: ['appSessions'] as const,
   google: ['google'] as const,
   googleStatus: ['google', 'status'] as const,
   googleQuota: ['google', 'quota'] as const,
@@ -92,12 +96,54 @@ export function useAdminOverviewQuery(enabled: MaybeRefOrGetter<boolean> = true)
   })
 }
 
+export function useSystemStatusQuery() {
+  return useQuery({ queryKey: queryKeys.systemStatus, queryFn: () => api.systemStatus() })
+}
+
+export function useAdminActivityQuery(
+  kind: MaybeRefOrGetter<string>,
+  limit: MaybeRefOrGetter<number>,
+  enabled: MaybeRefOrGetter<boolean> = true,
+) {
+  return useInfiniteQuery({
+    queryKey: computed(() => queryKeys.adminActivity(String(toValue(kind)), Number(toValue(limit)))),
+    queryFn: ({ pageParam }) =>
+      api.adminActivity(String(toValue(kind)), Number(toValue(limit)), pageParam),
+    initialPageParam: 0,
+    getNextPageParam: (lastPage) => {
+      const next = lastPage.offset + lastPage.entries.length
+      return lastPage.entries.length > 0 && next < lastPage.total ? next : undefined
+    },
+    enabled: computed(() => Boolean(toValue(enabled))),
+    // Keep the current rows visible while a new filter or page loads
+    // instead of flashing the empty/pending state.
+    placeholderData: keepPreviousData,
+  })
+}
+
 export function useSessionQuery() {
   return useQuery({
     queryKey: queryKeys.session,
     queryFn: async () => (await api.appSession()) ?? null,
     staleTime: Infinity,
     retry: false,
+  })
+}
+
+export function useMembersQuery() {
+  return useQuery({
+    queryKey: queryKeys.members,
+    queryFn: () => api.listMembers(),
+    staleTime: 60_000,
+  })
+}
+
+export function useAppSessionsQuery(enabled: MaybeRefOrGetter<boolean> = true) {
+  return useQuery({
+    queryKey: queryKeys.appSessions,
+    queryFn: () => api.listAppSessions(),
+    enabled: computed(() => Boolean(toValue(enabled))),
+    staleTime: 0,
   })
 }
 

@@ -9,14 +9,16 @@ from archive.admin_console import (
     AdminMemberDetailView,
     AdminMemberListView,
 )
-from archive.overview import AdminOverviewView
+from archive.overview import AdminActivityView, AdminOverviewView, SystemStatusView
 from archive.views import (
     AnimeViewSet,
     ArchiveExportView,
     ArchiveImportView,
     CollectionViewSet,
+    CurrentProfileView,
     EpisodeViewSet,
     ImageViewSet,
+    MemberListView,
     SearchView,
     StorageInfoView,
     TagViewSet,
@@ -32,8 +34,12 @@ router.register('tags', TagViewSet, basename='tag')
 urlpatterns = [
     path('', include(router.urls)),
     path('search/', SearchView.as_view(), name='search'),
+    path('members/', MemberListView.as_view(), name='members'),
+    path('auth/profile/', CurrentProfileView.as_view(), name='current-profile'),
     path('storage/', StorageInfoView.as_view(), name='storage-info'),
     path('admin/overview/', AdminOverviewView.as_view(), name='admin-overview'),
+    path('admin/activity/', AdminActivityView.as_view(), name='admin-activity'),
+    path('status/', SystemStatusView.as_view(), name='system-status'),
     path('admin/members/', AdminMemberListView.as_view(), name='admin-members'),
     path(
         'admin/members/<str:public_id>/',

@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.contrib.sessions.backends.db import SessionStore
+from django.middleware.csrf import CSRF_TOKEN_LENGTH, _unmask_cipher_token
 from django.test import override_settings
 from rest_framework import status
 
@@ -30,6 +31,14 @@ class AppSessionAuthTests(GDriveTestCase):
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
         self.assertEqual(response.json()['code'], 'NOT_AUTHENTICATED')
         self.assertIn('csrftoken', response.cookies)
+        # Cross-subdomain SPAs cannot read the API-host cookie, so the token
+        # also travels in the body for http.ts to cache and echo as a header.
+        # Body tokens are masked and cookie values are the raw secret, so
+        # compare the underlying secrets rather than the strings.
+        body_token = response.json()['csrfToken']
+        cookie_token = response.cookies['csrftoken'].value
+        body_secret = _unmask_cipher_token(body_token) if len(body_token) == CSRF_TOKEN_LENGTH else body_token
+        self.assertEqual(body_secret, cookie_token)
 
     def test_login_success_then_session_reports_user(self):
         response = self.client.post(
@@ -41,6 +50,12 @@ class AppSessionAuthTests(GDriveTestCase):
         self.assertEqual(response.json()['username'], 'haruki')
         self.assertIn('isStaff', response.json())
         self.assertIn('sessionid', response.cookies)
+        # login() rotates the CSRF token; the body carries the fresh value
+        # (masked form of the same secret the cookie holds).
+        body_token = response.json()['csrfToken']
+        cookie_token = response.cookies['csrftoken'].value
+        body_secret = _unmask_cipher_token(body_token) if len(body_token) == CSRF_TOKEN_LENGTH else body_token
+        self.assertEqual(body_secret, cookie_token)
 
         session = self.client.get(SESSION_URL)
         self.assertEqual(session.status_code, status.HTTP_200_OK)
@@ -168,6 +183,52 @@ class AppSessionAuthTests(GDriveTestCase):
         session = self.client.get(SESSION_URL)
         self.assertEqual(session.status_code, status.HTTP_200_OK)
         self.assertEqual(session.json()['username'], 'haruki')
+
+    @override_settings(
+        SESSION_COOKIE_SAMESITE='None',
+        SESSION_COOKIE_SECURE=True,
+        CSRF_COOKIE_SAMESITE='None',
+        CSRF_COOKIE_SECURE=True,
+    )
+    def test_login_cookies_carry_samesite_none_on_cross_site_hosting(self):
+        # Wasmer web/API subdomains are cross-site to browsers; with the
+        # default Lax the browser drops the session cookie from the login
+        # response and every authenticated call 401s. Hosted deploys set
+        # SameSite=None + Secure (backend/app.yaml) so the cookie sticks.
+        pre_login = self.client.get(SESSION_URL)
+        csrf_cookie = pre_login.cookies['csrftoken']
+        self.assertEqual(csrf_cookie['samesite'], 'None')
+        self.assertTrue(csrf_cookie['secure'])
+
+        response = self.client.post(
+            LOGIN_URL,
+            {'username': 'haruki', 'password': 'pw-test-123'},
+            format='json',
+            HTTP_ORIGIN=settings.FRONTEND_URL,
+            HTTP_X_CSRFTOKEN=csrf_cookie.value,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        session_cookie = response.cookies['sessionid']
+        self.assertEqual(session_cookie['samesite'], 'None')
+        self.assertTrue(session_cookie['secure'])
+
+    def test_login_accepts_masked_csrf_token_from_session_body(self):
+        # Cross-subdomain SPAs cannot read the API-host cookie, so the SPA
+        # caches the masked token returned in the session body and echoes it
+        # as X-CSRFToken. The origin guard must unmask it before comparing
+        # with the raw cookie secret, or every hosted login 403s.
+        pre_login = self.client.get(SESSION_URL)
+        masked_token = pre_login.json()['csrfToken']
+        self.assertEqual(len(masked_token), 64)
+        response = self.client.post(
+            LOGIN_URL,
+            {'username': 'haruki', 'password': 'pw-test-123'},
+            format='json',
+            HTTP_ORIGIN=settings.FRONTEND_URL,
+            HTTP_X_CSRFTOKEN=masked_token,
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()['username'], 'haruki')
 
     def test_login_with_csrf_cookie_but_no_token_header_rejected(self):
         # A trusted Origin alone is not enough once the client holds the

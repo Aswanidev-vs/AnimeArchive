@@ -173,64 +173,68 @@
         </div>
       </div>
 
-      <div v-if="queue.length" class="up-strip" role="group" aria-label="Queued cuts">
-        <div
-          v-for="item in queue"
-          :key="item.id"
-          class="up-slot"
-          :class="{
-            'is-active': item.id === activeId,
-            'is-dragging': item.id === draggingQueueId,
-            'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
-          }"
-          draggable="true"
-          title="Drag to reorder"
-          @dragstart="onQueueDragStart(item, $event)"
-          @dragover.prevent="onQueueDragOver(item)"
-          @drop.prevent="onQueueDrop(item)"
-          @dragend="onQueueDragEnd"
-        >
-          <button
-            type="button"
-            class="up-thumb"
-            :class="{ [`is-${item.status}`]: true }"
-            :aria-pressed="item.id === activeId"
-            :aria-label="`Edit ${item.file.name}`"
-            @click="activeId = item.id"
-          >
-            <img :src="item.previewUrl" alt="" draggable="false" />
-            <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
-          </button>
-          <button
-            type="button"
-            class="up-thumb__remove"
-            :disabled="item.status === 'uploading'"
-            :aria-label="`Remove ${item.file.name} from queue`"
-            title="Remove from queue"
-            @click.stop="remove(item.id)"
-          >
-            <X :size="11" />
-          </button>
-        </div>
-      </div>
-
       <template #actions>
-        <span v-if="invalidCount" class="upload__hint">
-          Complete the fields marked * for every queued cut.
-        </span>
-        <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
-        <button
-          v-if="uploading || pendingCount"
-          type="button"
-          class="btn btn--primary"
-          :disabled="uploading || invalidCount > 0"
-          :aria-busy="uploading"
-          @click="startUpload"
-        >
-          <Upload :size="16" />
-          {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
-        </button>
-        <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
+        <div class="up-foot">
+          <div v-if="queue.length" class="up-strip" role="group" aria-label="Queued cuts">
+            <div
+              v-for="item in queue"
+              :key="item.id"
+              class="up-slot"
+              :class="{
+                'is-active': item.id === activeId,
+                'is-dragging': item.id === draggingQueueId,
+                'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
+              }"
+              draggable="true"
+              title="Drag to reorder"
+              @dragstart="onQueueDragStart(item, $event)"
+              @dragover.prevent="onQueueDragOver(item)"
+              @drop.prevent="onQueueDrop(item)"
+              @dragend="onQueueDragEnd"
+            >
+              <button
+                type="button"
+                class="up-thumb"
+                :class="{ [`is-${item.status}`]: true }"
+                :aria-pressed="item.id === activeId"
+                :aria-label="`Edit ${item.file.name}`"
+                @click="activeId = item.id"
+              >
+                <img :src="item.previewUrl" alt="" draggable="false" />
+                <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
+              </button>
+              <button
+                type="button"
+                class="up-thumb__remove"
+                :disabled="item.status === 'uploading'"
+                :aria-label="`Remove ${item.file.name} from queue`"
+                title="Remove from queue"
+                @click.stop="remove(item.id)"
+              >
+                <X :size="11" />
+              </button>
+            </div>
+          </div>
+
+          <div class="up-foot__actions">
+            <span v-if="invalidCount" class="upload__hint">
+              Complete the fields marked * for every queued cut.
+            </span>
+            <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
+            <button
+              v-if="uploading || pendingCount"
+              type="button"
+              class="btn btn--primary"
+              :disabled="uploading || invalidCount > 0"
+              :aria-busy="uploading"
+              @click="startUpload"
+            >
+              <Upload :size="16" />
+              {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
+            </button>
+            <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
+          </div>
+        </div>
       </template>
     </AppModal>
     </template>
@@ -673,11 +677,14 @@ const startUpload = async () => {
   color: var(--text-2);
 }
 
-/* Modal body: preview left, entry form right */
+/* Modal body: preview left, entry form right. Keep natural height inside the
+   scrollable modal body so a short viewport scrolls it instead of squashing
+   the preview/form grid. */
 .up-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(280px, 1fr);
   gap: 20px;
+  flex-shrink: 0;
 }
 .up-preview-col {
   display: flex;
@@ -706,8 +713,23 @@ const startUpload = async () => {
 .up-remove {
   align-self: flex-start;
 }
+.up-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+.up-foot__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 .up-strip {
   display: flex;
+  flex-shrink: 0;
   gap: 8px;
   overflow-x: auto;
   padding-bottom: 4px;

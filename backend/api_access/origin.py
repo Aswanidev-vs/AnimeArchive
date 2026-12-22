@@ -17,6 +17,7 @@ import hmac
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.middleware.csrf import CSRF_TOKEN_LENGTH, _unmask_cipher_token
 
 UNSAFE_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
 CSRF_FAILED_BODY = {'code': 'CSRF_FAILED', 'message': 'CSRF verification failed.'}
@@ -102,6 +103,17 @@ def fails_csrf_protection(request) -> bool:
     cookie_token = request.COOKIES.get('csrftoken')
     if cookie_token is not None:
         supplied_token = request.headers.get('X-CSRFToken') or ''
-        if not hmac.compare_digest(cookie_token.encode(), supplied_token.encode()):
+        cookie_bytes = cookie_token.encode()
+        if hmac.compare_digest(cookie_bytes, supplied_token.encode()):
+            return False
+        # The cookie carries the raw secret, while `get_token()` (and the
+        # SPA's session/login body) uses Django's masked 64-char token form.
+        # Unmask so both forms validate against the cookie.
+        if len(supplied_token) == CSRF_TOKEN_LENGTH:
+            try:
+                supplied_token = _unmask_cipher_token(supplied_token)
+            except (TypeError, ValueError):
+                supplied_token = ''
+        if not hmac.compare_digest(cookie_bytes, supplied_token.encode()):
             return True
     return False
