@@ -49,7 +49,7 @@
 
       <div v-if="entries.length" class="panel log__panel">
         <ul class="entries">
-          <li v-for="entry in entries" :key="entry.id" class="entry">
+          <li v-for="entry in rows" :key="entry.id" class="entry">
             <span class="entry__icon">
               <component :is="kindIcon(entry.kind)" :size="16" />
               <span class="sr-only">{{ kindLabel(entry.kind) }}</span>
@@ -65,10 +65,8 @@
               </span>
               <span class="entry__actor">
                 {{ entry.actor || 'system' }} ·
-                <time :datetime="entry.createdAt" :title="shortDateTime(entry.createdAt)">
-                  {{ shortDateTime(entry.createdAt) }}
-                </time>
-                <span>{{ ` (${timeAgo(entry.createdAt)})` }}</span>
+                <time :datetime="entry.createdAt">{{ entry.absoluteTime }}</time>
+                <span v-if="entry.relativeTime"> ({{ entry.relativeTime }})</span>
               </span>
             </div>
           </li>
@@ -129,6 +127,16 @@ const {
 } = useAdminActivityQuery(kind, PAGE_SIZE)
 
 const entries = computed(() => data.value?.pages.flatMap((page) => page.entries) ?? [])
+const rows = computed(() =>
+  entries.value.map((entry) => {
+    const ageMs = Date.now() - new Date(entry.createdAt).getTime()
+    return {
+      ...entry,
+      absoluteTime: shortDateTime(entry.createdAt),
+      relativeTime: ageMs < 30 * 86_400_000 ? timeAgo(entry.createdAt) : '',
+    }
+  }),
+)
 const total = computed(() => data.value?.pages[0]?.total ?? 0)
 
 const selectKind = (value: KindFilter) => {
