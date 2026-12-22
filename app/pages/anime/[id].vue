@@ -36,29 +36,26 @@
       </div>
     </div>
 
-    <div v-if="episodes.length" class="reels">
-      <span class="reels__label">Reels</span>
-      <div class="reels__list" role="group" aria-label="Filter by episode">
-        <button class="reel" type="button" :class="{ 'is-on': !activeEpisode }" :aria-pressed="!activeEpisode" @click="activeEpisode = null">
-          All
-        </button>
-        <button
-          v-for="e in episodes"
-          :key="e.id"
-          class="reel"
-          type="button"
-          :class="{ 'is-on': activeEpisode === e.id }"
-          :aria-pressed="activeEpisode === e.id"
-          @click="activeEpisode = e.id"
-        >
-          <span class="reel__no">E{{ String(e.number).padStart(2, '0') }}</span>
-          <span v-if="e.title" class="reel__title">{{ e.title }}</span>
-        </button>
-      </div>
-    </div>
-
     <div class="section-head">
-      <h2 class="section-title">Episodes</h2>
+      <h2 v-if="episodes.length" class="section-title episodes-heading">
+        <button
+          type="button"
+          class="episodes-capsule"
+          aria-haspopup="dialog"
+          @click="openEpisodeBrowser"
+        >
+          <ListVideo :size="15" aria-hidden="true" />
+          <span>Episodes</span>
+          <span class="episodes-capsule__count">{{ episodes.length }}</span>
+          <span v-if="activeEpisodeItem" class="episodes-capsule__active">
+            S{{ String(activeEpisodeItem.season ?? 1).padStart(2, '0') }} ·
+            E{{ String(activeEpisodeItem.number).padStart(2, '0') }}
+            <template v-if="activeEpisodeItem.title"> — {{ activeEpisodeItem.title }}</template>
+          </span>
+          <ChevronDown :size="14" aria-hidden="true" class="episodes-capsule__chevron" />
+        </button>
+      </h2>
+      <h2 v-else class="section-title">Episodes</h2>
       <div v-if="isSignedIn" class="section-tools">
         <button type="button" class="btn btn--sm btn--ghost" @click="openEpisodeCreate">
           <Plus :size="14" />
@@ -70,35 +67,6 @@
     <p v-if="!episodes.length" class="episodes-mgr__empty">
       No episodes yet — add a reel by hand, or upload a cut with an episode number.
     </p>
-    <ul v-else class="episodes-mgr__list">
-      <li v-for="e in episodes" :key="e.id" class="episode-row">
-        <span class="episode-row__no">
-          S{{ String(e.season ?? 1).padStart(2, '0') }}·E{{ String(e.number).padStart(2, '0') }}
-        </span>
-        <span class="episode-row__title">{{ e.title || 'Untitled episode' }}</span>
-        <span class="episode-row__count">
-          {{ e.screenshotCount }} {{ e.screenshotCount === 1 ? 'cut' : 'cuts' }}
-        </span>
-        <span v-if="isSignedIn" class="episode-row__actions">
-          <button
-            type="button"
-            class="btn btn--sm btn--ghost"
-            :aria-label="`Edit episode ${e.number}`"
-            @click="openEpisodeEdit(e)"
-          >
-            <Pencil :size="14" />
-          </button>
-          <button
-            type="button"
-            class="btn btn--sm btn--ghost btn--danger"
-            :aria-label="`Delete episode ${e.number}`"
-            @click="askEpisodeDelete(e)"
-          >
-            <Trash2 :size="14" />
-          </button>
-        </span>
-      </li>
-    </ul>
 
     <div class="section-head">
       <h2 class="section-title">Cuts in this series</h2>
@@ -196,6 +164,107 @@
     </AppModal>
 
     <AppModal
+      :open="showEpisodeBrowser"
+      :kicker="`${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}`"
+      title="Episodes"
+      @close="closeEpisodeBrowser"
+    >
+      <div class="ep-browser">
+        <div class="ep-browser__toolbar">
+          <label class="ep-browser__search">
+            <span class="sr-only">Search episodes</span>
+            <input
+              v-model="episodeQuery"
+              class="field"
+              type="search"
+              placeholder="Search number or title"
+              @input="episodePage = 1"
+            />
+          </label>
+          <button
+            v-if="activeEpisode"
+            type="button"
+            class="btn btn--sm btn--ghost"
+            @click="selectEpisode(null)"
+          >
+            <ListVideo :size="14" aria-hidden="true" />
+            All cuts
+          </button>
+        </div>
+
+        <p v-if="!filteredEpisodes.length" class="ep-browser__empty">
+          No episodes match “{{ episodeQuery }}”.
+        </p>
+        <div v-else class="ep-browser__grid">
+          <div
+            v-for="e in pagedEpisodes"
+            :key="e.id"
+            class="ep-tile"
+            :class="{ 'is-active': activeEpisode === e.id }"
+          >
+            <button
+              type="button"
+              class="ep-tile__select"
+              :aria-pressed="activeEpisode === e.id"
+              @click="selectEpisode(e.id)"
+            >
+              <span class="ep-tile__code">
+                S{{ String(e.season ?? 1).padStart(2, '0') }} ·
+                E{{ String(e.number).padStart(2, '0') }}
+                <Check v-if="activeEpisode === e.id" :size="12" aria-hidden="true" />
+              </span>
+              <span class="ep-tile__title">{{ e.title || 'Untitled episode' }}</span>
+              <span class="ep-tile__count">
+                {{ e.screenshotCount }} {{ e.screenshotCount === 1 ? 'cut' : 'cuts' }}
+              </span>
+            </button>
+            <div v-if="isSignedIn" class="ep-tile__actions">
+              <button
+                type="button"
+                class="ep-tile__icon"
+                :aria-label="`Edit episode ${e.number}`"
+                @click="openEpisodeEdit(e)"
+              >
+                <Pencil :size="13" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="ep-tile__icon ep-tile__icon--danger"
+                :aria-label="`Delete episode ${e.number}`"
+                @click="askEpisodeDelete(e)"
+              >
+                <Trash2 :size="13" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <template #actions>
+        <span class="ep-browser__range">{{ episodeRange }}</span>
+        <template v-if="episodePageCount > 1">
+          <button
+            type="button"
+            class="btn btn--sm btn--ghost"
+            :disabled="currentEpisodePage <= 1"
+            @click="episodePage = Math.max(1, currentEpisodePage - 1)"
+          >
+            Previous
+          </button>
+          <span class="ep-browser__page">{{ currentEpisodePage }} / {{ episodePageCount }}</span>
+          <button
+            type="button"
+            class="btn btn--sm btn--ghost"
+            :disabled="currentEpisodePage >= episodePageCount"
+            @click="episodePage = Math.min(episodePageCount, currentEpisodePage + 1)"
+          >
+            Next
+          </button>
+        </template>
+      </template>
+    </AppModal>
+
+    <AppModal
       :open="showEpisodeForm"
       kicker="Episode"
       :title="episodeEditingId ? 'Edit episode' : 'Add episode'"
@@ -286,7 +355,18 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, Heart, Images, Pencil, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  Heart,
+  Images,
+  ListVideo,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+} from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -344,6 +424,9 @@ const loading = computed(() => animePending.value || shotsPending.value)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const activeEpisode = ref<string | null>(null)
+const activeEpisodeItem = computed(
+  () => episodes.value.find((episode) => episode.id === activeEpisode.value) ?? null,
+)
 const emptySelection = new Set<string>()
 
 type SortField = 'name' | 'title' | 'modified' | 'created' | 'timecode' | 'size' | 'by' | 'tags'
@@ -542,6 +625,62 @@ const deleteSeries = async () => {
 }
 
 // --- Episode management ---
+const EPISODE_PAGE_SIZE = 12
+const showEpisodeBrowser = ref(false)
+const episodeQuery = ref('')
+const episodePage = ref(1)
+const filteredEpisodes = computed(() => {
+  const query = episodeQuery.value.trim().toLowerCase()
+  if (!query) return episodes.value
+  // Numeric queries (5, e5, ep5, episode 5, s1 e5) match that exact episode
+  // number instead of every episode whose number contains the digits.
+  const numbered = query.match(/^(?:s(\d+)\s*)?(?:e(?:p(?:isode)?)?\s*)?(\d+)$/)
+  if (numbered) {
+    const season = numbered[1] ? Number(numbered[1]) : null
+    const number = Number(numbered[2])
+    return episodes.value.filter(
+      (episode) =>
+        episode.number === number && (season === null || (episode.season ?? 1) === season),
+    )
+  }
+  return episodes.value.filter((episode) =>
+    `s${episode.season ?? 1} e${episode.number} ${episode.title ?? ''}`
+      .toLowerCase()
+      .includes(query),
+  )
+})
+const episodePageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredEpisodes.value.length / EPISODE_PAGE_SIZE)),
+)
+const currentEpisodePage = computed(() =>
+  Math.min(episodePage.value, episodePageCount.value),
+)
+const pagedEpisodes = computed(() => {
+  const start = (currentEpisodePage.value - 1) * EPISODE_PAGE_SIZE
+  return filteredEpisodes.value.slice(start, start + EPISODE_PAGE_SIZE)
+})
+const episodeRange = computed(() => {
+  const total = filteredEpisodes.value.length
+  if (!total) return '0 episodes'
+  const start = (currentEpisodePage.value - 1) * EPISODE_PAGE_SIZE + 1
+  const end = Math.min(currentEpisodePage.value * EPISODE_PAGE_SIZE, total)
+  return `${start}–${end} of ${total} ${total === 1 ? 'episode' : 'episodes'}`
+})
+const openEpisodeBrowser = () => {
+  if (!episodes.value.length) return
+  episodeQuery.value = ''
+  const activeIndex = episodes.value.findIndex((episode) => episode.id === activeEpisode.value)
+  episodePage.value = activeIndex >= 0 ? Math.floor(activeIndex / EPISODE_PAGE_SIZE) + 1 : 1
+  showEpisodeBrowser.value = true
+}
+const closeEpisodeBrowser = () => {
+  showEpisodeBrowser.value = false
+}
+const selectEpisode = (id: string | null) => {
+  activeEpisode.value = id
+  showEpisodeBrowser.value = false
+}
+
 const showEpisodeForm = ref(false)
 const episodeEditingId = ref<string | null>(null)
 const epSeason = ref('1')
@@ -578,6 +717,7 @@ const openEpisodeCreate = () => {
 }
 const openEpisodeEdit = (episode: Episode) => {
   if (!isSignedIn.value) return
+  showEpisodeBrowser.value = false
   episodeEditingId.value = episode.id
   epSeason.value = String(episode.season ?? 1)
   epNumber.value = String(episode.number)
@@ -621,6 +761,7 @@ const saveEpisode = async () => {
 }
 const askEpisodeDelete = (episode: Episode) => {
   if (!isSignedIn.value) return
+  showEpisodeBrowser.value = false
   episodeDeleteTarget.value = episode
 }
 const confirmEpisodeDelete = async () => {
@@ -784,71 +925,216 @@ const confirmEpisodeDelete = async () => {
     justify-content: flex-start;
   }
 }
-.reels {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
+.episodes-heading {
+  margin: 0;
+  min-width: 0;
 }
-.reels__label {
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-.reels__list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.reel {
+.episodes-capsule {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--text-2);
-  font-size: 12px;
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
   cursor: pointer;
   transition:
     background-color var(--dur-1) var(--ease),
-    border-color var(--dur-1) var(--ease),
-    color var(--dur-1) var(--ease);
+    border-color var(--dur-1) var(--ease);
 }
-.reel:hover {
-  background: var(--elevated);
-  color: var(--text);
-}
-.reel.is-on {
+.episodes-capsule:hover {
   background: var(--elevated);
   border-color: var(--line-strong);
-  color: var(--text);
 }
-.reel__no {
+.episodes-capsule__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text-2);
   font-family: var(--font-mono);
   font-size: 10px;
-  color: var(--text-muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-.reel.is-on .reel__no {
-  color: var(--accent);
-}
-/* Episode titles can be long; let a reel shrink rather than push the row out. */
-.reel__title {
+.episodes-capsule__active {
   min-width: 0;
-  max-width: 42vw;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.episodes-capsule__chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
 }
 @media (hover: none) {
-  .reel {
-    height: 44px;
-    padding: 0 14px;
+  .episodes-capsule {
+    min-height: 44px;
   }
   .back-link {
     min-height: 44px;
+  }
+}
+.ep-browser {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.ep-browser__toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ep-browser__search {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.ep-browser__search .field {
+  width: 100%;
+  height: 36px;
+  font-size: 12px;
+}
+.ep-browser__empty {
+  padding: 18px 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.ep-browser__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+.ep-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--elevated);
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease);
+}
+.ep-tile:hover {
+  border-color: var(--line-strong);
+}
+.ep-tile.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ep-tile__select {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 1;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px 6px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ep-tile__select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.ep-tile__code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-tile.is-active .ep-tile__code {
+  color: var(--accent);
+}
+.ep-tile__title {
+  max-width: 100%;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.ep-tile__count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-tile__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 0 6px 6px;
+}
+.ep-tile__icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.ep-tile__icon:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.ep-tile__icon--danger:hover {
+  color: var(--danger);
+}
+.ep-browser__range {
+  margin-right: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-browser__page {
+  padding: 0 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: none) {
+  .ep-tile__icon {
+    width: 44px;
+    height: 44px;
+  }
+  .ep-browser__search .field {
+    height: 44px;
   }
 }
 .missing,
@@ -875,53 +1161,6 @@ const confirmEpisodeDelete = async () => {
   font-size: 12px;
   line-height: 18px;
   color: var(--text-muted);
-}
-.episodes-mgr__list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--surface);
-  overflow: hidden;
-}
-.episode-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 40px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-}
-.episode-row:last-child {
-  border-bottom: none;
-}
-.episode-row__no {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.episode-row__title {
-  flex: 1;
-  min-width: 0;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.episode-row__count {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.episode-row__actions {
-  display: inline-flex;
-  gap: 4px;
-  flex-shrink: 0;
 }
 .form-row {
   display: flex;
@@ -957,10 +1196,5 @@ const confirmEpisodeDelete = async () => {
   font-size: 12px;
   line-height: 17px;
   color: var(--danger);
-}
-@media (hover: none) {
-  .episode-row {
-    min-height: 52px;
-  }
 }
 </style>
