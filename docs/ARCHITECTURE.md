@@ -381,7 +381,11 @@ no endpoint is invented that is not already a method here.
   Fonts via `<link>` preconnect.
 - **`runtimeConfig` API bases**: `apiBase` (server, from `NUXT_API_BASE`) and
   `public.apiBase` (browser, from `NUXT_PUBLIC_API_BASE`, default
-  `http://127.0.0.1:8000/api`) are read by `http.ts`, which picks per environment.
+  `http://localhost:8000/api`) are read by `http.ts`, which picks per environment.
+  Loopback bases are aligned to the page hostname so session cookies stay
+  same-site; locally the OAuth redirect URI and `FRONTEND_URL` must use that same
+  hostname (`localhost`) or the signed browser-nonce cookie is not sent to the
+  callback (guarded by `gdrive.W001` and `GOOGLE_LOOPBACK_HOST_MISMATCH`).
 
 ## Build & deploy
 

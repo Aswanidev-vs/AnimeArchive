@@ -55,7 +55,7 @@ from .models import (
 
 # Derived preview cache settings are read at runtime so tests/media moves apply.
 # (Defaults live in config.settings.)
-_DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8000/api/auth/google/callback/'
+_DEFAULT_REDIRECT_URI = 'http://localhost:8000/api/auth/google/callback/'
 _DEFAULT_SCOPES = [
     'openid',
     'https://www.googleapis.com/auth/userinfo.email',

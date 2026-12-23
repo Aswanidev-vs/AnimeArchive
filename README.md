@@ -237,7 +237,7 @@ uv sync
 cp .env.example .env   # set DJANGO_SECRET_KEY (required) or put shared values in the repo-root .env
 uv run python manage.py migrate
 ANIMEARCHIVE_SEED_DEMO=false uv run python manage.py seed_archive
-uv run python manage.py runserver      # http://127.0.0.1:8000
+uv run python manage.py runserver      # http://localhost:8000
 ```
 
 > `seed_archive` defaults to seeding demo content when
@@ -252,6 +252,19 @@ Front-end API base (`app/services/api/http.ts`):
   (default `http://localhost:8000/api`; loopback hosts are aligned to the
   page hostname at runtime so session cookies stay same-site)
 - `NUXT_API_BASE` — server-side only (unused in SPA mode, kept for parity)
+
+For local Google Drive sign-in, keep one loopback hostname end to end: open the
+app at `http://localhost:3000`, set
+`GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback/`
+(registered in the Google Cloud OAuth client) and
+`FRONTEND_URL=http://localhost:3000`. Browsers treat `localhost` and `127.0.0.1`
+as different sites, so mixing them drops the OAuth nonce and session cookies.
+`GET /api/auth/google/login/` rejects a mixed local setup early with
+`GOOGLE_LOOPBACK_HOST_MISMATCH`, and `manage.py check`/`runserver` prints a
+`gdrive.W001` warning when the two settings disagree. If a production
+`NUXT_PUBLIC_API_BASE` (e.g. `https://animearchive-api.wasmer.app/api`) is still
+exported in the shell from deploy steps, unset or override it for local dev —
+otherwise the local SPA talks to and authenticates against production.
 
 ## Environment
 
@@ -271,11 +284,11 @@ preserve (not strip or overwrite) those headers.
 | `DJANGO_SECRET_KEY` | **Required.** Unique secret for sessions, CSRF and signed capability URLs. No committed fallback; missing/placeholder/`django-insecure-*` values fail startup. Rotating it invalidates sessions, CSRF tokens, OAuth nonce cookies and all previously minted preview/media URLs |
 | `DATABASE_URL` | Neon Postgres URL (`?sslmode=require`); SQLite used if unset |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client (Web application) |
-| `GOOGLE_REDIRECT_URI` | Must match the Console registration exactly |
+| `GOOGLE_REDIRECT_URI` | Must match the Console registration exactly; locally `http://localhost:8000/api/auth/google/callback/` (same loopback hostname as `FRONTEND_URL`) |
 | `GOOGLE_TOKEN_ENCRYPTION_KEY` | Fernet key for tokens at rest (comma-separate to rotate) |
 | `GOOGLE_OAUTH_SCOPES` | Defaults to `openid`, canonical userinfo email/profile, and `.../auth/drive.file` |
 | `GOOGLE_OAUTH_ENVIRONMENT` | `testing` vs `production` note for operators (actual expiry is controlled by the Google consent screen) |
-| `FRONTEND_URL` | Where the OAuth callback redirects the browser (default `http://localhost:3000`) |
+| `FRONTEND_URL` | Where the OAuth callback redirects the browser (default `http://localhost:3000`; keep its loopback hostname aligned with `GOOGLE_REDIRECT_URI`) |
 | `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` | Front-end origins allowed to call the API (include both `localhost:3000` and `127.0.0.1:3000` locally) |
 | `CORS_ALLOW_CREDENTIALS` | Must be `true` so the SPA can carry the session cookie (the example template ships `false`; Compose's fallback is `true`, but a copied `.env` with `false` overrides it) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
@@ -300,7 +313,8 @@ Full walkthrough in [docs/GOOGLE_SETUP.md](docs/GOOGLE_SETUP.md). Summary:
 1. Enable the Drive API; consent screen user type **External**; add only
    `openid`, `email`, `profile`, `https://www.googleapis.com/auth/drive.file`.
 2. Web OAuth client with redirect URI
-   `http://127.0.0.1:8000/api/auth/google/callback/` registered exactly.
+   `http://localhost:8000/api/auth/google/callback/` registered exactly
+   (keep the production URI too — one client can hold several).
 3. Add both members as test users (Testing mode) or publish the app.
    **Testing mode expires Drive refresh tokens after 7 days** — affected
    users simply reconnect; publishing removes the expiry.
