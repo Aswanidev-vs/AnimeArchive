@@ -10,7 +10,17 @@
     tabindex="0"
     @keydown="onKey"
   >
+    <div v-if="ambientOn" class="viewer__ambient" aria-hidden="true">
+      <div
+        v-for="(palette, slot) in ambientLayers"
+        :key="slot"
+        class="ambient-layer"
+        :class="{ 'is-on': ambientActive === slot && palette !== null }"
+        :style="palette ? ambientCssVars(palette) : undefined"
+      />
+    </div>
     <div class="viewer__main">
+      <div class="viewer__scrim" :class="{ 'is-on': ambientShown }" aria-hidden="true" />
       <header v-if="!expanded" class="viewer__bar">
         <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
@@ -34,11 +44,15 @@
         </button>
         <img
           v-if="current.originalUrl && !imageFailed"
+          :key="imageCorsFallback ? 'cors-fallback' : 'cors'"
+          ref="imageEl"
           :src="current.originalUrl"
           :alt="current.title || 'Anime screenshot'"
           class="viewer__img"
+          :crossorigin="imageCorsFallback ? undefined : 'anonymous'"
           :style="{ transform: `scale(${zoom})` }"
-          @error="imageFailed = true"
+          @load="onImageLoad"
+          @error="onImageError"
         />
         <div v-else class="viewer__empty">
           <Images :size="40" aria-hidden="true" />
@@ -89,6 +103,16 @@
             @click="toggleFav"
           >
             <Heart :size="16" :fill="current.favourite ? 'currentColor' : 'none'" />
+          </button>
+          <button
+            class="tool"
+            type="button"
+            :aria-pressed="ambientOn"
+            aria-label="Ambient glow"
+            title="Ambient glow"
+            @click="toggleAmbient"
+          >
+            <Sparkles :size="16" />
           </button>
           <button
             ref="fullscreenTrigger"
@@ -349,6 +373,7 @@ import {
   Images,
   Trash2,
   Pencil,
+  Sparkles,
 } from '@lucide/vue'
 import AppModal from '~/components/ui/AppModal.vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
@@ -363,6 +388,15 @@ import {
 } from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
 import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
+import {
+  ambientCssVars,
+  cacheAmbient,
+  extractAmbientPalette,
+  getCachedAmbient,
+  isAmbientCorsBlocked,
+  markAmbientCorsBlocked,
+  type AmbientPalette,
+} from '~/utils/ambient'
 import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 import { useAuth } from '~/composables/useAuth'
@@ -384,7 +418,131 @@ if (index.value < 0) index.value = 0
 
 const zoom = ref(1)
 const imageFailed = ref(false)
+const imageEl = ref<HTMLImageElement | null>(null)
+const imageCorsFallback = ref(false)
 const root = ref<HTMLElement | null>(null)
+
+const AMBIENT_STORAGE_KEY = 'aa-ambient'
+const readAmbientPreference = () => {
+  if (!import.meta.client) return true
+  try {
+    return localStorage.getItem(AMBIENT_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+const ambientOn = ref(readAmbientPreference())
+const ambientLayers = ref<[AmbientPalette | null, AmbientPalette | null]>([null, null])
+const ambientActive = ref(0)
+let ambientSlot = 0
+let ambientAppliedKey = ''
+
+const ambientShown = computed(() => {
+  const active = ambientActive.value
+  return ambientOn.value && active >= 0 && ambientLayers.value[active] !== null
+})
+
+const ambientKeyFor = (item: Screenshot | null | undefined) => item?.id ?? ''
+
+const applyAmbient = (item: Screenshot, palette: AmbientPalette) => {
+  const key = ambientKeyFor(item)
+  if (key === ambientAppliedKey && ambientLayers.value[ambientActive.value]) return
+  ambientAppliedKey = key
+  if (!ambientLayers.value[0] && !ambientLayers.value[1]) {
+    ambientLayers.value = [palette, null]
+    ambientActive.value = 0
+    ambientSlot = 0
+    return
+  }
+  ambientSlot = ambientSlot === 0 ? 1 : 0
+  const next: [AmbientPalette | null, AmbientPalette | null] = [
+    ambientLayers.value[0],
+    ambientLayers.value[1],
+  ]
+  next[ambientSlot] = palette
+  ambientLayers.value = next
+  ambientActive.value = ambientSlot
+}
+
+const clearAmbient = () => {
+  ambientAppliedKey = ''
+  // Deactivate the active layer rather than wiping palette styles: opacity
+  // fades out with the old colours intact instead of snapping to the default.
+  ambientActive.value = -1
+}
+
+const requestAmbient = () => {
+  const item = current.value
+  if (!item || !ambientOn.value) return
+  const key = ambientKeyFor(item)
+  if (key === ambientAppliedKey) return
+  const cached = getCachedAmbient(key)
+  if (cached !== undefined) {
+    if (cached) applyAmbient(item, cached)
+    else clearAmbient()
+    return
+  }
+  if (imageCorsFallback.value) {
+    markAmbientCorsBlocked(key)
+    cacheAmbient(key, null)
+    clearAmbient()
+    return
+  }
+  const image = imageEl.value
+  if (!image || !image.complete || !image.naturalWidth) return
+  const palette = extractAmbientPalette(image)
+  if (ambientKeyFor(current.value) !== key) return
+  cacheAmbient(key, palette)
+  if (palette) applyAmbient(item, palette)
+  else clearAmbient()
+}
+
+const onImageLoad = () => {
+  imageFailed.value = false
+  if (imageCorsFallback.value) {
+    // The non-CORS retry succeeded; remember it so revisiting this cut skips
+    // the failing CORS request and does not extract from a tainted canvas.
+    const key = ambientKeyFor(current.value)
+    markAmbientCorsBlocked(key)
+    cacheAmbient(key, null)
+  }
+  if (ambientOn.value) requestAmbient()
+}
+
+// CORS is requested so the ambient palette can read pixels from the canvas.
+// If a host does not allow it, retry once without CORS so the image itself
+// still renders (ambient simply stays off for that image).
+const onImageError = () => {
+  if (!imageCorsFallback.value) {
+    imageCorsFallback.value = true
+    return
+  }
+  imageFailed.value = true
+  clearAmbient()
+}
+
+const toggleAmbient = () => {
+  ambientOn.value = !ambientOn.value
+  try {
+    localStorage.setItem(AMBIENT_STORAGE_KEY, ambientOn.value ? '1' : '0')
+  } catch {
+    /* storage unavailable: keep the in-memory toggle */
+  }
+  if (!ambientOn.value) return
+  const item = current.value
+  if (!item?.originalUrl) {
+    clearAmbient()
+    return
+  }
+  const cached = getCachedAmbient(ambientKeyFor(item))
+  if (cached) applyAmbient(item, cached)
+  else if (cached === null) clearAmbient()
+  else {
+    clearAmbient()
+    requestAmbient()
+  }
+}
+
 const queryClient = useQueryClient()
 const { seriesName, seriesAlt, find, anime: animeIndex } = useAnimeIndex()
 
@@ -766,7 +924,21 @@ watch(
   current,
   (item) => {
     imageFailed.value = false
+    imageCorsFallback.value = Boolean(
+      item?.originalUrl && isAmbientCorsBlocked(ambientKeyFor(item)),
+    )
     if (!item) return
+    if (!item.originalUrl) {
+      clearAmbient()
+    } else if (ambientOn.value) {
+      const key = ambientKeyFor(item)
+      if (key !== ambientAppliedKey) {
+        const cached = getCachedAmbient(key)
+        if (cached) applyAmbient(item, cached)
+        else if (cached === null) clearAmbient()
+        // Not cached yet: keep the previous glow until the new image loads.
+      }
+    }
     for (const offset of [-1, 1]) {
       const neighbor = visibleItems.value[index.value + offset]
       if (!neighbor?.originalUrl) continue
@@ -799,16 +971,72 @@ onUnmounted(() => {
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
   background: var(--booth);
 }
+.viewer__ambient {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.ambient-layer {
+  --ambient-primary: var(--booth-rgb);
+  --ambient-secondary: var(--booth-rgb);
+  --ambient-edge: var(--booth-rgb);
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity 520ms var(--ease);
+  background:
+    radial-gradient(70% 80% at 24% 28%, rgb(var(--ambient-primary) / 0.62), transparent 72%),
+    radial-gradient(65% 75% at 78% 72%, rgb(var(--ambient-secondary) / 0.5), transparent 72%),
+    radial-gradient(95% 105% at 50% 50%, rgb(var(--ambient-edge) / 0.5), transparent 80%),
+    linear-gradient(155deg, rgb(var(--ambient-edge) / 0.55), var(--booth) 62%);
+}
+.ambient-layer.is-on {
+  opacity: 1;
+}
 .viewer__main {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 56px minmax(0, 1fr) 52px;
   min-width: 0;
   min-height: 0;
 }
+/* Scrim lives inside main, not the whole viewer: in the <=1023px stacked
+   layout the panel sits below main, so the toolbar stays at main's bottom
+   edge and its dark band must end there too. */
+.viewer__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 520ms var(--ease);
+  background:
+    linear-gradient(
+      to bottom,
+      rgba(7, 9, 15, 0.78) 0,
+      rgba(7, 9, 15, 0.78) 56px,
+      rgba(7, 9, 15, 0.25) 110px,
+      rgba(7, 9, 15, 0) 170px,
+      rgba(7, 9, 15, 0) calc(100% - 170px),
+      rgba(7, 9, 15, 0.25) calc(100% - 110px),
+      rgba(7, 9, 15, 0.78) calc(100% - 52px),
+      rgba(7, 9, 15, 0.78) 100%
+    ),
+    radial-gradient(120% 100% at 50% 50%, transparent 50%, rgba(7, 9, 15, 0.55) 100%);
+}
+.viewer__scrim.is-on {
+  opacity: 1;
+}
 .viewer__bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -864,6 +1092,7 @@ onUnmounted(() => {
 }
 .viewer__stage {
   position: relative;
+  z-index: 1;
   display: grid;
   /* Definite tracks: with an auto row the image's max-height:100% resolved
      against a content-sized area and the picture overflowed the stage. */
@@ -953,6 +1182,8 @@ onUnmounted(() => {
   color: var(--gate-text);
 }
 .viewer__toolbar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1010,6 +1241,8 @@ onUnmounted(() => {
 
 /* The index card */
 .panel {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   gap: 12px;
