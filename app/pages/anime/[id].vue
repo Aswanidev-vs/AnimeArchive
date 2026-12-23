@@ -51,7 +51,6 @@
             <ListVideo :size="15" aria-hidden="true" />
             <span>Episodes</span>
             <span class="episodes-capsule__count">{{ episodes.length }}</span>
-            <ChevronDown :size="14" aria-hidden="true" class="episodes-capsule__chevron" />
           </button>
         </h2>
         <h2 v-else class="section-title">Episodes</h2>
@@ -435,7 +434,6 @@ import { useQueryClient } from '@tanstack/vue-query'
 import {
   ArrowLeft,
   Check,
-  ChevronDown,
   Heart,
   Images,
   ListVideo,
@@ -1175,14 +1173,6 @@ const confirmEpisodeDelete = async () => {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.episodes-capsule__chevron {
-  flex-shrink: 0;
-  color: var(--text-muted);
-  transition: transform var(--dur-2) var(--ease);
-}
-.episodes-capsule.is-open .episodes-capsule__chevron {
-  transform: rotate(180deg);
-}
 .ep-active {
   display: flex;
   flex-direction: column;
@@ -1458,7 +1448,7 @@ const confirmEpisodeDelete = async () => {
   min-height: 36px;
   padding: 0 4px;
   border: 1px solid var(--line);
-  border-radius: var(--r-2);
+  border-radius: var(--r-1);
   background: var(--surface);
   color: var(--text-2);
   font-family: var(--font-mono);
