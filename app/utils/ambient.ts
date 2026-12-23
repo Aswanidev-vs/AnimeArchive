@@ -18,6 +18,15 @@ export interface AmbientPalette {
 const SAMPLE_SIZE = 16
 const CACHE_LIMIT = 80
 const paletteCache = new Map<string, AmbientPalette | null>()
+const corsBlockedKeys = new Set<string>()
+
+export function isAmbientCorsBlocked(key: string): boolean {
+  return corsBlockedKeys.has(key)
+}
+
+export function markAmbientCorsBlocked(key: string): void {
+  corsBlockedKeys.add(key)
+}
 
 export function getCachedAmbient(key: string): AmbientPalette | null | undefined {
   if (!paletteCache.has(key)) return undefined
@@ -40,6 +49,7 @@ export function cacheAmbient(key: string, palette: AmbientPalette | null): void 
 
 export function clearAmbientCache(): void {
   paletteCache.clear()
+  corsBlockedKeys.clear()
 }
 
 const luma = (r: number, g: number, b: number) =>
@@ -124,8 +134,6 @@ export function paletteFromPixels(
   const buckets = new Map<string, Bucket>()
   let edgeCount = 0
   const edgeSum: [number, number, number] = [0, 0, 0]
-  let fallbackEdgeCount = 0
-  const fallbackEdgeSum: [number, number, number] = [0, 0, 0]
 
   for (const pixel of source) {
     const key = `${pixel.r >> 4},${pixel.g >> 4},${pixel.b >> 4}`
@@ -150,16 +158,6 @@ export function paletteFromPixels(
       edgeSum[2] += pixel.b
     }
   }
-  if (!edgeCount) {
-    for (const pixel of allOpaque) {
-      if (!pixel.edge) continue
-      fallbackEdgeCount += 1
-      fallbackEdgeSum[0] += pixel.r
-      fallbackEdgeSum[1] += pixel.g
-      fallbackEdgeSum[2] += pixel.b
-    }
-  }
-
   const entries = [...buckets.values()]
     .map((bucket) => {
       const avg = roundedAverage([bucket.sumR, bucket.sumG, bucket.sumB], bucket.count)
@@ -189,11 +187,9 @@ export function paletteFromPixels(
       Math.min(255, Math.round(primary[2] * 0.7 + 90)),
     ]
   }
-  const edge = edgeCount
-    ? roundedAverage(edgeSum, edgeCount)
-    : fallbackEdgeCount
-      ? roundedAverage(fallbackEdgeSum, fallbackEdgeCount)
-      : primary
+  // If the balanced sample has no border pixels, keep the filtered primary
+  // rather than letting an ignored near-black/near-white border drive glow.
+  const edge = edgeCount ? roundedAverage(edgeSum, edgeCount) : primary
   return { primary, secondary, edge }
 }
 

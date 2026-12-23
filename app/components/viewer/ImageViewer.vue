@@ -18,9 +18,9 @@
         :class="{ 'is-on': ambientActive === slot && palette !== null }"
         :style="palette ? ambientCssVars(palette) : undefined"
       />
-      <div class="ambient-scrim" />
     </div>
     <div class="viewer__main">
+      <div class="viewer__scrim" :class="{ 'is-on': ambientShown }" aria-hidden="true" />
       <header v-if="!expanded" class="viewer__bar">
         <span class="viewer__code">{{ cutNo(current.id) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
@@ -393,6 +393,8 @@ import {
   cacheAmbient,
   extractAmbientPalette,
   getCachedAmbient,
+  isAmbientCorsBlocked,
+  markAmbientCorsBlocked,
   type AmbientPalette,
 } from '~/utils/ambient'
 import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
@@ -435,6 +437,11 @@ const ambientActive = ref(0)
 let ambientSlot = 0
 let ambientAppliedKey = ''
 
+const ambientShown = computed(() => {
+  const active = ambientActive.value
+  return ambientOn.value && active >= 0 && ambientLayers.value[active] !== null
+})
+
 const ambientKeyFor = (item: Screenshot | null | undefined) => item?.id ?? ''
 
 const applyAmbient = (item: Screenshot, palette: AmbientPalette) => {
@@ -459,9 +466,9 @@ const applyAmbient = (item: Screenshot, palette: AmbientPalette) => {
 
 const clearAmbient = () => {
   ambientAppliedKey = ''
-  ambientSlot = 0
-  ambientActive.value = 0
-  ambientLayers.value = [null, null]
+  // Deactivate the active layer rather than wiping palette styles: opacity
+  // fades out with the old colours intact instead of snapping to the default.
+  ambientActive.value = -1
 }
 
 const requestAmbient = () => {
@@ -476,6 +483,8 @@ const requestAmbient = () => {
     return
   }
   if (imageCorsFallback.value) {
+    markAmbientCorsBlocked(key)
+    cacheAmbient(key, null)
     clearAmbient()
     return
   }
@@ -490,6 +499,13 @@ const requestAmbient = () => {
 
 const onImageLoad = () => {
   imageFailed.value = false
+  if (imageCorsFallback.value) {
+    // The non-CORS retry succeeded; remember it so revisiting this cut skips
+    // the failing CORS request and does not extract from a tainted canvas.
+    const key = ambientKeyFor(current.value)
+    markAmbientCorsBlocked(key)
+    cacheAmbient(key, null)
+  }
   if (ambientOn.value) requestAmbient()
 }
 
@@ -908,7 +924,9 @@ watch(
   current,
   (item) => {
     imageFailed.value = false
-    imageCorsFallback.value = false
+    imageCorsFallback.value = Boolean(
+      item?.originalUrl && isAmbientCorsBlocked(ambientKeyFor(item)),
+    )
     if (!item) return
     if (!item.originalUrl) {
       clearAmbient()
@@ -964,9 +982,9 @@ onUnmounted(() => {
   pointer-events: none;
 }
 .ambient-layer {
-  --ambient-primary: 11 13 20;
-  --ambient-secondary: 11 13 20;
-  --ambient-edge: 11 13 20;
+  --ambient-primary: var(--booth-rgb);
+  --ambient-secondary: var(--booth-rgb);
+  --ambient-edge: var(--booth-rgb);
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -980,11 +998,25 @@ onUnmounted(() => {
 .ambient-layer.is-on {
   opacity: 1;
 }
-/* Darkens the top/bottom bands under the bar/toolbar and vignettes the edges
-   so overlaid booth text keeps AA contrast over any ambient colour. */
-.ambient-scrim {
+.viewer__main {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 56px minmax(0, 1fr) 52px;
+  min-width: 0;
+  min-height: 0;
+}
+/* Scrim lives inside main, not the whole viewer: in the <=1023px stacked
+   layout the panel sits below main, so the toolbar stays at main's bottom
+   edge and its dark band must end there too. */
+.viewer__scrim {
   position: absolute;
   inset: 0;
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 520ms var(--ease);
   background:
     linear-gradient(
       to bottom,
@@ -999,16 +1031,12 @@ onUnmounted(() => {
     ),
     radial-gradient(120% 100% at 50% 50%, transparent 50%, rgba(7, 9, 15, 0.55) 100%);
 }
-.viewer__main {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 56px minmax(0, 1fr) 52px;
-  min-width: 0;
-  min-height: 0;
+.viewer__scrim.is-on {
+  opacity: 1;
 }
 .viewer__bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -1064,6 +1092,7 @@ onUnmounted(() => {
 }
 .viewer__stage {
   position: relative;
+  z-index: 1;
   display: grid;
   /* Definite tracks: with an auto row the image's max-height:100% resolved
      against a content-sized area and the picture overflowed the stage. */
@@ -1153,6 +1182,8 @@ onUnmounted(() => {
   color: var(--gate-text);
 }
 .viewer__toolbar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 12px;

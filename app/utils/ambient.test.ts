@@ -5,6 +5,8 @@ import {
   cacheAmbient,
   clearAmbientCache,
   getCachedAmbient,
+  isAmbientCorsBlocked,
+  markAmbientCorsBlocked,
   paletteFromPixels,
 } from './ambient'
 
@@ -79,6 +81,21 @@ describe('paletteFromPixels', () => {
     expect(result!.edge[1]).toBeGreaterThan(result!.edge[2])
   })
 
+  it('falls back to the filtered primary when the border is near-black', () => {
+    const data: number[] = []
+    for (let y = 0; y < 16; y += 1) {
+      for (let x = 0; x < 16; x += 1) {
+        const border = x === 0 || y === 0 || x === 15 || y === 15
+        data.push(...(border ? [5, 5, 8, 255] : [200, 60, 40, 255]))
+      }
+    }
+    const result = paletteFromPixels(data, 16, 16)
+    expect(result).not.toBeNull()
+    expect(result!.primary[0]).toBeGreaterThan(180)
+    expect(result!.edge[0]).toBeGreaterThan(180)
+    expect(result!.edge[0]).toBeGreaterThan(result!.edge[2])
+  })
+
   it('falls back to all opaque pixels when every pixel is near-black', () => {
     const result = palette([[[3, 3, 5, 255], 64]])
     expect(result).not.toBeNull()
@@ -110,5 +127,13 @@ describe('ambient palette cache', () => {
     for (let i = 0; i < 85; i += 1) cacheAmbient(`cut-${i}`, null)
     expect(getCachedAmbient('cut-0')).toBeUndefined()
     expect(getCachedAmbient('cut-84')).toBeNull()
+  })
+
+  it('remembers CORS-blocked cuts until the cache is cleared', () => {
+    expect(isAmbientCorsBlocked('cut-x')).toBe(false)
+    markAmbientCorsBlocked('cut-x')
+    expect(isAmbientCorsBlocked('cut-x')).toBe(true)
+    clearAmbientCache()
+    expect(isAmbientCorsBlocked('cut-x')).toBe(false)
   })
 })

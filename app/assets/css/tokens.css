@@ -44,6 +44,7 @@
 
   /* Viewer stays a dark screening room, even in light theme */
   --booth: #0b0d14;
+  --booth-rgb: 11 13 20;
   --booth-text: #f4f6fb;
   --booth-muted: #aab3c8;
   --booth-line: rgba(244, 246, 251, 0.14);
@@ -121,6 +122,7 @@
   --gate-line: rgba(246, 248, 255, 0.25);
 
   --booth: #0b0d14;
+  --booth-rgb: 11 13 20;
   --booth-text: #f4f6fb;
   --booth-muted: #aab3c8;
   --booth-line: rgba(244, 246, 251, 0.14);
