@@ -36,26 +36,79 @@
       </div>
     </div>
 
-    <div class="section-head">
-      <h2 v-if="episodes.length" class="section-title episodes-heading">
-        <button
-          type="button"
-          class="episodes-capsule"
-          aria-haspopup="dialog"
-          @click="openEpisodeBrowser"
-        >
-          <ListVideo :size="15" aria-hidden="true" />
-          <span>Episodes</span>
-          <span class="episodes-capsule__count">{{ episodes.length }}</span>
-          <span v-if="activeEpisodeItem" class="episodes-capsule__active">
+    <div class="section-head episodes-head">
+      <div class="episodes-head__lead">
+        <h2 v-if="episodes.length" class="section-title episodes-heading">
+          <button
+            ref="episodesButton"
+            type="button"
+            class="episodes-capsule"
+            :class="{ 'is-open': episodesOpen }"
+            :aria-expanded="episodesOpen"
+            aria-controls="episode-panel"
+            @click="toggleEpisodesPanel"
+          >
+            <ListVideo :size="15" aria-hidden="true" />
+            <span>Episodes</span>
+            <span class="episodes-capsule__count">{{ episodes.length }}</span>
+            <ChevronDown :size="14" aria-hidden="true" class="episodes-capsule__chevron" />
+          </button>
+        </h2>
+        <h2 v-else class="section-title">Episodes</h2>
+
+        <div v-if="activeEpisodeItem" class="ep-active">
+          <p class="ep-active__code">
             <span class="mono">S{{ String(activeEpisodeItem.season ?? 1).padStart(2, '0') }} ·
-            E{{ String(activeEpisodeItem.number).padStart(2, '0') }}</span>
-            <span v-if="activeEpisodeItem.title" class="episodes-capsule__title"> — {{ activeEpisodeItem.title }}</span>
-          </span>
-          <ChevronDown :size="14" aria-hidden="true" class="episodes-capsule__chevron" />
-        </button>
-      </h2>
-      <h2 v-else class="section-title">Episodes</h2>
+              E{{ String(activeEpisodeItem.number).padStart(2, '0') }}</span>
+            <span class="ep-active__cuts">{{ activeEpisodeItem.screenshotCount }} {{ activeEpisodeItem.screenshotCount === 1 ? 'cut' : 'cuts' }}</span>
+          </p>
+          <div v-if="!editingEpisodeTitle" class="ep-active__row">
+            <h3 class="ep-active__title" :class="{ 'is-untitled': !activeEpisodeItem.title }">
+              {{ activeEpisodeItem.title || 'Untitled episode' }}
+            </h3>
+            <button
+              v-if="isSignedIn"
+              type="button"
+              class="ep-active__icon"
+              aria-label="Edit episode title"
+              @click="startEpisodeTitleEdit"
+            >
+              <Pencil :size="14" aria-hidden="true" />
+            </button>
+          </div>
+          <form v-else class="ep-active__form" @submit.prevent="saveEpisodeTitle">
+            <input
+              ref="episodeTitleInput"
+              v-model="episodeTitleDraft"
+              class="field ep-active__input"
+              type="text"
+              maxlength="255"
+              placeholder="Episode title"
+              aria-label="Episode title"
+              :disabled="episodeTitleSaving"
+              @keydown.esc.prevent="cancelEpisodeTitleEdit"
+            />
+            <button
+              type="submit"
+              class="ep-active__icon ep-active__icon--save"
+              :disabled="episodeTitleSaving"
+              aria-label="Save episode title"
+            >
+              <Check :size="14" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="ep-active__icon"
+              :disabled="episodeTitleSaving"
+              aria-label="Cancel episode title edit"
+              @click="cancelEpisodeTitleEdit"
+            >
+              <X :size="14" aria-hidden="true" />
+            </button>
+          </form>
+          <p v-if="episodeTitleError" class="form-error" role="alert">{{ episodeTitleError }}</p>
+        </div>
+      </div>
       <div v-if="isSignedIn" class="section-tools">
         <button type="button" class="btn btn--sm btn--ghost" @click="openEpisodeCreate">
           <Plus :size="14" />
@@ -68,48 +121,172 @@
       No episodes yet — add a reel by hand, or upload a cut with an episode number.
     </p>
 
-    <div class="section-head">
-      <h2 class="section-title">Cuts in this series</h2>
-      <div class="section-tools">
-        <span class="code">{{ filteredShots.length }} shown</span>
-        <ExplorerToolbar
-          v-model:sort-field="sortField"
-          v-model:sort-dir="sortDir"
-          v-model:group-by="groupBy"
-          :sort-options="SORT_FIELDS"
-          :group-options="GROUP_FIELDS"
-        />
-      </div>
-    </div>
+    <div class="detail__workspace" :class="{ 'is-episodes-open': episodesOpen }">
+      <div class="detail__workspace-main">
+        <div class="section-head">
+          <h2 class="section-title">Cuts in this series</h2>
+          <div class="section-tools">
+            <span class="code">{{ filteredShots.length }} shown</span>
+            <ExplorerToolbar
+              v-model:sort-field="sortField"
+              v-model:sort-dir="sortDir"
+              v-model:group-by="groupBy"
+              :sort-options="SORT_FIELDS"
+              :group-options="GROUP_FIELDS"
+            />
+          </div>
+        </div>
 
-    <GalleryGrid
-      v-if="loading || groupBy === 'none' || !filteredShots.length"
-      :items="filteredShots"
-      :loading="loading"
-      mode="masonry"
-      :selected="emptySelection"
-      :selectable="false"
-      :editable="isSignedIn"
-      @open="openViewer"
-      @toggle-favourite="handleFav"
-    />
-    <div v-else class="cut-groups">
-      <section v-for="group in groupedShots" :key="`${groupBy}:${group.key}`" class="cut-group">
-        <header class="cut-group__head">
-          <h3 class="cut-group__title">{{ group.key }}</h3>
-          <span class="code">{{ group.items.length }}</span>
-        </header>
         <GalleryGrid
-          :items="group.items"
+          v-if="loading || groupBy === 'none' || !filteredShots.length"
+          :items="filteredShots"
+          :loading="loading"
           mode="masonry"
           :selected="emptySelection"
           :selectable="false"
           :editable="isSignedIn"
+          :max-columns="episodesOpen ? 3 : undefined"
           @open="openViewer"
           @toggle-favourite="handleFav"
         />
-      </section>
+        <div v-else class="cut-groups">
+          <section v-for="group in groupedShots" :key="`${groupBy}:${group.key}`" class="cut-group">
+            <header class="cut-group__head">
+              <h3 class="cut-group__title">{{ group.key }}</h3>
+              <span class="code">{{ group.items.length }}</span>
+            </header>
+            <GalleryGrid
+              :items="group.items"
+              mode="masonry"
+              :selected="emptySelection"
+              :selectable="false"
+              :editable="isSignedIn"
+              :max-columns="episodesOpen ? 3 : undefined"
+              @open="openViewer"
+              @toggle-favourite="handleFav"
+            />
+          </section>
+        </div>
+      </div>
+
+      <Transition name="ep-panel">
+        <aside
+          v-if="episodesOpen"
+          id="episode-panel"
+          ref="episodesPanel"
+          class="ep-panel"
+          :role="overlayEpisodes ? 'dialog' : undefined"
+          :aria-modal="overlayEpisodes ? 'true' : undefined"
+          aria-label="Episodes"
+          @keydown.esc.stop="closeEpisodesPanel"
+        >
+          <div class="ep-panel__inner">
+            <header class="ep-panel__head">
+              <div class="ep-panel__heading">
+                <p class="page-kicker">Reel index</p>
+                <h2 class="ep-panel__title">Episodes</h2>
+              </div>
+              <div class="ep-panel__head-tools">
+                <span class="ep-panel__count">{{ episodes.length }}</span>
+                <button
+                  ref="episodesCloseBtn"
+                  type="button"
+                  class="ep-panel__close"
+                  aria-label="Close episodes"
+                  @click="closeEpisodesPanel"
+                >
+                  <X :size="16" aria-hidden="true" />
+                </button>
+              </div>
+            </header>
+
+            <label class="ep-panel__search">
+              <span class="sr-only">Search episodes</span>
+              <span class="ep-panel__search-box">
+                <Search :size="14" class="ep-panel__search-icon" aria-hidden="true" />
+                <input
+                  v-model="episodeQuery"
+                  class="field"
+                  type="search"
+                  placeholder="Search number or title"
+                />
+              </span>
+            </label>
+
+            <div class="ep-panel__list">
+              <button
+                type="button"
+                class="ep-all"
+                :class="{ 'is-active': activeEpisode === null }"
+                :aria-current="activeEpisode === null ? 'true' : undefined"
+                @click="selectEpisode(null)"
+              >
+                <span class="ep-all__label">
+                  <ListVideo :size="14" aria-hidden="true" />
+                  All cuts
+                </span>
+                <span class="ep-all__count">{{ shots.length }}</span>
+              </button>
+
+              <p v-if="!filteredEpisodes.length" role="status" class="ep-panel__empty">
+                No episodes match “{{ episodeQuery }}”.
+              </p>
+              <template v-else>
+                <section
+                  v-for="group in episodeSeasonGroups"
+                  :key="group.season"
+                  class="ep-season"
+                >
+                  <h3 v-if="showSeasonHeadings" class="ep-season__title">Season {{ group.season }}</h3>
+                  <div class="ep-grid">
+                    <button
+                      v-for="e in group.episodes"
+                      :key="e.id"
+                      type="button"
+                      class="ep-num"
+                      :class="{ 'is-active': activeEpisode === e.id }"
+                      :aria-current="activeEpisode === e.id ? 'true' : undefined"
+                      :aria-label="episodeLabel(e)"
+                      :title="episodeLabel(e)"
+                      @click="selectEpisode(e.id)"
+                    >
+                      {{ e.number }}
+                    </button>
+                  </div>
+                </section>
+              </template>
+            </div>
+
+            <footer v-if="isSignedIn && activeEpisodeItem" class="ep-panel__foot">
+              <button
+                type="button"
+                class="btn btn--sm btn--ghost"
+                @click="openEpisodeEdit(activeEpisodeItem)"
+              >
+                <SlidersHorizontal :size="13" aria-hidden="true" />
+                Details
+              </button>
+              <button
+                type="button"
+                class="btn btn--sm btn--ghost btn--danger"
+                @click="askEpisodeDelete(activeEpisodeItem)"
+              >
+                <Trash2 :size="13" aria-hidden="true" />
+                Delete
+              </button>
+            </footer>
+          </div>
+        </aside>
+      </Transition>
     </div>
+
+    <Transition name="ep-fade">
+      <div
+        v-if="episodesOpen && overlayEpisodes"
+        class="ep-backdrop"
+        @click="closeEpisodesPanel"
+      />
+    </Transition>
     <ImageViewer
       v-if="viewerOpen"
       :items="filteredShots"
@@ -160,107 +337,6 @@
         >
           {{ seriesSaving ? 'Saving…' : 'Save' }}
         </button>
-      </template>
-    </AppModal>
-
-    <AppModal
-      :open="showEpisodeBrowser"
-      :kicker="`${episodes.length} ${episodes.length === 1 ? 'episode' : 'episodes'}`"
-      title="Episodes"
-      @close="closeEpisodeBrowser"
-    >
-      <div class="ep-browser">
-        <div class="ep-browser__toolbar">
-          <label class="ep-browser__search">
-            <span class="sr-only">Search episodes</span>
-            <input
-              v-model="episodeQuery"
-              class="field"
-              type="search"
-              placeholder="Search number or title"
-              @input="episodePage = 1"
-            />
-          </label>
-          <button
-            v-if="activeEpisode"
-            type="button"
-            class="btn btn--sm btn--ghost"
-            @click="selectEpisode(null)"
-          >
-            <ListVideo :size="14" aria-hidden="true" />
-            All cuts
-          </button>
-        </div>
-
-        <p v-if="!filteredEpisodes.length" role="status" class="ep-browser__empty">
-          No episodes match “{{ episodeQuery }}”.
-        </p>
-        <div v-else class="ep-browser__grid">
-          <div
-            v-for="e in pagedEpisodes"
-            :key="e.id"
-            class="ep-tile"
-            :class="{ 'is-active': activeEpisode === e.id }"
-          >
-            <button
-              type="button"
-              class="ep-tile__select"
-              :aria-current="activeEpisode === e.id ? 'true' : undefined"
-              @click="selectEpisode(e.id)"
-            >
-              <span class="ep-tile__code">
-                S{{ String(e.season ?? 1).padStart(2, '0') }} ·
-                E{{ String(e.number).padStart(2, '0') }}
-                <Check v-if="activeEpisode === e.id" :size="12" aria-hidden="true" />
-              </span>
-              <span class="ep-tile__title">{{ e.title || 'Untitled episode' }}</span>
-              <span class="ep-tile__count">
-                {{ e.screenshotCount }} {{ e.screenshotCount === 1 ? 'cut' : 'cuts' }}
-              </span>
-            </button>
-            <div v-if="isSignedIn" class="ep-tile__actions">
-              <button
-                type="button"
-                class="ep-tile__icon"
-                :aria-label="`Edit episode ${e.number}`"
-                @click="openEpisodeEdit(e)"
-              >
-                <Pencil :size="13" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                class="ep-tile__icon ep-tile__icon--danger"
-                :aria-label="`Delete episode ${e.number}`"
-                @click="askEpisodeDelete(e)"
-              >
-                <Trash2 :size="13" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <template #actions>
-        <span class="ep-browser__range" aria-live="polite">{{ episodeRange }}</span>
-        <div v-if="episodePageCount > 1" class="ep-browser__pager">
-          <button
-            type="button"
-            class="btn btn--sm btn--ghost"
-            :disabled="currentEpisodePage <= 1"
-            @click="episodePage = Math.max(1, currentEpisodePage - 1)"
-          >
-            Previous
-          </button>
-          <span class="ep-browser__page">{{ currentEpisodePage }} / {{ episodePageCount }}</span>
-          <button
-            type="button"
-            class="btn btn--sm btn--ghost"
-            :disabled="currentEpisodePage >= episodePageCount"
-            @click="episodePage = Math.min(episodePageCount, currentEpisodePage + 1)"
-          >
-            Next
-          </button>
-        </div>
       </template>
     </AppModal>
 
@@ -352,7 +428,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
 import {
@@ -365,7 +441,10 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
@@ -625,10 +704,15 @@ const deleteSeries = async () => {
 }
 
 // --- Episode management ---
-const EPISODE_PAGE_SIZE = 12
-const showEpisodeBrowser = ref(false)
+const EPISODES_OVERLAY_QUERY = '(max-width: 1279px)'
+const episodesOpen = ref(false)
+const episodesButton = ref<HTMLButtonElement | null>(null)
+const episodesPanel = ref<HTMLElement | null>(null)
+const episodesCloseBtn = ref<HTMLButtonElement | null>(null)
+const overlayEpisodes = ref(false)
+let episodesMedia: MediaQueryList | null = null
+
 const episodeQuery = ref('')
-const episodePage = ref(1)
 const filteredEpisodes = computed(() => {
   const query = episodeQuery.value.trim().toLowerCase()
   if (!query) return episodes.value
@@ -649,37 +733,143 @@ const filteredEpisodes = computed(() => {
       .includes(query),
   )
 })
-const episodePageCount = computed(() =>
-  Math.max(1, Math.ceil(filteredEpisodes.value.length / EPISODE_PAGE_SIZE)),
-)
-const currentEpisodePage = computed(() =>
-  Math.min(episodePage.value, episodePageCount.value),
-)
-const pagedEpisodes = computed(() => {
-  const start = (currentEpisodePage.value - 1) * EPISODE_PAGE_SIZE
-  return filteredEpisodes.value.slice(start, start + EPISODE_PAGE_SIZE)
+type EpisodeSeasonGroup = { season: number; episodes: Episode[] }
+const episodeSeasonGroups = computed<EpisodeSeasonGroup[]>(() => {
+  const groups: EpisodeSeasonGroup[] = []
+  for (const episode of filteredEpisodes.value) {
+    const season = episode.season ?? 1
+    const group = groups[groups.length - 1]
+    if (group && group.season === season) group.episodes.push(episode)
+    else groups.push({ season, episodes: [episode] })
+  }
+  return groups
 })
-const episodeRange = computed(() => {
-  const total = filteredEpisodes.value.length
-  if (!total) return '0 episodes'
-  const start = (currentEpisodePage.value - 1) * EPISODE_PAGE_SIZE + 1
-  const end = Math.min(currentEpisodePage.value * EPISODE_PAGE_SIZE, total)
-  return `${start}–${end} of ${total} ${total === 1 ? 'episode' : 'episodes'}`
-})
-const openEpisodeBrowser = () => {
+const showSeasonHeadings = computed(() => episodeSeasonGroups.value.length > 1)
+const episodeLabel = (episode: Episode) => {
+  const label = `Season ${episode.season ?? 1}, Episode ${episode.number}`
+  return episode.title ? `${label} — ${episode.title}` : label
+}
+
+const editingEpisodeTitle = ref(false)
+const episodeTitleDraft = ref('')
+const episodeTitleSaving = ref(false)
+const episodeTitleError = ref('')
+const episodeTitleInput = ref<HTMLInputElement | null>(null)
+const startEpisodeTitleEdit = async () => {
+  if (!isSignedIn.value || !activeEpisodeItem.value) return
+  episodeTitleDraft.value = activeEpisodeItem.value.title ?? ''
+  episodeTitleError.value = ''
+  editingEpisodeTitle.value = true
+  await nextTick()
+  episodeTitleInput.value?.focus()
+  episodeTitleInput.value?.select()
+}
+const cancelEpisodeTitleEdit = () => {
+  if (episodeTitleSaving.value) return
+  editingEpisodeTitle.value = false
+  episodeTitleError.value = ''
+}
+const saveEpisodeTitle = async () => {
+  const episode = activeEpisodeItem.value
+  if (!isSignedIn.value || !episode || episodeTitleSaving.value) return
+  const title = episodeTitleDraft.value.trim()
+  if (title === (episode.title ?? '')) {
+    editingEpisodeTitle.value = false
+    episodeTitleError.value = ''
+    return
+  }
+  episodeTitleSaving.value = true
+  episodeTitleError.value = ''
+  try {
+    const updated = await api.updateEpisode(episode.id, { title })
+    if (!updated) {
+      episodeTitleError.value = 'This episode is no longer available.'
+      return
+    }
+    editingEpisodeTitle.value = false
+    await invalidateAnimeData(queryClient)
+  } catch (error) {
+    episodeTitleError.value = errorMessage(error, 'Could not save the episode title.')
+  } finally {
+    episodeTitleSaving.value = false
+  }
+}
+
+const toggleEpisodesPanel = () => {
+  if (episodesOpen.value) {
+    closeEpisodesPanel()
+    return
+  }
   if (!episodes.value.length) return
   episodeQuery.value = ''
-  const activeIndex = episodes.value.findIndex((episode) => episode.id === activeEpisode.value)
-  episodePage.value = activeIndex >= 0 ? Math.floor(activeIndex / EPISODE_PAGE_SIZE) + 1 : 1
-  showEpisodeBrowser.value = true
+  episodesOpen.value = true
 }
-const closeEpisodeBrowser = () => {
-  showEpisodeBrowser.value = false
+const closeEpisodesPanel = () => {
+  episodesOpen.value = false
 }
 const selectEpisode = (id: string | null) => {
+  if (id !== activeEpisode.value && !episodeTitleSaving.value) {
+    editingEpisodeTitle.value = false
+    episodeTitleError.value = ''
+  }
   activeEpisode.value = id
-  showEpisodeBrowser.value = false
+  if (overlayEpisodes.value) closeEpisodesPanel()
 }
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const onEpisodesKeydown = (event: KeyboardEvent) => {
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    closeEpisodesPanel()
+    return
+  }
+  if (event.key !== 'Tab' || !episodesPanel.value?.contains(document.activeElement)) return
+  const nodes = episodesPanel.value.querySelectorAll<HTMLElement>(FOCUSABLE)
+  if (!nodes.length) return
+  const first = nodes[0]!
+  const last = nodes[nodes.length - 1]!
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault()
+    last.focus()
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault()
+    first.focus()
+  }
+}
+const syncOverlayEpisodes = (event?: MediaQueryListEvent) => {
+  overlayEpisodes.value = event ? event.matches : Boolean(episodesMedia?.matches)
+}
+onMounted(() => {
+  if (!import.meta.client) return
+  episodesMedia = window.matchMedia(EPISODES_OVERLAY_QUERY)
+  syncOverlayEpisodes()
+  episodesMedia.addEventListener('change', syncOverlayEpisodes)
+})
+onBeforeUnmount(() => {
+  if (!import.meta.client) return
+  episodesMedia?.removeEventListener('change', syncOverlayEpisodes)
+  window.removeEventListener('keydown', onEpisodesKeydown)
+})
+watch([episodesOpen, overlayEpisodes], async ([open, overlay], [wasOpen]) => {
+  if (!import.meta.client) return
+  window.removeEventListener('keydown', onEpisodesKeydown)
+  if (!open) {
+    if (wasOpen) episodesButton.value?.focus()
+    return
+  }
+  if (overlay) {
+    window.addEventListener('keydown', onEpisodesKeydown)
+    await nextTick()
+    episodesCloseBtn.value?.focus()
+  }
+})
+watch(activeEpisode, () => {
+  if (!episodeTitleSaving.value) {
+    editingEpisodeTitle.value = false
+    episodeTitleError.value = ''
+  }
+})
 
 const showEpisodeForm = ref(false)
 const episodeEditingId = ref<string | null>(null)
@@ -717,7 +907,7 @@ const openEpisodeCreate = () => {
 }
 const openEpisodeEdit = (episode: Episode) => {
   if (!isSignedIn.value) return
-  showEpisodeBrowser.value = false
+  episodesOpen.value = false
   episodeEditingId.value = episode.id
   epSeason.value = String(episode.season ?? 1)
   epNumber.value = String(episode.number)
@@ -761,7 +951,7 @@ const saveEpisode = async () => {
 }
 const askEpisodeDelete = (episode: Episode) => {
   if (!isSignedIn.value) return
-  showEpisodeBrowser.value = false
+  episodesOpen.value = false
   episodeDeleteTarget.value = episode
 }
 const confirmEpisodeDelete = async () => {
@@ -925,6 +1115,17 @@ const confirmEpisodeDelete = async () => {
     justify-content: flex-start;
   }
 }
+.episodes-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.episodes-head__lead {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
 .episodes-heading {
   margin: 0;
   min-width: 0;
@@ -949,7 +1150,8 @@ const confirmEpisodeDelete = async () => {
     background-color var(--dur-1) var(--ease),
     border-color var(--dur-1) var(--ease);
 }
-.episodes-capsule:hover {
+.episodes-capsule:hover,
+.episodes-capsule.is-open {
   background: var(--elevated);
   border-color: var(--line-strong);
 }
@@ -967,22 +1169,400 @@ const confirmEpisodeDelete = async () => {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.episodes-capsule__active {
+.episodes-capsule__chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform var(--dur-2) var(--ease);
+}
+.episodes-capsule.is-open .episodes-capsule__chevron {
+  transform: rotate(180deg);
+}
+.ep-active {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
+}
+.ep-active__code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
-.episodes-capsule__title {
+.ep-active__cuts {
   font-family: var(--font-sans);
-}
-.episodes-capsule__chevron {
-  flex-shrink: 0;
+  font-size: 11px;
   color: var(--text-muted);
+}
+.ep-active__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.ep-active__title {
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 17px;
+  line-height: 23px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.ep-active__title.is-untitled {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.ep-active__icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.ep-active__icon:hover {
+  background: var(--elevated);
+  border-color: var(--line);
+  color: var(--text);
+}
+.ep-active__icon:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ep-active__icon--save {
+  color: var(--accent);
+}
+.ep-active__form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+  max-width: 520px;
+  min-width: 0;
+}
+.ep-active__input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 36px;
+  font-size: 13px;
+}
+.detail__workspace {
+  display: flex;
+  align-items: flex-start;
+  gap: 0;
+  transition: gap var(--dur-3) var(--ease);
+}
+.detail__workspace.is-episodes-open {
+  gap: 20px;
+}
+.detail__workspace-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ep-panel {
+  flex: 0 0 292px;
+  width: 292px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ep-panel__inner {
+  display: flex;
+  flex-direction: column;
+  width: 292px;
+  max-height: calc(100dvh - 108px);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--elevated);
+}
+.ep-panel__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  padding: 16px 14px 10px;
+}
+.ep-panel__heading {
+  min-width: 0;
+}
+.ep-panel__title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.ep-panel__head-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ep-panel__count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--raised);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ep-panel__close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.ep-panel__close:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+.ep-panel__search {
+  display: block;
+  flex-shrink: 0;
+  padding: 0 14px 12px;
+}
+.ep-panel__search-box {
+  position: relative;
+  display: block;
+}
+.ep-panel__search-icon {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+.ep-panel__search .field {
+  width: 100%;
+  height: 36px;
+  padding-left: 32px;
+  font-size: 12px;
+}
+.ep-panel__list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 14px 12px;
+}
+.ep-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-3);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.ep-all:hover {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.ep-all.is-active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.ep-all__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ep-all__count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-all.is-active .ep-all__count {
+  color: var(--accent);
+}
+.ep-panel__empty {
+  padding: 14px 2px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-muted);
+}
+.ep-season {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ep-season__title {
+  font-family: var(--font-display);
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.ep-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 6px;
+}
+.ep-num {
+  display: grid;
+  place-items: center;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.ep-num:hover {
+  background: var(--raised);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.ep-num.is-active {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.ep-panel__foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--line);
+}
+.ep-panel-enter-active,
+.ep-panel-leave-active {
+  transition:
+    width var(--dur-3) var(--ease),
+    flex-basis var(--dur-3) var(--ease),
+    opacity var(--dur-2) var(--ease);
+}
+.ep-panel-enter-from,
+.ep-panel-leave-to {
+  width: 0;
+  flex-basis: 0;
+  opacity: 0;
+}
+.ep-backdrop {
+  display: none;
+}
+.ep-fade-enter-active,
+.ep-fade-leave-active {
+  transition: opacity var(--dur-2) var(--ease);
+}
+.ep-fade-enter-from,
+.ep-fade-leave-to {
+  opacity: 0;
+}
+@media (min-width: 1280px) {
+  .ep-panel {
+    position: sticky;
+    top: 84px;
+    align-self: flex-start;
+  }
+}
+@media (max-width: 1279px) {
+  .detail__workspace,
+  .detail__workspace.is-episodes-open {
+    display: block;
+    gap: 0;
+  }
+  .ep-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-drawer);
+    display: block;
+    background: var(--scrim);
+  }
+  .ep-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: calc(var(--z-drawer) + 1);
+    flex: none;
+    width: min(360px, 90vw);
+    overflow: visible;
+  }
+  .ep-panel__inner {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) 0;
+  }
+  .ep-panel-enter-active,
+  .ep-panel-leave-active {
+    transition: transform var(--dur-3) var(--ease);
+  }
+  .ep-panel-enter-from,
+  .ep-panel-leave-to {
+    width: min(360px, 90vw);
+    flex-basis: auto;
+    opacity: 1;
+    transform: translateX(100%);
+  }
 }
 @media (hover: none) {
   .episodes-capsule {
@@ -991,169 +1571,25 @@ const confirmEpisodeDelete = async () => {
   .back-link {
     min-height: 44px;
   }
-}
-.ep-browser {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.ep-browser__toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.ep-browser__search {
-  flex: 1 1 180px;
-  min-width: 0;
-}
-.ep-browser__search .field {
-  width: 100%;
-  height: 36px;
-  font-size: 12px;
-}
-.ep-browser__empty {
-  padding: 18px 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-muted);
-}
-.ep-browser__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-  gap: 8px;
-}
-.ep-tile {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--r-3);
-  background: var(--elevated);
-  transition:
-    border-color var(--dur-1) var(--ease),
-    background-color var(--dur-1) var(--ease);
-}
-.ep-tile:hover {
-  border-color: var(--line-strong);
-}
-.ep-tile.is-active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.ep-tile__select {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  flex: 1;
-  gap: 3px;
-  width: 100%;
-  min-width: 0;
-  padding: 9px 10px 6px;
-  border: 0;
-  border-radius: inherit;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.ep-tile__select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.ep-tile__code {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ep-tile.is-active .ep-tile__code {
-  color: var(--accent);
-}
-.ep-tile__title {
-  max-width: 100%;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  color: var(--text);
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.ep-tile__count {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ep-tile__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 2px;
-  padding: 0 6px 6px;
-}
-.ep-tile__icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: var(--r-2);
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.ep-tile__icon:hover {
-  background: var(--raised);
-  color: var(--text);
-}
-.ep-tile__icon--danger:hover {
-  color: var(--danger);
-}
-.ep-browser__range {
-  margin-right: auto;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-.ep-browser__pager {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 8px;
-}
-.ep-browser__page {
-  padding: 0 4px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-@media (hover: none) {
-  .ep-tile__icon {
+  .ep-active__icon,
+  .ep-panel__close {
     width: 44px;
     height: 44px;
   }
-  .ep-browser__search .field {
+  .ep-active__input {
     height: 44px;
   }
-}
-/* Phone footer: range gets its own line, Prev/page/Next share one equal row
-   instead of wrapping raggedly under AppModal's generic full-width rule. */
-@media (max-width: 479px) {
-  .ep-browser__range {
-    flex: 1 1 100%;
-    margin-right: 0;
+  .ep-panel__search .field {
+    height: 44px;
   }
-  .ep-browser__pager {
-    flex: 1 1 100%;
+  .ep-all {
+    min-height: 44px;
+  }
+  .ep-num {
+    min-height: 44px;
+  }
+  .ep-grid {
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
   }
 }
 .missing,
