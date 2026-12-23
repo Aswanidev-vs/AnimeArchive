@@ -943,6 +943,10 @@ watch(
       const neighbor = visibleItems.value[index.value + offset]
       if (!neighbor?.originalUrl) continue
       const preload = new Image()
+      // Match the viewer's CORS mode: the API answers with Vary: origin, so a
+      // no-cors preload would cache a different variant and the viewer would
+      // download the neighbour again instead of switching instantly.
+      preload.crossOrigin = 'anonymous'
       preload.src = neighbor.originalUrl
     }
   },
