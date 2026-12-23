@@ -436,6 +436,7 @@ html:has(body.is-locked),
 html:has(.modal),
 html:has(.search),
 html:has(.drawer-backdrop),
+html:has(.ep-backdrop),
 html:has(.viewer) {
   overflow: hidden;
 }
@@ -445,6 +446,7 @@ html:has(.viewer) {
 .search,
 .modal,
 .drawer-backdrop,
+.ep-backdrop,
 .viewer {
   width: 100vw;
 }

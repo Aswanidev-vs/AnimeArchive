@@ -73,6 +73,7 @@ const props = withDefaults(
     editable?: boolean
     emptyTitle?: string
     emptyDescription?: string
+    maxColumns?: number
   }>(),
   {
     loading: false,
@@ -107,7 +108,9 @@ const COLS_3_FROM = 600
 const COLS_4_FROM = 1000
 const measure = () => {
   const width = root.value?.clientWidth || window.innerWidth
-  columnCount.value = width < COLS_3_FROM ? 2 : width < COLS_4_FROM ? 3 : 4
+  const natural = width < COLS_3_FROM ? 2 : width < COLS_4_FROM ? 3 : 4
+  const cap = props.maxColumns && props.maxColumns > 0 ? props.maxColumns : 4
+  columnCount.value = Math.max(1, Math.min(natural, cap))
   // Gutters follow the plate size too, so a two-column row does not sit tight.
   gaps.value = width < 420 ? { row: 16, col: 12 } : { row: 20, col: 16 }
 }
@@ -128,6 +131,7 @@ watch(root, (el) => {
   observer.observe(el)
 })
 onBeforeUnmount(() => observer?.disconnect())
+watch(() => props.maxColumns, measure)
 
 // Greedy shortest-column placement keeps columns even and preserves card ratios.
 const columns = computed(() => {
