@@ -83,4 +83,4 @@ Light theme: soft lavender paper — bg #e9ecf5, surface #ffffff, ink #171b28, a
 
 - Seeded picsum images stand in for real screenshots until real frames are uploaded; framing is built for any image file
 - Two members (Haruki, Miyu) with no login — the API is open and management is the Django admin
-- Scripts are bun-first (npm works); the Django `backend/` is the API the surface talks to
+- Scripts, tests, Docker and CI use Bun only; the Django `backend/` is the API the surface talks to

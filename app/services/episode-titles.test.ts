@@ -1,5 +1,6 @@
+/// <reference types="bun" />
 import { ref } from 'vue'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { resetAniListCachesForTests } from './anilist'
 import {
   findStreamingEpisodeTitle,
@@ -28,8 +29,10 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+const originalFetch = globalThis.fetch
+
 function installFetchStub() {
-  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+  const fetchMock = mock(async (input: unknown, init?: RequestInit) => {
     const url = String(input)
     if (url.includes('api.jikan.moe')) {
       if (jikanFail) return jsonResponse({ status: 429 }, 429)
@@ -55,7 +58,7 @@ function installFetchStub() {
     }
     return jsonResponse({}, 404)
   })
-  vi.stubGlobal('fetch', fetchMock)
+  globalThis.fetch = fetchMock as unknown as typeof fetch
   return fetchMock
 }
 
@@ -91,7 +94,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  vi.unstubAllGlobals()
+  globalThis.fetch = originalFetch
 })
 
 describe('parseStreamingEpisodeTitle', () => {

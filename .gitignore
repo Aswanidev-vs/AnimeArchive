@@ -8,6 +8,8 @@ dist
 
 # Dependencies
 node_modules
+# Bun owns the frontend lockfile; ignore other package-manager lockfiles.
+package-lock.json
 
 # Logs
 logs

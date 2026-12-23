@@ -36,7 +36,7 @@ Two things live in this file and they must not be confused:
 | Language | TypeScript 6, `typescript.strict: true` |
 | Styling | CSS custom properties + scoped CSS; Tailwind pipeline present via `@nuxtjs/tailwindcss` but the UI is hand-written CSS |
 | Icons | `@lucide/vue`, one set, 16px inline / 20px mobile nav |
-| Package manager | bun (`bun.lock`); `package-lock.json` is stale/untracked |
+| Package manager | Bun 1.5.0 (`packageManager` pinned), `bun.lock`; `bun test` runs the test suite |
 | Data | HTTP via `app/services/api/http.ts` (ofetch) + `client.ts`; server/public base split via `NUXT_API_BASE` / `NUXT_PUBLIC_API_BASE` |
 | Backend | Django 6.1.4 + DRF 3.18 on Python 3.12, managed with uv (`backend/pyproject.toml`), with Pillow, dj-database-url + psycopg, django-cors-headers, gunicorn |
 | Storage (phase 1) | Local disk under `MEDIA_ROOT` behind `ImageLocation` rows; Pillow derives thumbnails, dimensions and sha256 on upload |
@@ -325,7 +325,7 @@ backend/
   pyproject.toml              Django 6.1.4 + DRF, Pillow, dj-database-url/psycopg, gunicorn
   uv.lock
 Dockerfile.backend            migrate + seed + gunicorn
-Dockerfile.frontend           node build of the Nuxt app
+Dockerfile.frontend           Bun build + runtime (`oven/bun:1.5.0-alpine`) of the Nuxt app
 docker-compose.yml            api + web services (see Build & deploy)
 public/                       logo.png, favicon.ico/png, robots.txt
 ```
@@ -392,17 +392,18 @@ no endpoint is invented that is not already a method here.
 
 ## Build & deploy
 
-- `bun run dev` / `build` / `generate` / `preview` / `typecheck`.
+- `bun run dev` / `build` / `generate` / `preview` / `typecheck` / `test`.
 - Type checking: `bun run typecheck` exists and runs `vue-tsc --noEmit -p
   .nuxt/tsconfig.json` (so `nuxt prepare` must have run, i.e. after install).
-- SSR output: `.output/`, run with `bun .output/server/index.mjs` or any Node
-  host. `generate` produces a static build.
+- SSR output: `.output/`, run with `bun .output/server/index.mjs`. `generate`
+  produces a static build.
 - Backend: in `backend/`, `uv sync`; `uv run python manage.py migrate`;
   `uv run python manage.py seed_archive` (idempotent demo seed; opt out with
   `ANIMEARCHIVE_SEED_DEMO=false`); `uv run python manage.py runserver`. The
   database is SQLite locally and Neon via `DATABASE_URL` when set.
 - Docker: `docker compose up --build` runs `Dockerfile.backend`
-  (migrate + seed + gunicorn on :8000) and `Dockerfile.frontend` (Nuxt build
+  (migrate + seed + gunicorn on :8000) and `Dockerfile.frontend` (Bun
+  `bun install --frozen-lockfile` + Nuxt build, then `bun .output/server/index.mjs`
   on :3000), with `NUXT_API_BASE=http://api:8000/api` for SSR and
   `NUXT_PUBLIC_API_BASE` for the browser. The old broken root `Dockerfile`
   (built the empty root project, ran nonexistent `main.py`) was deleted, along
@@ -447,6 +448,7 @@ no endpoint is invented that is not already a method here.
   resolve their episode against the series' own reels (`client.ts:65-70`), and
   `AppModal` + `SearchCommand` trap Tab and hand focus back to the opener
   (`0bd080f`, `c87995f`).
-- No test suite, no CI configuration, no versioned releases. This matters more
-  now: checksum verification and restore are exactly the kind of behaviour that
-  cannot be trusted without tests.
+- Test coverage is limited to `bun test` (`app/services/episode-titles.test.ts`);
+  there is no end-to-end suite and there are no versioned releases. This matters
+  more now: checksum verification and restore are exactly the kind of behaviour
+  that cannot be trusted without broader tests.

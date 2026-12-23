@@ -90,11 +90,11 @@ the decisions themselves predate it.
 ## 2026-12-12 — bun as the package manager and runner
 
 - **Decision:** `bun install` / `bun run <script>`; `bun.lock` is the lockfile.
-- **Alternatives:** npm (`package-lock.json` still present but untracked),
-  pnpm, yarn.
+- **Alternatives:** npm, pnpm, yarn.
 - **Why:** faster installs and script startup for a small front-end project.
-- **Consequence:** any contributor on npm/pnpm must not re-commit
-  `package-lock.json`; `README.md` must stay bun-first.
+- **Consequence:** any contributor on another package manager must not
+  re-commit `package-lock.json`; `package-lock.json` is ignored and
+  `README.md` stays Bun-first.
 
 ## 2026-12-12 — Dependency `overrides` for security bumps
 
@@ -427,3 +427,23 @@ the decisions themselves predate it.
   privatise). Front-end controls are hidden, not just disabled, and the API
   re-checks every permission. `API_REQUIRE_AUTH=true` still closes reads if a
   fully private deployment is wanted.
+
+## 2026-12-23 — Full Bun toolchain migration (issue #104)
+
+- **Decision:** Bun 1.5.0 is the single JavaScript/TypeScript package manager,
+  script runner, test runner and build/runtime tool: `package.json` pins
+  `packageManager: "bun@1.5.0"`, `bun.lock` is the only tracked lockfile,
+  `bun test` replaces Vitest (`app/services/episode-titles.test.ts` imports
+  `bun:test`; `vitest.config.ts` and the `vitest` dependency are gone),
+  `Dockerfile.frontend` uses `oven/bun:1.5.0-alpine` for build and runtime,
+  and `.github/workflows/deploy-web.yml` installs/generates with
+  `oven-sh/setup-bun@v2`, caches `~/.bun/install/cache`, and runs
+  `bun install --frozen-lockfile`.
+- **Alternatives:** keep Vitest under Bun, keep npm/Node in Docker/CI, or add a
+  second lockfile/toolchain for deployment.
+- **Why:** one toolchain avoids `bun.lock` / `package-lock.json` drift and
+  removes the split between local `bun run` usage and npm/Node CI/Docker
+  builds.
+- **Consequence:** `package-lock.json` is removed and gitignored; Docker copies
+  `package.json`, `bun.lock` and `patches/` before `bun install` so the
+  `patchedDependencies` patch applies; the Django API stays Python + `uv`.

@@ -192,7 +192,7 @@ flowchart LR
         APIF{"backend/** changed?"}
         WebF{"frontend paths changed?"}
         DeployAPI["Deploy API<br/>wasmer app deploy --build-remote<br/>backend/app.yaml"]
-        DeployWeb["Deploy Web<br/>npm ci + nuxt generate<br/>wasmer app deploy --bump"]
+        DeployWeb["Deploy Web<br/>bun install + nuxt generate<br/>wasmer app deploy --bump"]
         Warm["Keep-warm ping<br/>schedule */5 * * * *<br/>GET /api/anime/"]
     end
     subgraph Wasmer["Wasmer Edge"]
@@ -222,7 +222,7 @@ flowchart LR
 
 ## Local development
 
-Front end (bun; npm works too; Docker uses `package-lock.json`):
+Front end (Bun 1.5 is the single package manager, script and test runner for local dev, Docker and CI):
 
 ```bash
 bun install
