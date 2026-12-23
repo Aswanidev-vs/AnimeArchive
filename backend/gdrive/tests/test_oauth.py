@@ -608,6 +608,42 @@ class LoopbackOAuthHostTests(GDriveTestCase):
         self.assertFalse(OAuthState.objects.exists())
 
     @override_settings(
+        GOOGLE_REDIRECT_URI='',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_login_rejects_empty_redirect_uri_falling_back_to_localhost(self):
+        # services falls back to the localhost default when the setting is
+        # empty, so the guard must assume that same redirect host.
+        response = self.client.get(LOGIN_URL, HTTP_HOST='127.0.0.1:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn('GOOGLE_REDIRECT_URI uses localhost', message)
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_suggests_corrected_schemeless_redirect_uri(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn(
+            'GOOGLE_REDIRECT_URI=localhost:8000/api/auth/google/callback/',
+            message,
+        )
+        self.assertNotIn('GOOGLE_REDIRECT_URI=127.0.0.1:8000', message)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:99999/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_rejects_invalid_redirect_port_without_crashing(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
         GOOGLE_REDIRECT_URI='http://localhost:8000/api/auth/google/callback/',
         FRONTEND_URL='http://localhost:3000',
     )
@@ -659,6 +695,16 @@ class LoopbackOAuthCheckTests(GDriveTestCase):
         FRONTEND_URL='http://127.0.0.1:3000',
     )
     def test_warns_when_frontend_url_mixes_loopback_hostnames(self):
+        warnings = self._loopback_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('GOOGLE_REDIRECT_URI uses localhost', warnings[0].msg)
+        self.assertIn('FRONTEND_URL uses 127.0.0.1', warnings[0].msg)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_warns_when_empty_redirect_uri_falls_back_to_localhost(self):
         warnings = self._loopback_warnings()
         self.assertEqual(len(warnings), 1)
         self.assertIn('GOOGLE_REDIRECT_URI uses localhost', warnings[0].msg)

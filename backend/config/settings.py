@@ -235,9 +235,11 @@ GOOGLE_CLIENT_ID = os.environ.get('GOOGLE_CLIENT_ID', '')
 GOOGLE_CLIENT_SECRET = os.environ.get('GOOGLE_CLIENT_SECRET', '')
 # Local default uses `localhost` to match the dev SPA and FRONTEND_URL: browsers
 # treat localhost and 127.0.0.1 as separate sites, so mixing them drops the
-# signed OAuth nonce cookie before the callback (gdrive.W001 guards this).
-GOOGLE_REDIRECT_URI = os.environ.get(
-    'GOOGLE_REDIRECT_URI', 'http://localhost:8000/api/auth/google/callback/'
+# signed OAuth nonce cookie before the callback (gdrive.W001 guards this). An
+# empty/whitespace value falls back to the default, matching gdrive.services.
+GOOGLE_REDIRECT_URI = (
+    os.environ.get('GOOGLE_REDIRECT_URI', '').strip()
+    or 'http://localhost:8000/api/auth/google/callback/'
 )
 # Fernet key(s) for encrypting OAuth tokens at rest; comma-separate to rotate.
 GOOGLE_TOKEN_ENCRYPTION_KEY = os.environ.get('GOOGLE_TOKEN_ENCRYPTION_KEY', '')
