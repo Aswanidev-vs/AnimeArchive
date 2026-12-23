@@ -16,7 +16,8 @@ on:
       - "tailwind.config.ts"
       - "tsconfig.json"
       - "package.json"
-      - "package-lock.json"
+      - "bun.lock"
+      - "patches/**"
       - "Staticfile"
       - "wasmer.toml"
       - "app.yaml"
@@ -46,10 +47,17 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-node@v4
+      - uses: oven-sh/setup-bun@v2
         with:
-          node-version: 22
-          cache: npm
+          bun-version: "1.5.0"
+
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
       - name: Install Wasmer CLI
         run: |
@@ -62,8 +70,8 @@ jobs:
 
       - name: Install and generate static build
         run: |
-          npm ci
-          NUXT_PUBLIC_API_BASE=https://animearchive-api.wasmer.app/api npm run generate
+          bun install --frozen-lockfile
+          NUXT_PUBLIC_API_BASE=https://animearchive-api.wasmer.app/api bun run generate
 
       - name: Deploy Web
         run: wasmer app deploy --dir . --non-interactive --no-persist-id --bump

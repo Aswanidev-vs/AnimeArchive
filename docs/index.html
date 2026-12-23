@@ -355,7 +355,7 @@ curl -s "$ANIMEARCHIVE_API/screenshots/?favourite=true&amp;limit=5" \
                   <div class="tab-panel" id="tab-js" role="tabpanel" aria-labelledby="tab-js-btn" hidden>
                     <div class="snippet snippet--flush" data-snippet>
                       <div class="snippet__bar">
-                        <span class="snippet__lang">javascript · node 18+</span>
+                        <span class="snippet__lang">javascript · Bun 1.5+</span>
                         <button class="copy-btn" type="button" aria-label="Copy JavaScript example">
                           <svg class="icon-copy" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 3v4.5A1.5 1.5 0 0 0 4.5 9H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
                           <svg class="icon-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -917,20 +917,18 @@ curl -s -X POST "$ANIMEARCHIVE_API/collections/16/add_image/" \
           <h3 class="subhead">JavaScript: upload or replace a collection cover</h3>
           <div class="snippet" data-snippet>
             <div class="snippet__bar">
-              <span class="snippet__lang">javascript · Node 18+ FormData</span>
+              <span class="snippet__lang">javascript · Bun 1.5+ FormData</span>
               <button class="copy-btn" type="button" aria-label="Copy JavaScript cover upload example">
                 <svg class="icon-copy" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="5.5" y="5.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 3v4.5A1.5 1.5 0 0 0 4.5 9H5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" /></svg>
                 <svg class="icon-check" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m3 8.5 3.2 3.2L13 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
                 <span class="copy-btn__label">Copy</span>
               </button>
             </div>
-            <pre tabindex="0"><code>import { readFile } from 'node:fs/promises'
-
-const api = process.env.ANIMEARCHIVE_API ?? 'http://localhost:8000/api'
+            <pre tabindex="0"><code>const api = process.env.ANIMEARCHIVE_API ?? 'http://localhost:8000/api'
 const token = process.env.ANIMEARCHIVE_TOKEN
 
 async function uploadCollectionCover(collectionId, filePath) {
-  const file = await readFile(filePath)
+  const file = await Bun.file(filePath).arrayBuffer()
   const form = new FormData()
   form.append('cover', new Blob([file], { type: 'image/jpeg' }), 'cover.jpg')
 

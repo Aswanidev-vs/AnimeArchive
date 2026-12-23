@@ -2,12 +2,13 @@
   "name": "AnimeArchive",
   "type": "module",
   "private": true,
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",
     "generate": "nuxt generate",
     "preview": "nuxt preview",
-    "test": "vitest run",
+    "test": "bun test",
     "typecheck": "vue-tsc --noEmit -p .nuxt/tsconfig.json",
     "postinstall": "nuxt prepare"
   },
@@ -20,8 +21,8 @@
     "vue-router": "^5.4.0"
   },
   "devDependencies": {
+    "@types/bun": "^1.5.0",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2",
     "vue-tsc": "^3.3.14"
   },
   "overrides": {
