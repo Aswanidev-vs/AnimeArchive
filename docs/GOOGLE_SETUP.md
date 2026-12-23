@@ -22,8 +22,11 @@ never returned by any API.
    - **Test users**: add both users' Google accounts while in Testing mode.
 4. **APIs & Services → Credentials → Create OAuth client ID → Web application**:
    - Authorized redirect URIs: your callback, exactly as configured, e.g.
-     `http://127.0.0.1:8000/api/auth/google/callback/`
-     (use the public API origin in production).
+     `http://localhost:8000/api/auth/google/callback/` locally
+     (use the public API origin in production; a client can hold several URIs,
+     so keep the production one too). The local URI must use the same loopback
+     hostname you open the app on — `localhost`, not `127.0.0.1`, when the SPA
+     runs at `http://localhost:3000`.
 5. Copy the client ID + secret into `.env` (see `backend/.env.example`).
 
 ## 2. Testing mode vs Production (read this)
@@ -46,14 +49,34 @@ it; local `manage.py` also loads it as a fallback):
 | Variable | Purpose |
 | --- | --- |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client from step 1.4 |
-| `GOOGLE_REDIRECT_URI` | Must match the Console redirect URI exactly |
+| `GOOGLE_REDIRECT_URI` | Must match the Console redirect URI exactly; locally `http://localhost:8000/api/auth/google/callback/` (same loopback hostname as `FRONTEND_URL`) |
 | `GOOGLE_TOKEN_ENCRYPTION_KEY` | Fernet key; comma-separate several to rotate. Generate: `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` |
 | `GOOGLE_OAUTH_SCOPES` | Defaults to the four scopes above |
 | `GOOGLE_OAUTH_ENVIRONMENT` | `testing` or `production` (documentation marker) |
 | `MAX_UPLOAD_SIZE_MB` | Upload ceiling (default 50) |
 | `CORS_ALLOW_CREDENTIALS` | `true` when the Nuxt frontend must carry the session cookie for OAuth |
-| `FRONTEND_URL` | Where the OAuth callback redirects the browser after consent (default `http://localhost:3000`) |
+| `FRONTEND_URL` | Where the OAuth callback redirects the browser after consent (default `http://localhost:3000`; keep its loopback hostname aligned with `GOOGLE_REDIRECT_URI`) |
 | `DATABASE_URL` | Neon connection string (existing) |
+
+### Local dev loopback hosts
+
+Browsers treat `localhost` and `127.0.0.1` as different sites, so the session
+cookie and the signed `aa_google_oauth_nonce` cookie set at login are only sent
+back to the same hostname. Pick one hostname and use it everywhere:
+
+- open the app at `http://localhost:3000`;
+- set `GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback/`
+  and `FRONTEND_URL=http://localhost:3000`;
+- register that exact redirect URI in the Google Cloud OAuth client.
+
+Mixing spellings makes the callback miss the nonce cookie and fail with
+`INVALID_OAUTH_STATE`. The login endpoint now rejects the mismatch up front
+with `400 GOOGLE_LOOPBACK_HOST_MISMATCH` (naming the corrected value), and
+Django's system check warns `gdrive.W001` when `GOOGLE_REDIRECT_URI` and
+`FRONTEND_URL` disagree. Also unset or override `NUXT_PUBLIC_API_BASE` for
+local dev if it is still exported for a deploy (e.g.
+`https://animearchive-api.wasmer.app/api`), otherwise the local SPA talks to
+and completes OAuth against production.
 
 Restart the API after changing env (`docker compose up -d api` or rebuild).
 
@@ -87,7 +110,8 @@ Restart the API after changing env (`docker compose up -d api` or rebuild).
 
 Errors are consistent JSON: `{"code": "...", "message": "..."}` —
 401 `GOOGLE_REAUTH_REQUIRED`, 507 `STORAGE_QUOTA_EXCEEDED`,
-400 `GOOGLE_NOT_CONNECTED` / `INVALID_FILE` / `INVALID_OAUTH_STATE`,
+400 `GOOGLE_NOT_CONNECTED` / `INVALID_FILE` / `INVALID_OAUTH_STATE` /
+`GOOGLE_LOOPBACK_HOST_MISMATCH`,
 415 `UNSUPPORTED_FILE_TYPE`, 413 `FILE_TOO_LARGE`,
 429 `GOOGLE_RATE_LIMITED`, 404 `FILE_NOT_FOUND`, 403 `PERMISSION_DENIED`.
 

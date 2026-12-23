@@ -3,6 +3,7 @@
 from unittest import mock
 
 from django.conf import settings
+from django.core.checks import run_checks
 from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -572,3 +573,160 @@ class OAuthEndpointTests(GDriveTestCase):
         self.assertEqual(miyu_conn.get_access_token(), 'ya29.miyu')
         self.assertEqual(miyu_conn.get_refresh_token(), 'rt-miyu')
         self.assertFalse(miyu_conn.reauth_required)
+
+
+class LoopbackOAuthHostTests(GDriveTestCase):
+    """Issue #90: local OAuth must use one loopback hostname end to end."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(user=self.haruki)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_rejects_redirect_uri_loopback_mismatch(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn(
+            'GOOGLE_REDIRECT_URI=http://localhost:8000/api/auth/google/callback/',
+            message,
+        )
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://localhost:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_login_rejects_frontend_url_loopback_mismatch(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn('FRONTEND_URL=http://localhost:3000', message)
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_login_rejects_empty_redirect_uri_falling_back_to_localhost(self):
+        # services falls back to the localhost default when the setting is
+        # empty, so the guard must assume that same redirect host.
+        response = self.client.get(LOGIN_URL, HTTP_HOST='127.0.0.1:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn('GOOGLE_REDIRECT_URI uses localhost', message)
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_suggests_corrected_schemeless_redirect_uri(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        message = response_payload(response)['message']
+        self.assertIn(
+            'GOOGLE_REDIRECT_URI=localhost:8000/api/auth/google/callback/',
+            message,
+        )
+        self.assertNotIn('GOOGLE_REDIRECT_URI=127.0.0.1:8000', message)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:99999/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_rejects_invalid_redirect_port_without_crashing(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assert_error_response(response, 400, 'GOOGLE_LOOPBACK_HOST_MISMATCH')
+        self.assertFalse(OAuthState.objects.exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://localhost:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_login_accepts_aligned_loopback_hosts(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='localhost:8000')
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        self.assertIn('authorization_url', response_payload(response))
+        self.assertTrue(OAuthState.objects.filter(user=self.haruki).exists())
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_login_accepts_aligned_127_hosts(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='127.0.0.1:8000')
+        self.assertEqual(response.status_code, 200, response_payload(response))
+        self.assertIn('authorization_url', response_payload(response))
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='https://animearchive-api.wasmer.app/api/auth/google/callback/',
+        FRONTEND_URL='https://animearchive-web.wasmer.app',
+    )
+    def test_public_hosts_are_not_affected(self):
+        response = self.client.get(LOGIN_URL, HTTP_HOST='testserver')
+        self.assertEqual(response.status_code, 200, response_payload(response))
+
+
+class LoopbackOAuthCheckTests(GDriveTestCase):
+    """Issue #90: startup check flags mixed loopback hostnames in settings."""
+
+    def _loopback_warnings(self):
+        return [
+            message for message in run_checks()
+            if getattr(message, 'id', '') == 'gdrive.W001'
+        ]
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_warns_when_redirect_uri_mixes_loopback_hostnames(self):
+        warnings = self._loopback_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('GOOGLE_REDIRECT_URI uses 127.0.0.1', warnings[0].msg)
+        self.assertIn('FRONTEND_URL uses localhost', warnings[0].msg)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://localhost:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_warns_when_frontend_url_mixes_loopback_hostnames(self):
+        warnings = self._loopback_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('GOOGLE_REDIRECT_URI uses localhost', warnings[0].msg)
+        self.assertIn('FRONTEND_URL uses 127.0.0.1', warnings[0].msg)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='',
+        FRONTEND_URL='http://127.0.0.1:3000',
+    )
+    def test_warns_when_empty_redirect_uri_falls_back_to_localhost(self):
+        warnings = self._loopback_warnings()
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('GOOGLE_REDIRECT_URI uses localhost', warnings[0].msg)
+        self.assertIn('FRONTEND_URL uses 127.0.0.1', warnings[0].msg)
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://localhost:8000/api/auth/google/callback/',
+        FRONTEND_URL='http://localhost:3000',
+    )
+    def test_aligned_loopback_hosts_do_not_warn(self):
+        self.assertEqual(self._loopback_warnings(), [])
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='https://animearchive-api.wasmer.app/api/auth/google/callback/',
+        FRONTEND_URL='https://animearchive-web.wasmer.app',
+    )
+    def test_public_hosts_do_not_warn(self):
+        self.assertEqual(self._loopback_warnings(), [])
+
+    @override_settings(
+        GOOGLE_REDIRECT_URI='http://127.0.0.1:8000/api/auth/google/callback/',
+        FRONTEND_URL='https://animearchive-web.wasmer.app',
+    )
+    def test_only_one_loopback_side_does_not_warn(self):
+        self.assertEqual(self._loopback_warnings(), [])

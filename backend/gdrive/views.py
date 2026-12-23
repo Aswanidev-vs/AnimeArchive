@@ -53,6 +53,7 @@ from gdrive.exceptions import (
     UnsupportedFileType,
     map_http_error,
 )
+from gdrive.hosts import loopback_host_mismatch
 from gdrive.models import Screenshot
 from gdrive.serializers import (
     GoogleStatusSerializer,
@@ -364,6 +365,17 @@ class GoogleLoginView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        mismatch = loopback_host_mismatch(
+            request.get_host(),
+            getattr(settings, 'GOOGLE_REDIRECT_URI', '') or '',
+            getattr(settings, 'FRONTEND_URL', '') or '',
+        )
+        if mismatch:
+            raise GoogleAPIError(
+                code='GOOGLE_LOOPBACK_HOST_MISMATCH',
+                http_status=400,
+                message=mismatch,
+            )
         try:
             url, _state, browser_nonce = services.authorization_url_for_user(request.user)
         except HttpError as exc:

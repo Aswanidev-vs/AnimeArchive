@@ -42,6 +42,7 @@ from .exceptions import (
     StorageQuotaExceeded,
     map_http_error,
 )
+from .hosts import DEFAULT_REDIRECT_URI, effective_redirect_uri
 from .models import (
     DriveStorageSnapshot,
     DriveSyncRecord,
@@ -55,7 +56,7 @@ from .models import (
 
 # Derived preview cache settings are read at runtime so tests/media moves apply.
 # (Defaults live in config.settings.)
-_DEFAULT_REDIRECT_URI = 'http://127.0.0.1:8000/api/auth/google/callback/'
+_DEFAULT_REDIRECT_URI = DEFAULT_REDIRECT_URI
 _DEFAULT_SCOPES = [
     'openid',
     'https://www.googleapis.com/auth/userinfo.email',
@@ -398,7 +399,9 @@ def google_client_config() -> dict:
             503,
             'Google sign-in is not configured on the server yet.',
         )
-    redirect_uri = _setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI
+    redirect_uri = effective_redirect_uri(
+        _setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI)
+    )
     return {
         'web': {
             'client_id': client_id,
@@ -414,12 +417,12 @@ def build_flow(redirect_uri=None, code_verifier=None) -> Flow:
     """Build an OAuth flow for the configured client and scopes."""
     config = google_client_config()
     scopes = _oauth_scopes()
-    effective_redirect_uri = (
-        redirect_uri
+    flow_redirect_uri = (
+        effective_redirect_uri(redirect_uri)
         if redirect_uri is not None
-        else (_setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI) or _DEFAULT_REDIRECT_URI)
+        else effective_redirect_uri(_setting('GOOGLE_REDIRECT_URI', _DEFAULT_REDIRECT_URI))
     )
-    flow_kwargs = {'redirect_uri': effective_redirect_uri}
+    flow_kwargs = {'redirect_uri': flow_redirect_uri}
     if code_verifier:
         # Pass the persisted verifier through the library's constructor so it
         # is restored as part of the OAuth session used by fetch_token().
