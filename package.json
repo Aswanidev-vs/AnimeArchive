@@ -13,7 +13,7 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
-    "@lucide/vue": "^1.70.0",
+    "@lucide/vue": "^1.94.0",
     "@nuxtjs/tailwindcss": "^6.14.0",
     "@tanstack/vue-query": "^5.108.7",
     "nuxt": "^4.6.4",
