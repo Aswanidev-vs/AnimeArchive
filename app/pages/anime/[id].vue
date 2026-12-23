@@ -145,7 +145,7 @@
           :selected="emptySelection"
           :selectable="false"
           :editable="isSignedIn"
-          :max-columns="episodesOpen ? 3 : undefined"
+          :max-columns="episodesOpen && !overlayEpisodes ? 3 : undefined"
           @open="openViewer"
           @toggle-favourite="handleFav"
         />
@@ -161,7 +161,7 @@
               :selected="emptySelection"
               :selectable="false"
               :editable="isSignedIn"
-              :max-columns="episodesOpen ? 3 : undefined"
+              :max-columns="episodesOpen && !overlayEpisodes ? 3 : undefined"
               @open="openViewer"
               @toggle-favourite="handleFav"
             />
@@ -205,6 +205,7 @@
               <span class="ep-panel__search-box">
                 <Search :size="14" class="ep-panel__search-icon" aria-hidden="true" />
                 <input
+                  ref="episodesSearchInput"
                   v-model="episodeQuery"
                   class="field"
                   type="search"
@@ -709,6 +710,7 @@ const episodesOpen = ref(false)
 const episodesButton = ref<HTMLButtonElement | null>(null)
 const episodesPanel = ref<HTMLElement | null>(null)
 const episodesCloseBtn = ref<HTMLButtonElement | null>(null)
+const episodesSearchInput = ref<HTMLInputElement | null>(null)
 const overlayEpisodes = ref(false)
 let episodesMedia: MediaQueryList | null = null
 
@@ -808,11 +810,12 @@ const closeEpisodesPanel = () => {
   episodesOpen.value = false
 }
 const selectEpisode = (id: string | null) => {
-  if (id !== activeEpisode.value && !episodeTitleSaving.value) {
+  if (id !== activeEpisode.value && episodeTitleSaving.value) return
+  if (id !== activeEpisode.value) {
     editingEpisodeTitle.value = false
     episodeTitleError.value = ''
+    activeEpisode.value = id
   }
-  activeEpisode.value = id
   if (overlayEpisodes.value) closeEpisodesPanel()
 }
 
@@ -862,6 +865,9 @@ watch([episodesOpen, overlayEpisodes], async ([open, overlay], [wasOpen]) => {
     window.addEventListener('keydown', onEpisodesKeydown)
     await nextTick()
     episodesCloseBtn.value?.focus()
+  } else {
+    await nextTick()
+    episodesSearchInput.value?.focus()
   }
 })
 watch(activeEpisode, () => {
@@ -1266,7 +1272,6 @@ const confirmEpisodeDelete = async () => {
   display: flex;
   align-items: flex-start;
   gap: 0;
-  transition: gap var(--dur-3) var(--ease);
 }
 .detail__workspace.is-episodes-open {
   gap: 20px;
@@ -1277,7 +1282,6 @@ const confirmEpisodeDelete = async () => {
 }
 .ep-panel {
   flex: 0 0 292px;
-  width: 292px;
   min-width: 0;
   overflow: hidden;
 }
@@ -1489,15 +1493,13 @@ const confirmEpisodeDelete = async () => {
 .ep-panel-enter-active,
 .ep-panel-leave-active {
   transition:
-    width var(--dur-3) var(--ease),
-    flex-basis var(--dur-3) var(--ease),
-    opacity var(--dur-2) var(--ease);
+    opacity var(--dur-2) var(--ease),
+    transform var(--dur-3) var(--ease);
 }
 .ep-panel-enter-from,
 .ep-panel-leave-to {
-  width: 0;
-  flex-basis: 0;
   opacity: 0;
+  transform: translateX(24px);
 }
 .ep-backdrop {
   display: none;
@@ -1558,8 +1560,6 @@ const confirmEpisodeDelete = async () => {
   }
   .ep-panel-enter-from,
   .ep-panel-leave-to {
-    width: min(360px, 90vw);
-    flex-basis: auto;
     opacity: 1;
     transform: translateX(100%);
   }
