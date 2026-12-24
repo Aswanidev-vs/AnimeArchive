@@ -13,9 +13,13 @@ const MODE_KEY = 'aa-theme'
 const CUSTOM_KEY = 'aa-theme-custom'
 const VALID_MODES: ThemeMode[] = ['dark', 'light', 'system', 'custom']
 const DEFAULT_CUSTOM: CustomTheme = { accent: '#5866e0', base: 'dark' }
-/* Surfaces the text-role accent must read on (mirrors tokens.css). */
-const SURFACE_LIGHT = '#ffffff'
-const SURFACE_DARK = '#10131b'
+/* Every surface the text-role accent renders on, per base (mirrors the
+   bg/surface/elevated/raised order in tokens.css). The accent must reach
+   the contrast target on all of them — raised is the binding one. */
+const SURFACES: Record<ResolvedTheme, string[]> = {
+  dark: ['#07080c', '#10131b', '#171b26', '#202636'],
+  light: ['#e9ecf5', '#ffffff', '#f3f5fb', '#e6eaf4'],
+}
 const INK_DARK = '#10131b'
 const INK_LIGHT = '#ffffff'
 
@@ -53,19 +57,30 @@ export function contrastRatio(a: string, b: string): number {
 
 /**
  * Blend ``hex`` toward white/black until it reaches ``target`` contrast on
- * ``backgroundHex`` — the text-role accent stays ≥4.5:1 on its surface no
- * matter what fill color the member picks for a custom theme.
+ * every background — the text-role accent stays ≥4.5:1 wherever it renders,
+ * no matter what fill color the member picks for a custom theme. The blend
+ * pole is whichever of white/black reads better worst-case, so mid-luminance
+ * backgrounds (where white alone cannot reach the target) blend to black.
  */
-export function adjustForContrast(hex: string, backgroundHex: string, target = 4.5): string {
+export function adjustForContrast(
+  hex: string,
+  backgroundHex: string | string[],
+  target = 4.5,
+): string {
   const rgb = hexToRgb(hex)
-  const background = hexToRgb(backgroundHex)
-  if (!rgb || !background) return hex
-  if (contrastRatio(hex, backgroundHex) >= target) return rgbToHex(rgb)
-  const goal: Rgb = relativeLuminance(background) < 0.5 ? [255, 255, 255] : [0, 0, 0]
+  const backgrounds = (Array.isArray(backgroundHex) ? backgroundHex : [backgroundHex])
+    .filter((value) => hexToRgb(value) !== null)
+  if (!rgb || backgrounds.length === 0) return hex
+  const passes = (candidate: string) =>
+    backgrounds.every((bg) => contrastRatio(candidate, bg) >= target)
+  if (passes(rgbToHex(rgb))) return rgbToHex(rgb)
+  const worstWhite = Math.min(...backgrounds.map((bg) => contrastRatio('#ffffff', bg)))
+  const worstBlack = Math.min(...backgrounds.map((bg) => contrastRatio('#000000', bg)))
+  const goal: Rgb = worstWhite >= worstBlack ? [255, 255, 255] : [0, 0, 0]
   for (let step = 1; step <= 20; step += 1) {
     const t = step / 20
     const blended = rgbToHex(rgb.map((v, i) => v + (goal[i]! - v) * t) as Rgb)
-    if (contrastRatio(blended, backgroundHex) >= target) return blended
+    if (passes(blended)) return blended
   }
   return rgbToHex(goal)
 }
@@ -81,10 +96,9 @@ export interface CustomThemeVars {
 export function deriveCustomVars(custom: CustomTheme): CustomThemeVars {
   const rgb = hexToRgb(custom.accent) ?? hexToRgb(DEFAULT_CUSTOM.accent)!
   const fill = rgbToHex(rgb)
-  const surface = custom.base === 'dark' ? SURFACE_DARK : SURFACE_LIGHT
   const accentSoftAlpha = custom.base === 'dark' ? 0.2 : 0.12
   return {
-    accent: adjustForContrast(fill, surface),
+    accent: adjustForContrast(fill, SURFACES[custom.base]),
     accentFill: fill,
     accentFillHover: rgbToHex(rgb.map((v) => Math.round(v * 0.88)) as Rgb),
     accentSoft: `rgba(${rgb.join(', ')}, ${accentSoftAlpha})`,

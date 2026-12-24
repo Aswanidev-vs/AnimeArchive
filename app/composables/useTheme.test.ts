@@ -54,6 +54,17 @@ describe('adjustForContrast', () => {
   it('leaves already-readable colors unchanged', () => {
     expect(adjustForContrast('#10131b', '#ffffff')).toBe('#10131b')
   })
+
+  it('reaches the target on a mid-luminance background by blending to black', () => {
+    const adjusted = adjustForContrast('#a0a0a0', '#808080')
+    expect(contrastRatio(adjusted, '#808080')).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('satisfies every background when given several', () => {
+    const adjusted = adjustForContrast('#5866e0', ['#10131b', '#202636'])
+    expect(contrastRatio(adjusted, '#10131b')).toBeGreaterThanOrEqual(4.5)
+    expect(contrastRatio(adjusted, '#202636')).toBeGreaterThanOrEqual(4.5)
+  })
 })
 
 describe('deriveCustomVars', () => {
@@ -63,18 +74,28 @@ describe('deriveCustomVars', () => {
     expect(vars.accentSoft).toBe('rgba(224, 138, 60, 0.2)')
     expect(vars.accentFillHover).not.toBe(vars.accentFill)
     expect(contrastRatio(vars.accent, '#10131b')).toBeGreaterThanOrEqual(4.5)
+    for (const bg of ['#07080c', '#171b26', '#202636']) {
+      expect(contrastRatio(vars.accent, bg)).toBeGreaterThanOrEqual(4.5)
+    }
     expect(vars.accentInk).toBe('#10131b')
   })
 
   it('derives a light-base set with a darker soft tint', () => {
     const vars = deriveCustomVars({ accent: '#e08a3c', base: 'light' })
     expect(vars.accentSoft).toBe('rgba(224, 138, 60, 0.12)')
-    expect(contrastRatio(vars.accent, '#ffffff')).toBeGreaterThanOrEqual(4.5)
+    for (const bg of ['#e9ecf5', '#ffffff', '#f3f5fb', '#e6eaf4']) {
+      expect(contrastRatio(vars.accent, bg)).toBeGreaterThanOrEqual(4.5)
+    }
   })
 
   it('picks white ink on the default indigo fill', () => {
     const vars = deriveCustomVars({ accent: '#5866e0', base: 'dark' })
     expect(vars.accentInk).toBe('#ffffff')
+  })
+
+  it('picks dark ink on a bright green fill', () => {
+    const vars = deriveCustomVars({ accent: '#00ff00', base: 'dark' })
+    expect(vars.accentInk).toBe('#10131b')
   })
 })
 

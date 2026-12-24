@@ -173,14 +173,17 @@
           <span class="row__key">Theme</span>
           <div class="theme-modes" role="radiogroup" aria-label="Theme">
             <button
-              v-for="option in themeOptions"
+              v-for="(option, index) in themeOptions"
               :key="option.value"
               type="button"
               role="radio"
               class="theme-mode"
               :class="{ 'is-on': mode === option.value }"
               :aria-checked="mode === option.value"
+              :tabindex="mode === option.value ? 0 : -1"
+              :ref="(el) => setThemeModeButtonRef(el, index)"
               @click="setMode(option.value)"
+              @keydown="onThemeModeKeydown($event, index)"
             >
               <component :is="option.icon" :size="15" aria-hidden="true" />
               {{ option.label }}
@@ -657,6 +660,39 @@ const themeOptions = [
 
 const onCustomAccentInput = (event: Event) => {
   setCustomAccent((event.target as HTMLInputElement).value)
+}
+
+// Native radio-group keyboard pattern: one tab stop (the checked option),
+// arrows move focus + selection, Home/End jump to the ends. Space/Enter
+// still activate the focused button natively.
+const themeModeButtons = ref<(HTMLElement | null)[]>([])
+const setThemeModeButtonRef = (el: unknown, index: number) => {
+  themeModeButtons.value[index] = el instanceof HTMLElement ? el : null
+}
+const onThemeModeKeydown = (event: KeyboardEvent, index: number) => {
+  const count = themeOptions.length
+  let nextIndex: number | null = null
+  switch (event.key) {
+    case 'ArrowRight':
+    case 'ArrowDown':
+      nextIndex = (index + 1) % count
+      break
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      nextIndex = (index - 1 + count) % count
+      break
+    case 'Home':
+      nextIndex = 0
+      break
+    case 'End':
+      nextIndex = count - 1
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  setMode(themeOptions[nextIndex]!.value)
+  themeModeButtons.value[nextIndex]?.focus()
 }
 const queryClient = useQueryClient()
 const { data: sessionData } = useSessionQuery()
@@ -1950,5 +1986,14 @@ const disconnectGoogle = async () => {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--text);
+}
+/* After the base rules above so the touch sizes actually win the cascade. */
+@media (hover: none) {
+  .theme-mode {
+    min-height: 44px;
+  }
+  .theme-custom__color {
+    height: 44px;
+  }
 }
 </style>
