@@ -592,6 +592,16 @@
         <p v-if="dataNotice" class="form-note" role="status">{{ dataNotice }}</p>
         <p v-if="dataError" class="form-error" role="alert">{{ dataError }}</p>
 
+        <ConfirmationDialog
+          :open="exportConfirmOpen"
+          title="Download full archive?"
+          :description="exportConfirmDescription"
+          confirm-label="Download .zip"
+          confirm-tone="primary"
+          @confirm="confirmFullExport"
+          @cancel="cancelFullExport"
+        />
+
         <div v-if="isStaff" class="danger-zone">
           <h3 class="danger-zone__title">Danger zone</h3>
           <p class="card__note">
@@ -859,17 +869,43 @@ const exportArchive = async () => {
   }
 }
 
+const exportConfirmOpen = ref(false)
+const exportSummaryLine = ref('')
+const exportSummaryLoading = ref(false)
+
+const exportConfirmDescription = computed(() => {
+  const warning =
+    'This ZIP contains every private image in the archive. Treat it like a backup — anyone with the file can see every cut.'
+  return exportSummaryLine.value
+    ? `${warning} ${exportSummaryLine.value}`
+    : warning
+})
+
 const exportFullArchive = async () => {
+  if (exportSummaryLoading.value || exporting.value) return
   dataNotice.value = ''
   dataError.value = ''
-  let detail = 'This ZIP contains every private image in the archive. Treat it like a backup — anyone with the file can see every cut.'
+  exportSummaryLine.value = ''
+  exportSummaryLoading.value = true
   try {
     const summary = await api.exportBundleSummary()
-    detail += `\n\n${summary.images} cuts, about ${formatBytes(summary.totalBytes)} of stored images.`
+    exportSummaryLine.value = `${summary.images} cuts, about ${formatBytes(summary.totalBytes)} of stored images.`
   } catch {
     /* the generic warning still applies */
+  } finally {
+    exportSummaryLoading.value = false
   }
-  if (!window.confirm(`${detail}\n\nDownload it now?`)) return
+  // `exporting` is only set once the member confirms, so the trigger stays
+  // enabled while the dialog is open and the modal can restore focus to it.
+  exportConfirmOpen.value = true
+}
+
+const cancelFullExport = () => {
+  exportConfirmOpen.value = false
+}
+
+const confirmFullExport = async () => {
+  exportConfirmOpen.value = false
   exporting.value = true
   try {
     await api.exportArchive('zip')

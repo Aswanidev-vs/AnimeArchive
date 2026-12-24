@@ -7,6 +7,7 @@
         role="dialog"
         aria-modal="true"
         :aria-labelledby="titleId"
+        :aria-describedby="describedById || undefined"
         @click.self="emit('close')"
         @keydown.esc.stop="emit('close')"
         @keydown="trapTab"
@@ -42,7 +43,14 @@
 import { nextTick, onMounted, ref, useId, watch, onUnmounted } from 'vue'
 import { X } from '@lucide/vue'
 
-const props = defineProps<{ open: boolean; title: string; kicker?: string; wide?: boolean }>()
+const props = defineProps<{
+  open: boolean
+  title: string
+  kicker?: string
+  wide?: boolean
+  /** Id of the element describing the dialog (announced with the title). */
+  describedById?: string
+}>()
 const emit = defineEmits<{ close: [] }>()
 const panel = ref<HTMLElement | null>(null)
 const titleId = useId()
