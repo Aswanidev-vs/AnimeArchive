@@ -779,6 +779,7 @@ const exportArchive = async () => {
 
 const exportConfirmOpen = ref(false)
 const exportSummaryLine = ref('')
+const exportSummaryLoading = ref(false)
 
 const exportConfirmDescription = computed(() => {
   const warning =
@@ -789,26 +790,31 @@ const exportConfirmDescription = computed(() => {
 })
 
 const exportFullArchive = async () => {
+  if (exportSummaryLoading.value || exporting.value) return
   dataNotice.value = ''
   dataError.value = ''
   exportSummaryLine.value = ''
-  exporting.value = true
+  exportSummaryLoading.value = true
   try {
     const summary = await api.exportBundleSummary()
     exportSummaryLine.value = `${summary.images} cuts, about ${formatBytes(summary.totalBytes)} of stored images.`
   } catch {
     /* the generic warning still applies */
+  } finally {
+    exportSummaryLoading.value = false
   }
+  // `exporting` is only set once the member confirms, so the trigger stays
+  // enabled while the dialog is open and the modal can restore focus to it.
   exportConfirmOpen.value = true
 }
 
 const cancelFullExport = () => {
   exportConfirmOpen.value = false
-  exporting.value = false
 }
 
 const confirmFullExport = async () => {
   exportConfirmOpen.value = false
+  exporting.value = true
   try {
     await api.exportArchive('zip')
     dataNotice.value = 'Full archive bundle downloaded.'
