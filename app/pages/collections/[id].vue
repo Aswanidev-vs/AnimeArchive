@@ -23,6 +23,19 @@
             </button>
             <button type="button" class="btn btn--sm btn--ghost" @click="clearSelection">Clear</button>
           </span>
+          <!-- Touch enters bulk selection here: the resting mobile card keeps no
+               corner boxes, so the mode makes the whole card a toggle. -->
+          <button
+            v-if="signedIn && shots.length"
+            type="button"
+            class="btn btn--sm btn--ghost select-toggle"
+            :class="{ 'btn--primary': selectionMode }"
+            :aria-pressed="selectionMode"
+            @click="toggleSelectionMode"
+          >
+            <SquareCheck :size="14" />
+            {{ selectionMode ? 'Done' : 'Select' }}
+          </button>
           <button v-if="signedIn" type="button" class="btn btn--sm btn--ghost" @click="startEdit">
             <Pencil :size="14" />
             Edit
@@ -54,6 +67,7 @@
         :selected="selected"
         :selectable="signedIn"
         :editable="signedIn"
+        :selecting="selectionMode"
         @toggle-select="toggleSelect"
         @toggle-favourite="handleFav"
         @open="openViewer"
@@ -152,7 +166,7 @@
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useQueryClient } from '@tanstack/vue-query'
-import { ArrowLeft, Lock, Pencil, Trash2, RefreshCw } from '@lucide/vue'
+import { ArrowLeft, Lock, Pencil, SquareCheck, Trash2, RefreshCw } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { errorMessage } from '~/services/api/http'
 import {
@@ -221,6 +235,11 @@ const toggleSelect = (id: string) => {
 }
 const clearSelection = () => {
   selected.value = new Set()
+}
+const selectionMode = ref(false)
+const toggleSelectionMode = () => {
+  selectionMode.value = !selectionMode.value
+  if (!selectionMode.value) clearSelection()
 }
 
 const handleFav = async (id: string) => {
@@ -380,6 +399,13 @@ const confirmDelete = async () => {
   }
   .page-actions .btn {
     height: 44px;
+  }
+}
+/* Fine-pointer devices already get the hover/focus checkbox on the card, so the
+   explicit selection toggle stays a touch-only affordance. */
+@media (hover: hover) and (pointer: fine) {
+  .select-toggle {
+    display: none;
   }
 }
 .empty-shelf {

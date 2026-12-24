@@ -1,11 +1,12 @@
 <template>
-  <article class="plate" :class="[`plate--${mode}`, { 'is-selected': selected }]">
+  <article class="plate" :class="[`plate--${mode}`, { 'is-selected': selected, 'is-selecting': selecting }]">
     <div class="plate__frame" :style="frameStyle">
       <button
         class="plate__hit"
         type="button"
-        :aria-label="`Open ${item.title || 'cut'}`"
-        @click="emit('open', item.id)"
+        :aria-label="selecting ? `Select ${item.title || 'cut'}` : `Open ${item.title || 'cut'}`"
+        :aria-pressed="selecting ? selected : undefined"
+        @click="onCardClick"
       >
         <img
           v-if="item.thumbUrl && !imageFailed"
@@ -23,8 +24,12 @@
 
       <span class="plate__code slug">{{ cutNo(item.id) }}</span>
 
+      <span v-if="selecting" class="plate__check" :class="{ 'is-on': selected }" aria-hidden="true">
+        <Check v-if="selected" :size="13" />
+      </span>
+
       <button
-        v-if="editable"
+        v-if="editable && !selecting"
         class="plate__fav"
         type="button"
         :aria-pressed="item.favourite"
@@ -34,7 +39,7 @@
         <Heart :size="14" :fill="item.favourite ? 'currentColor' : 'none'" />
       </button>
 
-      <label v-if="selectable" class="plate__select" @click.stop>
+      <label v-if="selectable && !selecting" class="plate__select" @click.stop>
         <input
           type="checkbox"
           :checked="selected"
@@ -70,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Heart, Images } from '@lucide/vue'
+import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
@@ -82,8 +87,9 @@ const props = withDefaults(
     mode?: 'masonry' | 'grid' | 'compact'
     selectable?: boolean
     editable?: boolean
+    selecting?: boolean
   }>(),
-  { selectable: true, editable: true },
+  { selectable: true, editable: true, selecting: false },
 )
 
 const emit = defineEmits<{
@@ -91,6 +97,11 @@ const emit = defineEmits<{
   'toggle-select': [id: string]
   'toggle-favourite': [id: string]
 }>()
+
+const onCardClick = () => {
+  if (props.selecting) emit('toggle-select', props.item.id)
+  else emit('open', props.item.id)
+}
 
 const { seriesName } = useAnimeIndex()
 const imageFailed = ref(false)
@@ -219,13 +230,21 @@ const frameStyle = computed(() => {
 }
 .plate__fav[aria-pressed='true'] {
   color: var(--gate-accent);
-  opacity: 1;
-  pointer-events: auto;
 }
-.plate:hover .plate__fav,
 .plate__fav:focus-visible {
   opacity: 1;
   pointer-events: auto;
+}
+/* Only real hover pointers show the corner controls — including the favourited
+   state, which would otherwise pin a heart square over a touch thumbnail. A tap
+   on a touch screen leaves a sticky :hover, so these stay hover-only. */
+@media (hover: hover) {
+  .plate__fav[aria-pressed='true'],
+  .plate:hover .plate__fav,
+  .plate:hover .plate__select {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .plate__select {
   position: absolute;
@@ -249,11 +268,37 @@ const frameStyle = computed(() => {
   accent-color: var(--gate-accent);
   cursor: pointer;
 }
-.plate:hover .plate__select,
 .plate.is-selected .plate__select,
 .plate__select:focus-within {
   opacity: 1;
   pointer-events: auto;
+}
+/* Selection mode (mobile): the whole card toggles, so the badge only reports
+   state and stays small enough not to swallow the thumbnail. */
+.plate__check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--gate-line);
+  border-radius: var(--r-1);
+  background: var(--gate-bg);
+  color: var(--accent-ink);
+  pointer-events: none;
+  transition:
+    background-color var(--dur-2) var(--ease),
+    border-color var(--dur-2) var(--ease);
+}
+.plate__check.is-on {
+  border-color: var(--accent-fill);
+  background: var(--accent-fill);
+}
+.plate.is-selecting .plate__hit {
+  cursor: pointer;
 }
 .plate__overlay {
   position: absolute;
@@ -380,39 +425,16 @@ const frameStyle = computed(() => {
   white-space: nowrap;
 }
 
-/* Touch: both controls are always shown at a real tap size. On a 135px phone
-   plate the caption overlay owns the bottom edge, so the select box takes the
-   top-left corner and the slug steps aside rather than being covered. */
+/* Touch: the resting card stays clean — thumbnail and title overlay only. The
+   corner controls would be 44px tap targets on a 135px phone plate, so they are
+   left to hover/focus devices; touch selects through the page's selection mode
+   and favourites from the viewer. The title overlay keeps the bottom edge, and
+   the slug steps aside so it is not covered. */
 @media (hover: none) {
-  .plate__fav,
-  .plate__select {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .plate__fav {
-    width: 44px;
-    height: 44px;
-  }
-  .plate__select {
-    width: 44px;
-    height: 44px;
-  }
-  .plate__select input {
-    width: 16px;
-    height: 16px;
-  }
-  .plate--masonry .plate__select,
-  .plate--compact .plate__select {
-    top: 8px;
-    bottom: auto;
-  }
   .plate--masonry .plate__code,
   .plate--compact .plate__code {
     display: none;
   }
-  /* Touch cards can be only 80–115px tall in two/three-column 16:9 grids:
-     the always-visible 44px controls own the top edge, so keep only the title
-     at the bottom instead of stacking series/episode text under the buttons. */
   .plate--masonry .plate__overlay,
   .plate--compact .plate__overlay {
     padding: 16px 8px 6px;

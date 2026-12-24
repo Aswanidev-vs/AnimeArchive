@@ -1507,8 +1507,12 @@ onUnmounted(() => {
     grid-template-rows: minmax(0, 1fr) minmax(180px, 40vh);
   }
   .panel {
-    border-left: none;
+    /* Stacked under the square stage, the global `.panel` card radius would
+       leave notches either side of the junction; square it and keep only the
+       top divider so the two areas read as one surface. */
+    border: none;
     border-top: 1px solid var(--line);
+    border-radius: 0;
     padding: 16px;
   }
 }
