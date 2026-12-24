@@ -846,10 +846,12 @@ const startUpload = async () => {
     await invalidateUploadData(queryClient)
   }
   const hasError = queue.value.some((item) => item.status === 'error')
-  // Cuts added mid-upload stay queued, so keep the modal open for them.
-  const hasPending = queue.value.some((item) => item.status === 'queued')
-  if (!hasError && !hasPending && successCount.value) {
+  if (!hasError && successCount.value) {
+    // Cuts can be queued from the strip while the upload runs, so the queued
+    // check has to happen when the timer fires, not when it is scheduled.
     setTimeout(() => {
+      if (uploading.value) return
+      if (queue.value.some((item) => item.status === 'queued')) return
       modalOpen.value = false
     }, 900)
   }
