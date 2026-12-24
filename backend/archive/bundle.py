@@ -1,0 +1,665 @@
+"""Full-archive bundle export/import (``.zip``): metadata plus image bytes.
+
+A bundle is a ZIP holding ``manifest.json`` (the same sections as the
+metadata-only JSON export, with signed URLs stripped and per-file references
+added) and ``files/`` with the canonical stored bytes of every cut and
+collection cover whose bytes this instance can read.
+
+Import reuses the metadata importer (``archive.importer``) for rows, then
+attaches each verified file to its imported cut through the ingest storage
+helpers, so restored cuts land in the importing member's own Drive
+``ScreenshotLibrary/<series>`` (or local disk when they have none) exactly
+like fresh uploads. Bytes are stored verbatim — they already are the
+archive's canonical form — which keeps ``checksum_sha256`` stable and makes
+re-imports dedupe exactly. Per-file failures (bad checksum, zip-slip path,
+non-image bytes, Drive outage) are reported as warnings and never abort the
+rest of the import. No tokens, secrets, signed URLs or session data are ever
+written into a bundle.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import logging
+import tempfile
+import zipfile
+from pathlib import Path, PurePosixPath
+
+from django.conf import settings
+from PIL import Image as PILImage
+from PIL import UnidentifiedImageError
+
+from archive.covers import apply_cover
+from archive.importer import ArchiveImportError, _clean_collection_cover_url, _run_import
+from archive.ingest import _drive_connection_for, attach_stored_image
+from archive.serializers import (
+    AnimeSerializer,
+    CollectionSerializer,
+    EpisodeSerializer,
+    ImageSerializer,
+    TagSerializer,
+)
+from gdrive import services as drive_services
+from gdrive.exceptions import GoogleReauthRequired
+from gdrive.models import Screenshot as DriveScreenshot
+from storage.models import ImageLocation
+
+logger = logging.getLogger(__name__)
+
+BUNDLE_FORMAT = 'animearchive-full'
+BUNDLE_VERSION = 1
+MANIFEST_NAME = 'manifest.json'
+
+_EXT_BY_MIME = {
+    'image/avif': '.avif',
+    'image/webp': '.webp',
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/gif': '.gif',
+    'image/bmp': '.bmp',
+    'image/tiff': '.tif',
+}
+
+
+class ArchiveBundleError(ValueError):
+    """Raised when an uploaded ZIP is not a usable archive bundle."""
+
+
+def _sniff_mime(payload: bytes) -> str:
+    try:
+        with PILImage.open(io.BytesIO(payload)) as image:
+            return (PILImage.MIME.get(image.format or '', '') or '').lower()
+    except (UnidentifiedImageError, OSError, ValueError, SyntaxError):
+        return ''
+
+
+def _extension_for(mime_type: str, fallback_name: str = '') -> str:
+    extension = _EXT_BY_MIME.get((mime_type or '').lower())
+    if extension:
+        return extension
+    suffix = Path(fallback_name or '').suffix.lower()
+    return suffix if suffix in _EXT_BY_MIME.values() else '.img'
+
+
+def _read_local_field(field) -> bytes | None:
+    if not field or not getattr(field, 'name', ''):
+        return None
+    try:
+        if not field.storage.exists(field.name):
+            return None
+    except (OSError, ValueError):
+        return None
+    chunks = []
+    with field.open('rb') as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return b''.join(chunks)
+
+
+def _read_drive_bytes(google_file_id: str) -> bytes | None:
+    """Bytes for a Drive file id: preview cache first, then a Drive download."""
+    if not google_file_id:
+        return None
+    cached_path = drive_services.get_cached_drive_path(google_file_id)
+    if cached_path is not None:
+        try:
+            return cached_path.read_bytes()
+        except OSError:
+            pass
+    shot = (
+        DriveScreenshot.objects.filter(google_file_id=google_file_id)
+        .select_related('connection')
+        .first()
+    )
+    if shot is None:
+        return None
+    return b''.join(drive_services.download_screenshot(shot))
+
+
+def _image_payload(image) -> tuple[bytes, str] | None:
+    """``(bytes, mime_type)`` for a cut's stored original, or None."""
+    payload = _read_local_field(image.original)
+    if payload is None:
+        for location in image.locations.all():
+            if (
+                location.location_type == ImageLocation.ORIGINAL
+                and location.storage_account.provider == 'gdrive'
+            ):
+                payload = _read_drive_bytes(location.object_key)
+                if payload is not None:
+                    break
+    if payload is None:
+        return None
+    mime_type = (image.mime_type or '').lower()
+    if not mime_type.startswith('image/'):
+        mime_type = _sniff_mime(payload)
+    return payload, mime_type
+
+
+def _collection_cover_payload(collection) -> tuple[bytes, str] | None:
+    payload = _read_local_field(collection.cover_file)
+    fallback_name = ''
+    if payload is None and collection.cover_drive_file_id:
+        payload = _read_drive_bytes(collection.cover_drive_file_id)
+        shot = DriveScreenshot.objects.filter(
+            google_file_id=collection.cover_drive_file_id
+        ).first()
+        fallback_name = shot.filename if shot is not None else ''
+    if payload is None:
+        return None
+    mime_type = _sniff_mime(payload) or _extension_for('', fallback_name)
+    return payload, mime_type
+
+
+def _portable_cover_url(value: str) -> str:
+    """External cover URLs only; instance-local/signed paths never bundle."""
+    cleaned = _clean_collection_cover_url(value)
+    return cleaned
+
+
+def _file_ref(path_prefix: str, owner_pk, payload: bytes, mime_type: str,
+              fallback_name: str = '') -> dict:
+    checksum = hashlib.sha256(payload).hexdigest()
+    extension = _extension_for(mime_type, fallback_name)
+    return {
+        'path': f'{path_prefix}{owner_pk}-{checksum[:12]}{extension}',
+        'checksum_sha256': checksum,
+        'mimeType': mime_type or '',
+        'size': len(payload),
+    }
+
+
+def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
+                       collection_qs, image_qs):
+    """Write the full bundle ZIP to a temp spool file and return its path.
+
+    The caller streams the spool to the client and deletes it. Metadata rows
+    reuse the exact serializers the JSON export uses; only ``coverUrl`` /
+    ``thumbnail`` URLs are normalised to their portable values, and cuts
+    whose bytes this instance cannot read are exported metadata-only with an
+    ``exportWarnings`` entry.
+    """
+    context = {'request': request}
+    warnings: list[str] = []
+
+    spool = tempfile.NamedTemporaryFile(
+        prefix='animearchive-bundle-', suffix='.zip', delete=False
+    )
+    spool_path = spool.name
+    try:
+        with zipfile.ZipFile(spool, 'w', zipfile.ZIP_DEFLATED) as archive:
+            images_data = []
+            file_bytes_total = 0
+            missing_file_count = 0
+            for image in image_qs.iterator(chunk_size=200):
+                row = dict(ImageSerializer(image, context=context).data)
+                row['thumbUrl'] = ''
+                row['originalUrl'] = ''
+                ref = None
+                try:
+                    found = _image_payload(image)
+                except Exception:
+                    logger.warning(
+                        'Bundle export could not read bytes for image %s.',
+                        image.pk, exc_info=True,
+                    )
+                    warnings.append(
+                        f'Cut {image.pk} ({image.title or "untitled"}): stored '
+                        'bytes could not be read; exported without the file.'
+                    )
+                    found = None
+                if found is not None:
+                    payload, mime_type = found
+                    ref = _file_ref('files/', image.pk, payload, mime_type,
+                                    getattr(image.original, 'name', ''))
+                    archive.writestr(ref['path'], payload)
+                    file_bytes_total += len(payload)
+                else:
+                    missing_file_count += 1
+                row['file'] = ref
+                images_data.append(row)
+
+            if missing_file_count:
+                warnings.append(
+                    f'{missing_file_count} cut(s) were exported without image '
+                    'files because no stored bytes were readable on this '
+                    'instance.'
+                )
+
+            collections_data = []
+            for collection in collection_qs.iterator(chunk_size=200):
+                row = dict(CollectionSerializer(collection, context=context).data)
+                row['coverUrl'] = _portable_cover_url(collection.cover_url or '')
+                if collection.cover_image_id:
+                    row['coverImageId'] = str(collection.cover_image_id)
+                ref = None
+                try:
+                    found = _collection_cover_payload(collection)
+                except Exception:
+                    logger.warning(
+                        'Bundle export could not read the cover for '
+                        'collection %s.',
+                        collection.pk, exc_info=True,
+                    )
+                    warnings.append(
+                        f'Collection "{collection.name}": cover bytes could '
+                        'not be read; exported without the cover file.'
+                    )
+                    found = None
+                if found is not None:
+                    payload, mime_type = found
+                    ref = _file_ref('files/covers/', collection.pk, payload,
+                                    mime_type)
+                    archive.writestr(ref['path'], payload)
+                    file_bytes_total += len(payload)
+                row['coverFile'] = ref
+                collections_data.append(row)
+
+            manifest = {
+                'exportedAt': stamp.isoformat(),
+                'format': BUNDLE_FORMAT,
+                'version': BUNDLE_VERSION,
+                'anime': [
+                    {
+                        **dict(AnimeSerializer(obj, context=context).data),
+                        'coverUrl': _portable_cover_url(obj.cover_url or ''),
+                    }
+                    for obj in anime_qs.iterator(chunk_size=200)
+                ],
+                'episodes': [
+                    EpisodeSerializer(obj, context=context).data
+                    for obj in episode_qs.iterator(chunk_size=200)
+                ],
+                'tags': [
+                    TagSerializer(obj, context=context).data
+                    for obj in tag_qs.iterator(chunk_size=200)
+                ],
+                'collections': collections_data,
+                'images': images_data,
+                'exportWarnings': warnings,
+            }
+            archive.writestr(
+                MANIFEST_NAME, json.dumps(manifest, default=str).encode('utf-8')
+            )
+    except Exception:
+        spool.close()
+        Path(spool_path).unlink(missing_ok=True)
+        raise
+    spool.close()
+    return spool_path
+
+
+def _bundle_limits() -> tuple[int, int]:
+    total_mb = int(getattr(settings, 'ARCHIVE_BUNDLE_MAX_UPLOAD_MB', 512))
+    file_mb = int(
+        getattr(
+            settings,
+            'ARCHIVE_BUNDLE_MAX_FILE_MB',
+            getattr(settings, 'MAX_UPLOAD_SIZE_MB', 50),
+        )
+    )
+    return total_mb * 1024 * 1024, file_mb * 1024 * 1024
+
+
+def _safe_entry_path(value) -> str | None:
+    """Manifest paths must stay under ``files/`` — the zip-slip guard."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not value or '\\' in value:
+        return None
+    parts = PurePosixPath(value).parts
+    if not parts or parts[0] != 'files':
+        return None
+    if any(part in {'', '.', '..'} for part in parts):
+        return None
+    if ':' in parts[0]:
+        return None
+    return value
+
+
+def _read_manifest(archive: zipfile.ZipFile) -> dict:
+    try:
+        info = archive.getinfo(MANIFEST_NAME)
+    except KeyError:
+        raise ArchiveBundleError(
+            'This ZIP is not an AnimeArchive bundle: manifest.json is missing.'
+        ) from None
+    try:
+        payload = json.loads(archive.read(info).decode('utf-8-sig'))
+    except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
+        raise ArchiveBundleError(
+            'The bundle manifest is not valid JSON.'
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ArchiveBundleError('The bundle manifest must be a JSON object.')
+    if payload.get('format') != BUNDLE_FORMAT:
+        raise ArchiveBundleError(
+            'This ZIP is not an AnimeArchive full-archive bundle.'
+        )
+    version = payload.get('version', 1)
+    if not isinstance(version, int) or version < 1 or version > BUNDLE_VERSION:
+        raise ArchiveBundleError(
+            f'Unsupported bundle version {version!r}; this server reads '
+            f'version {BUNDLE_VERSION}.'
+        )
+    return payload
+
+
+def _manifest_file_refs(manifest: dict) -> list[dict]:
+    refs = []
+    for section, key in (('images', 'file'), ('collections', 'coverFile')):
+        rows = manifest.get(section)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if isinstance(row, dict) and isinstance(row.get(key), dict):
+                refs.append(row[key])
+    return refs
+
+
+def _verified_entry_bytes(archive, ref, *, label, warnings, max_file_bytes):
+    """Read one manifest-referenced entry after path/size/checksum checks."""
+    path = _safe_entry_path(ref.get('path'))
+    if path is None:
+        warnings.append(
+            f'{label}: manifest file path is missing or unsafe; skipped.'
+        )
+        return None
+    try:
+        info = archive.getinfo(path)
+    except KeyError:
+        warnings.append(f'{label}: bundled file {path} is missing; skipped.')
+        return None
+    if info.file_size > max_file_bytes:
+        warnings.append(
+            f'{label}: bundled file exceeds the per-file bundle limit; skipped.'
+        )
+        return None
+    try:
+        payload = archive.read(info)
+    except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
+        warnings.append(f'{label}: bundled file could not be read; skipped.')
+        logger.warning('Bundle import could not read %s: %s', path, exc)
+        return None
+    expected_size = ref.get('size')
+    if isinstance(expected_size, int) and expected_size != len(payload):
+        warnings.append(
+            f'{label}: bundled file size does not match the manifest; skipped.'
+        )
+        return None
+    expected_checksum = str(ref.get('checksum_sha256') or '').strip().lower()
+    if len(expected_checksum) != 64 or any(
+        char not in '0123456789abcdef' for char in expected_checksum
+    ):
+        warnings.append(
+            f'{label}: manifest checksum is invalid; bundled file skipped.'
+        )
+        return None
+    if hashlib.sha256(payload).hexdigest() != expected_checksum:
+        warnings.append(
+            f'{label}: bundled file checksum does not match the manifest; '
+            'skipped.'
+        )
+        return None
+    return payload
+
+
+def _decode_image(payload, *, label, warnings):
+    """Pillow decode-check; returns ``(mime_type, width, height)`` or None."""
+    try:
+        with PILImage.open(io.BytesIO(payload)) as image:
+            image.load()
+            image_format = image.format or ''
+            width, height = image.size
+    except Exception:
+        warnings.append(f'{label}: bundled file is not a readable image; skipped.')
+        return None
+    mime_type = (PILImage.MIME.get(image_format, '') or '').lower()
+    if not mime_type.startswith('image/'):
+        warnings.append(f'{label}: bundled file is not a readable image; skipped.')
+        return None
+    return mime_type, width, height
+
+
+def _has_stored_bytes(image) -> bool:
+    if image.original and getattr(image.original, 'name', ''):
+        return True
+    return image.locations.filter(
+        location_type=ImageLocation.ORIGINAL
+    ).exists()
+
+
+class _BundleUpload(io.BytesIO):
+    """Minimal uploaded-file shape for ``covers.apply_cover``."""
+
+    def __init__(self, payload: bytes, name: str, content_type: str):
+        super().__init__(payload)
+        self.name = name
+        self.content_type = content_type
+
+
+def _resolve_import_connection(user, warnings):
+    """Decide once where restored bytes go: importer's Drive, local, or skip.
+
+    Mirrors fresh-upload rules: no Drive connection means local storage,
+    while a connection that needs re-authentication is never silently
+    replaced by anyone else's account — image restore is skipped with one
+    clear warning and the metadata import still stands.
+    """
+    try:
+        connection = _drive_connection_for(user)
+    except GoogleReauthRequired:
+        warnings.append(
+            'Google Drive needs reconnecting, so bundled images and covers '
+            'were not restored. Reconnect Drive and import the bundle again '
+            'to restore them.'
+        )
+        return 'skip', None
+    return ('drive' if connection is not None else 'local'), connection
+
+
+def import_bundle(zip_fileobj, *, user=None) -> dict:
+    """Import a full-archive bundle ZIP; return the metadata result + ``files``.
+
+    Raises ``ArchiveBundleError`` when the file is not a usable bundle and
+    ``ArchiveImportError`` (from the metadata importer) when the manifest's
+    sections are structurally invalid — both before anything is written.
+    Once metadata commits, each file is restored independently: failures are
+    collected in ``warnings`` and counted in ``files.failed``.
+    """
+    max_total_bytes, max_file_bytes = _bundle_limits()
+    try:
+        zip_fileobj.seek(0)
+    except (OSError, ValueError, AttributeError):
+        pass
+    try:
+        archive = zipfile.ZipFile(zip_fileobj)
+    except zipfile.BadZipFile as exc:
+        raise ArchiveBundleError(
+            'The uploaded file is not a readable ZIP archive.'
+        ) from exc
+
+    with archive:
+        manifest = _read_manifest(archive)
+
+        # Expansion guard over manifest-referenced entries only (unreferenced
+        # entries are never read). Checked before any row is written.
+        declared_total = 0
+        for ref in _manifest_file_refs(manifest):
+            path = _safe_entry_path(ref.get('path'))
+            if path is None:
+                continue
+            try:
+                declared_total += archive.getinfo(path).file_size
+            except KeyError:
+                continue
+        if declared_total > max_total_bytes:
+            raise ArchiveBundleError(
+                'This bundle expands beyond the '
+                f'{max_total_bytes // (1024 * 1024)} MB bundle limit; '
+                'import a smaller archive.'
+            )
+
+        result, _anime_map, _episode_map, image_map, collection_map = (
+            _run_import(manifest, user=user)
+        )
+        warnings = result['warnings']
+        export_warnings = manifest.get('exportWarnings')
+        if isinstance(export_warnings, list):
+            for entry in export_warnings:
+                if isinstance(entry, str) and entry.strip():
+                    warnings.append(f'Export: {entry.strip()}')
+
+        files = {'stored': 0, 'existing': 0, 'failed': 0, 'coversStored': 0}
+        result['files'] = files
+        image_ref_rows = [
+            row for row in (manifest.get('images') or [])
+            if isinstance(row, dict) and isinstance(row.get('file'), dict)
+        ]
+
+        mode, connection = _resolve_import_connection(user, warnings)
+        if mode == 'skip':
+            files['failed'] += len(image_ref_rows)
+            return result
+
+        drive_broken = False
+        for raw in image_ref_rows:
+            label = f"Cut {raw.get('title') or raw.get('id') or '(untitled)'}"
+            if drive_broken:
+                files['failed'] += 1
+                continue
+            target = image_map.get(str(raw.get('id')))
+            if target is None:
+                warnings.append(f'{label}: no imported cut matches it; skipped.')
+                files['failed'] += 1
+                continue
+            ref = raw['file']
+            if _has_stored_bytes(target):
+                manifest_checksum = str(
+                    ref.get('checksum_sha256') or ''
+                ).strip().lower()
+                if not target.checksum_sha256 or (
+                    manifest_checksum
+                    and target.checksum_sha256.lower() == manifest_checksum
+                ):
+                    files['existing'] += 1
+                    continue
+                warnings.append(
+                    f'{label}: already has different image bytes; left '
+                    'unchanged.'
+                )
+                files['failed'] += 1
+                continue
+            payload = _verified_entry_bytes(
+                archive, ref, label=label, warnings=warnings,
+                max_file_bytes=max_file_bytes,
+            )
+            if payload is None:
+                files['failed'] += 1
+                continue
+            decoded = _decode_image(payload, label=label, warnings=warnings)
+            if decoded is None:
+                files['failed'] += 1
+                continue
+            mime_type, width, height = decoded
+            safe_path = _safe_entry_path(ref.get('path')) or 'files/frame.img'
+            stored_name = PurePosixPath(safe_path).name
+            drive_tags = ','.join(
+                str(tag) for tag in (raw.get('tags') or [])
+                if isinstance(tag, str)
+            )
+            try:
+                attach_stored_image(
+                    target,
+                    payload=payload,
+                    mime_type=mime_type,
+                    extension=_extension_for(mime_type, stored_name),
+                    width=width,
+                    height=height,
+                    stored_name=stored_name,
+                    uploader=user,
+                    connection=connection,
+                    drive_description=str(
+                        raw.get('description') or raw.get('notes') or ''
+                    ),
+                    drive_tags=drive_tags,
+                )
+            except GoogleReauthRequired:
+                drive_broken = True
+                files['failed'] += 1
+                warnings.append(
+                    'Google Drive stopped accepting uploads during the '
+                    'import (reconnect needed); remaining bundled images '
+                    'were not restored.'
+                )
+                continue
+            except Exception:
+                logger.warning(
+                    'Bundle import could not store %s.', label, exc_info=True
+                )
+                warnings.append(f'{label}: image could not be stored; skipped.')
+                files['failed'] += 1
+                continue
+            files['stored'] += 1
+
+        cover_warned = False
+        for raw in manifest.get('collections') or []:
+            if not isinstance(raw, dict):
+                continue
+            ref = raw.get('coverFile')
+            if not isinstance(ref, dict):
+                continue
+            label = f"Collection {raw.get('name') or raw.get('id') or '(unnamed)'}"
+            target = collection_map.get(str(raw.get('id')))
+            if target is None:
+                warnings.append(f'{label}: no imported collection matches it; '
+                                'cover skipped.')
+                continue
+            if target.cover_file or target.cover_drive_file_id:
+                continue
+            if drive_broken:
+                if not cover_warned:
+                    cover_warned = True
+                    warnings.append(
+                        'Collection covers were not restored because Drive '
+                        'stopped accepting uploads during the import.'
+                    )
+                continue
+            payload = _verified_entry_bytes(
+                archive, ref, label=label, warnings=warnings,
+                max_file_bytes=max_file_bytes,
+            )
+            if payload is None:
+                continue
+            decoded = _decode_image(payload, label=label, warnings=warnings)
+            if decoded is None:
+                continue
+            mime_type, _width, _height = decoded
+            safe_path = _safe_entry_path(ref.get('path')) or 'files/covers/cover.img'
+            upload = _BundleUpload(
+                payload, PurePosixPath(safe_path).name, mime_type
+            )
+            try:
+                apply_cover(target, upload, user)
+            except GoogleReauthRequired:
+                drive_broken = True
+                warnings.append(
+                    f'{label}: Drive needs reconnecting; cover not restored.'
+                )
+                continue
+            except Exception:
+                logger.warning(
+                    'Bundle import could not store the cover for %s.',
+                    label, exc_info=True,
+                )
+                warnings.append(f'{label}: cover could not be stored; skipped.')
+                continue
+            files['coversStored'] += 1
+
+    return result

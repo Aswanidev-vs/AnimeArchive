@@ -370,6 +370,13 @@ export interface ImportSectionResult {
   updated: number
 }
 
+export interface ImportFilesResult {
+  stored: number
+  existing: number
+  failed: number
+  coversStored: number
+}
+
 export interface ImportResult {
   anime: ImportSectionResult
   episodes: ImportSectionResult
@@ -377,6 +384,14 @@ export interface ImportResult {
   collections: ImportSectionResult
   images: ImportSectionResult
   warnings: string[]
+  /** Present only for full-archive (.zip) bundle imports. */
+  files?: ImportFilesResult
+}
+
+export interface ExportSummary {
+  format: string
+  images: number
+  totalBytes: number
 }
 
 export interface UploadMetadata {

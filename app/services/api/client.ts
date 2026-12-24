@@ -30,6 +30,7 @@ import type {
   Episode,
   EpisodeCreateInput,
   EpisodeUpdateInput,
+  ExportSummary,
   GoogleStatus,
   ImportResult,
   MemberProfile,
@@ -84,7 +85,8 @@ export interface ApiClient {
   googleLoginUrl(): Promise<string>
   googleDisconnect(): Promise<void>
   driveStorage(): Promise<DriveQuota>
-  exportArchive(): Promise<void>
+  exportArchive(mode?: 'json' | 'zip'): Promise<void>
+  exportBundleSummary(): Promise<ExportSummary>
   importArchive(file: File): Promise<ImportResult>
   bulkDeleteScreenshots(ids: string[]): Promise<BulkDeleteResult>
   bulkFavouriteScreenshots(ids: string[], favourite: boolean): Promise<BulkFavouriteResult>
@@ -467,16 +469,21 @@ export const api: ApiClient = {
     }
   },
 
-  async exportArchive() {
-    const blob = await request<Blob>('/export/', { responseType: 'blob' })
+  async exportArchive(mode: 'json' | 'zip' = 'json') {
+    const path = mode === 'zip' ? '/export/?mode=zip' : '/export/'
+    const blob = await request<Blob>(path, { responseType: 'blob' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `animearchive-export-${new Date().toISOString().slice(0, 10)}.json`
+    link.download = `animearchive-export-${new Date().toISOString().slice(0, 10)}.${mode === 'zip' ? 'zip' : 'json'}`
     document.body.appendChild(link)
     link.click()
     link.remove()
     URL.revokeObjectURL(url)
+  },
+
+  async exportBundleSummary() {
+    return await request<ExportSummary>('/export/?mode=zip&summary=1')
   },
 
   async importArchive(file) {
