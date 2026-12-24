@@ -5,32 +5,46 @@
       title="Gallery"
       :description="`${items.length} cuts in the vault`"
     >
-      <template v-if="isSignedIn && selected.size" #actions>
+      <template v-if="isSignedIn && (selected.size || items.length)" #actions>
         <div class="selection">
-          <span class="selection__count">{{ selected.size }} selected</span>
+          <template v-if="selected.size">
+            <span class="selection__count">{{ selected.size }} selected</span>
+            <button
+              class="btn btn--sm btn--ghost"
+              type="button"
+              :disabled="bulkFavouriting"
+              @click="runBulkFavourite"
+            >
+              <Star :size="14" :fill="allSelectedFavourite ? 'currentColor' : 'none'" />
+              {{ allSelectedFavourite ? 'Unfavourite' : 'Favourite' }}
+            </button>
+            <button class="btn btn--sm btn--ghost" type="button" @click="openTagModal">
+              <Tag :size="14" />
+              Tag
+            </button>
+            <button
+              class="btn btn--sm btn--ghost btn--danger"
+              type="button"
+              :disabled="bulkDeleting"
+              @click="confirmBulkDelete = true"
+            >
+              <Trash2 :size="14" />
+              Delete
+            </button>
+            <button class="btn btn--sm btn--ghost" @click="resetSelection">Clear</button>
+          </template>
+          <!-- Touch enters bulk selection here: the resting mobile card keeps no
+               corner boxes, so the mode makes the whole card a toggle. -->
           <button
-            class="btn btn--sm btn--ghost"
+            class="btn btn--sm btn--ghost select-toggle"
+            :class="{ 'btn--primary': selectionMode }"
             type="button"
-            :disabled="bulkFavouriting"
-            @click="runBulkFavourite"
+            :aria-pressed="selectionMode"
+            @click="toggleSelectionMode"
           >
-            <Star :size="14" :fill="allSelectedFavourite ? 'currentColor' : 'none'" />
-            {{ allSelectedFavourite ? 'Unfavourite' : 'Favourite' }}
+            <SquareCheck :size="14" />
+            {{ selectionMode ? 'Done' : 'Select' }}
           </button>
-          <button class="btn btn--sm btn--ghost" type="button" @click="openTagModal">
-            <Tag :size="14" />
-            Tag
-          </button>
-          <button
-            class="btn btn--sm btn--ghost btn--danger"
-            type="button"
-            :disabled="bulkDeleting"
-            @click="confirmBulkDelete = true"
-          >
-            <Trash2 :size="14" />
-            Delete
-          </button>
-          <button class="btn btn--sm btn--ghost" @click="resetSelection">Clear</button>
         </div>
       </template>
     </PageHeader>
@@ -69,6 +83,7 @@
       :selected="selected"
       :selectable="isSignedIn"
       :editable="isSignedIn"
+      :selecting="selectionMode"
       @toggle-select="toggleSelect"
       @toggle-favourite="handleFav"
       @open="openViewer"
@@ -165,7 +180,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { RefreshCw, Star, Tag, Trash2 } from '@lucide/vue'
+import { RefreshCw, SquareCheck, Star, Tag, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useGallery } from '~/composables/useGallery'
 import { useAuth } from '~/composables/useAuth'
@@ -231,6 +246,12 @@ const resetSelection = () => {
   clearSelection()
   bulkError.value = ''
   bulkNotice.value = ''
+}
+
+const selectionMode = ref(false)
+const toggleSelectionMode = () => {
+  selectionMode.value = !selectionMode.value
+  if (!selectionMode.value) resetSelection()
 }
 
 const onFilters = (f: any) => {
@@ -417,6 +438,13 @@ const runBulkTag = async () => {
 @media (hover: none) {
   .selection .btn {
     height: 44px;
+  }
+}
+/* Fine-pointer devices already get the hover/focus checkbox on the card, so the
+   explicit selection toggle stays a touch-only affordance. */
+@media (hover: hover) and (pointer: fine) {
+  .select-toggle {
+    display: none;
   }
 }
 .gallery__error {

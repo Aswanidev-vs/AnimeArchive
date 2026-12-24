@@ -32,6 +32,7 @@
         :selected="selected.has(item.id)"
         :selectable="selectable"
         :editable="editable"
+        :selecting="selecting"
         mode="masonry"
         @toggle-select="emit('toggle-select', $event)"
         @toggle-favourite="emit('toggle-favourite', $event)"
@@ -48,6 +49,7 @@
       :selected="selected.has(item.id)"
       :selectable="selectable"
       :editable="editable"
+      :selecting="selecting"
       :mode="mode"
       @toggle-select="emit('toggle-select', $event)"
       @toggle-favourite="emit('toggle-favourite', $event)"
@@ -71,6 +73,7 @@ const props = withDefaults(
     selected: Set<string>
     selectable?: boolean
     editable?: boolean
+    selecting?: boolean
     emptyTitle?: string
     emptyDescription?: string
     maxColumns?: number
@@ -80,6 +83,7 @@ const props = withDefaults(
     mode: 'masonry',
     selectable: true,
     editable: true,
+    selecting: false,
     emptyTitle: 'No cuts here yet',
     emptyDescription: 'Upload a screenshot and it will be filed here as a cut.',
   },
