@@ -51,6 +51,10 @@ logger = logging.getLogger(__name__)
 BUNDLE_FORMAT = 'animearchive-full'
 BUNDLE_VERSION = 1
 MANIFEST_NAME = 'manifest.json'
+# Hard cap on decompressed manifest size, enforced while streaming (not just
+# from the central-directory header, which can lie). Real manifests are the
+# metadata sections only — far below this even for very large archives.
+MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 
 _EXT_BY_MIME = {
     'image/avif': '.avif',
@@ -141,19 +145,25 @@ def _image_payload(image) -> tuple[bytes, str] | None:
     return payload, mime_type
 
 
-def _collection_cover_payload(collection) -> tuple[bytes, str] | None:
+def _collection_cover_payload(collection) -> tuple[bytes, str, str] | None:
+    """``(bytes, mime_type, fallback_filename)`` for an uploaded cover.
+
+    The mime type comes only from sniffing the bytes — never from a file
+    extension — so ``mimeType`` in the manifest is honest even when the
+    stored cover bytes cannot be decoded (the importer will skip them).
+    """
     payload = _read_local_field(collection.cover_file)
-    fallback_name = ''
+    fallback_name = getattr(collection.cover_file, 'name', '') or ''
     if payload is None and collection.cover_drive_file_id:
         payload = _read_drive_bytes(collection.cover_drive_file_id)
         shot = DriveScreenshot.objects.filter(
             google_file_id=collection.cover_drive_file_id
         ).first()
-        fallback_name = shot.filename if shot is not None else ''
+        if shot is not None:
+            fallback_name = shot.filename
     if payload is None:
         return None
-    mime_type = _sniff_mime(payload) or _extension_for('', fallback_name)
-    return payload, mime_type
+    return payload, _sniff_mime(payload), fallback_name
 
 
 def _portable_cover_url(value: str) -> str:
@@ -252,9 +262,9 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                     )
                     found = None
                 if found is not None:
-                    payload, mime_type = found
+                    payload, mime_type, fallback_name = found
                     ref = _file_ref('files/covers/', collection.pk, payload,
-                                    mime_type)
+                                    mime_type, fallback_name)
                     archive.writestr(ref['path'], payload)
                     file_bytes_total += len(payload)
                 row['coverFile'] = ref
@@ -323,6 +333,31 @@ def _safe_entry_path(value) -> str | None:
     return value
 
 
+class _EntryTooLarge(Exception):
+    """A ZIP entry decompressed past the caller's byte cap mid-stream."""
+
+
+def _read_entry_capped(archive: zipfile.ZipFile, info, cap: int) -> bytes:
+    """Read one entry, aborting as soon as more than ``cap`` bytes decompress.
+
+    ``ZipInfo.file_size`` comes from the archive's central directory and can
+    lie, so streaming with a hard cap — not a header check alone — is what
+    keeps a crafted entry from expanding unbounded in worker memory.
+    """
+    chunks = []
+    total = 0
+    with archive.open(info, 'r') as handle:
+        while True:
+            chunk = handle.read(1024 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > cap:
+                raise _EntryTooLarge
+            chunks.append(chunk)
+    return b''.join(chunks)
+
+
 def _read_manifest(archive: zipfile.ZipFile) -> dict:
     try:
         info = archive.getinfo(MANIFEST_NAME)
@@ -330,8 +365,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> dict:
         raise ArchiveBundleError(
             'This ZIP is not an AnimeArchive bundle: manifest.json is missing.'
         ) from None
+    if info.file_size > MANIFEST_MAX_BYTES:
+        raise ArchiveBundleError('The bundle manifest is too large.')
     try:
-        payload = json.loads(archive.read(info).decode('utf-8-sig'))
+        raw = _read_entry_capped(archive, info, MANIFEST_MAX_BYTES)
+        payload = json.loads(raw.decode('utf-8-sig'))
+    except _EntryTooLarge:
+        raise ArchiveBundleError('The bundle manifest is too large.') from None
     except (UnicodeDecodeError, json.JSONDecodeError, zipfile.BadZipFile) as exc:
         raise ArchiveBundleError(
             'The bundle manifest is not valid JSON.'
@@ -382,7 +422,12 @@ def _verified_entry_bytes(archive, ref, *, label, warnings, max_file_bytes):
         )
         return None
     try:
-        payload = archive.read(info)
+        payload = _read_entry_capped(archive, info, max_file_bytes)
+    except _EntryTooLarge:
+        warnings.append(
+            f'{label}: bundled file exceeds the per-file bundle limit; skipped.'
+        )
+        return None
     except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
         warnings.append(f'{label}: bundled file could not be read; skipped.')
         logger.warning('Bundle import could not read %s: %s', path, exc)

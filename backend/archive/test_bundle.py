@@ -14,6 +14,7 @@ from django.test.utils import override_settings
 from PIL import Image as PILImage
 from rest_framework import status
 
+from archive import bundle as bundle_module
 from archive.ingest import local_account
 from archive.models import Anime, Collection, Episode, Image, Tag
 from gdrive import services as drive_services
@@ -561,22 +562,61 @@ class BundleImportTests(ArchiveBase):
 
         bad_zip = self._import_zip(b'PK\x03\x04garbage-not-a-zip')
         self.assertEqual(bad_zip.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('not a readable ZIP', bad_zip.json()['file'])
+        self.assertIn(
+            'not a readable AnimeArchive bundle', bad_zip.json()['file']
+        )
 
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w') as archive:
             archive.writestr('files/a.png', payload)
         no_manifest = self._import_zip(buffer.getvalue())
         self.assertEqual(no_manifest.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('manifest.json is missing', no_manifest.json()['file'])
+        self.assertIn(
+            'not a readable AnimeArchive bundle', no_manifest.json()['file']
+        )
 
         wrong_format = minimal_manifest()
         wrong_format['format'] = 'something-else'
         wrong = self._import_zip(bundle_bytes(wrong_format, {}))
         self.assertEqual(wrong.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('not an AnimeArchive', wrong.json()['file'])
+        self.assertIn(
+            'not a readable AnimeArchive bundle', wrong.json()['file']
+        )
 
         self.assertEqual(Anime.objects.filter(title='Bundle Series').count(), 1)
+
+    def test_oversized_manifest_rejected_before_any_writes(self):
+        payload = png_bytes((6, 6, 6))
+        raw = bundle_bytes(
+            minimal_manifest(images=[
+                image_row('i1', 'Capped Cut', file_ref('files/a.png', payload)),
+            ]),
+            {'files/a.png': payload},
+        )
+        with mock.patch.object(bundle_module, 'MANIFEST_MAX_BYTES', 64):
+            res = self._import_zip(raw)
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn(
+            'not a readable AnimeArchive bundle', res.json()['file']
+        )
+        self.assertFalse(Anime.objects.filter(title='Bundle Series').exists())
+        self.assertFalse(Image.objects.filter(title='Capped Cut').exists())
+
+    def test_stored_name_extension_matches_decoded_bytes(self):
+        payload = jpeg_bytes()
+        ref = file_ref('files/mismatch.png', payload, mime_type='image/png')
+        raw = bundle_bytes(
+            minimal_manifest(images=[
+                image_row('i1', 'Mismatch Cut', ref),
+            ]),
+            {'files/mismatch.png': payload},
+        )
+        res = self._import_zip(raw)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['files']['stored'], 1)
+        image = Image.objects.get(title='Mismatch Cut')
+        self.assertEqual(image.mime_type, 'image/jpeg')
+        self.assertTrue(image.original.name.endswith('.jpg'), image.original.name)
 
     def test_bundle_over_size_limit_rejected_before_writes(self):
         payload = png_bytes((4, 4, 4))

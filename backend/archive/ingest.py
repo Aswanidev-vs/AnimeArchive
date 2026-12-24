@@ -299,6 +299,12 @@ def attach_stored_image(
             {'original': f'Expected an image, received {mime_type or "unknown"}.'}
         )
 
+    # The stored name must carry the decoded type's extension, not whatever
+    # suffix the caller guessed (a bundle path can lie about its contents).
+    if not (isinstance(extension, str) and extension.startswith('.')):
+        extension = '.img'
+    stored_name = f"{Path(stored_name).stem or 'frame'}{extension}"
+
     upload = io.BytesIO(payload)
     upload.name = stored_name
     thumbnail = build_thumbnail(upload)

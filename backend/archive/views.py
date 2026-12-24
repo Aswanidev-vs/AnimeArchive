@@ -1117,13 +1117,15 @@ class ArchiveImportView(APIView):
                     result = import_bundle(
                         upload, user=_authenticated_user(request)
                     )
-                except ArchiveBundleError as exc:
+                except ArchiveBundleError:
                     return Response(
-                        {'file': str(exc)}, status=status.HTTP_400_BAD_REQUEST
+                        {'file': 'This file is not a readable AnimeArchive bundle.'},
+                        status=status.HTTP_400_BAD_REQUEST,
                     )
-                except ArchiveImportError as exc:
+                except ArchiveImportError:
                     return Response(
-                        {'detail': str(exc)}, status=status.HTTP_400_BAD_REQUEST
+                        {'detail': 'The bundle manifest is not a valid AnimeArchive export.'},
+                        status=status.HTTP_400_BAD_REQUEST,
                     )
                 except OSError:
                     return Response(
