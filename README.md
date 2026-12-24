@@ -355,7 +355,9 @@ before they can be previewed or deleted again.
 - **Favourites** and **Recently added** views.
 - **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
   per-file progress, Title, Series combobox, Type, Season, Episode, optional
-  Episode title, tag capsules, optional Timestamp and Notes. New series are created on first
+  Episode title, tag capsules, optional Timestamp, optional Characters
+  (comma-separated) and Notes. A + tile at the end of the strip queues more
+  images without closing the modal. New series are created on first
   upload and reused by name. Queued thumbnails can be dragged to reorder the
   upload (or removed individually with their x button). Signing in is required
   to open the uploader.

@@ -183,6 +183,17 @@
           </label>
 
           <label class="queue__field">
+            <span class="queue__label">Characters <span class="queue__optional">(optional)</span></span>
+            <input
+              v-model="activeItem.metadata.characters"
+              class="field"
+              placeholder="Ren, Yuki"
+              aria-describedby="characters-hint"
+            />
+            <span id="characters-hint" class="queue__hint">Separate characters with commas.</span>
+          </label>
+
+          <label class="queue__field">
             <span class="queue__label">Notes <span class="queue__optional">(optional)</span></span>
             <textarea
               v-model="activeItem.metadata.notes"
@@ -200,45 +211,58 @@
 
       <template #actions>
         <div class="up-foot">
-          <div v-if="queue.length" class="up-strip" role="group" aria-label="Queued cuts">
-            <div
-              v-for="item in queue"
-              :key="item.id"
-              class="up-slot"
-              :class="{
-                'is-active': item.id === activeId,
-                'is-dragging': item.id === draggingQueueId,
-                'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
-              }"
-              :data-queue-id="item.id"
-              title="Drag, or press the arrow keys, to reorder"
-              @pointerdown="onQueuePointerDown(item, $event)"
-            >
-              <button
-                type="button"
-                class="up-thumb"
-                :class="{ [`is-${item.status}`]: true }"
-                :aria-pressed="item.id === activeId"
-                :aria-label="`Edit ${item.file.name} (drag or use left and right arrow keys to reorder)`"
-                @click="selectQueueItem(item)"
-                @keydown.left.prevent="moveQueueItem(item.id, -1)"
-                @keydown.right.prevent="moveQueueItem(item.id, 1)"
+          <div v-if="queue.length" class="up-strip-row">
+            <div class="up-strip" role="group" aria-label="Queued cuts">
+              <div
+                v-for="item in queue"
+                :key="item.id"
+                class="up-slot"
+                :class="{
+                  'is-active': item.id === activeId,
+                  'is-dragging': item.id === draggingQueueId,
+                  'is-drop-target': item.id === dragOverQueueId && item.id !== draggingQueueId,
+                }"
+                :data-queue-id="item.id"
+                title="Drag, or press the arrow keys, to reorder"
+                @pointerdown="onQueuePointerDown(item, $event)"
               >
-                <img :src="item.previewUrl" alt="" draggable="false" />
-                <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
-              </button>
-              <button
-                type="button"
-                class="up-thumb__remove"
-                :disabled="item.status === 'uploading'"
-                :aria-label="`Remove ${item.file.name} from queue`"
-                title="Remove from queue"
-                @pointerdown.stop
-                @click.stop="remove(item.id)"
-              >
-                <X :size="11" />
-              </button>
+                <button
+                  type="button"
+                  class="up-thumb"
+                  :class="{ [`is-${item.status}`]: true }"
+                  :aria-pressed="item.id === activeId"
+                  :aria-label="`Edit ${item.file.name} (drag or use left and right arrow keys to reorder)`"
+                  @click="selectQueueItem(item)"
+                  @keydown.left.prevent="moveQueueItem(item.id, -1)"
+                  @keydown.right.prevent="moveQueueItem(item.id, 1)"
+                >
+                  <img :src="item.previewUrl" alt="" draggable="false" />
+                  <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
+                </button>
+                <button
+                  type="button"
+                  class="up-thumb__remove"
+                  :disabled="item.status === 'uploading'"
+                  :aria-label="`Remove ${item.file.name} from queue`"
+                  title="Remove from queue"
+                  @pointerdown.stop
+                  @click.stop="remove(item.id)"
+                >
+                  <X :size="11" />
+                </button>
+              </div>
             </div>
+            <!-- Sits outside the scrolling strip so a long queue can still take
+                 another image without closing the modal to reach the dropzone. -->
+            <button
+              type="button"
+              class="up-add"
+              aria-label="Add more images"
+              title="Add more images"
+              @click="pick"
+            >
+              <Plus :size="18" aria-hidden="true" />
+            </button>
           </div>
 
           <div class="up-foot__actions">
@@ -280,7 +304,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Upload, Check, X } from '@lucide/vue'
+import { Upload, Check, Plus, X } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
@@ -583,6 +607,7 @@ const addFiles = (files: File[]) => {
     selectionError.value = `Skipped ${rejected.join('; ')}.`
   }
 
+  const addedIds: string[] = []
   for (const f of accepted) {
     const id = `q${Date.now()}-${Math.random()}`
     const previewUrl = URL.createObjectURL(f)
@@ -599,16 +624,20 @@ const addFiles = (files: File[]) => {
         season: 1,
         episodeNumber: 1,
         episodeTitle: '',
+        characters: '',
         tags: [],
         timecode: '',
         notes: '',
       },
     })
     tagDrafts.value[id] = ''
+    addedIds.push(id)
   }
 
-  if (accepted.length) {
-    activeId.value = queue.value.find((item) => item.status === 'queued')?.id ?? activeId.value
+  if (addedIds.length) {
+    // Land on the first cut of the batch just added, so appending to a queue
+    // opens the new image instead of yanking back to the oldest queued one.
+    activeId.value = addedIds[0] ?? activeId.value
     modalOpen.value = true
   }
 }
@@ -817,7 +846,9 @@ const startUpload = async () => {
     await invalidateUploadData(queryClient)
   }
   const hasError = queue.value.some((item) => item.status === 'error')
-  if (!hasError && successCount.value) {
+  // Cuts added mid-upload stay queued, so keep the modal open for them.
+  const hasPending = queue.value.some((item) => item.status === 'queued')
+  if (!hasError && !hasPending && successCount.value) {
     setTimeout(() => {
       modalOpen.value = false
     }, 900)
@@ -940,14 +971,48 @@ const startUpload = async () => {
   justify-content: flex-end;
   gap: 8px;
 }
+.up-strip-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
 .up-strip {
   display: flex;
-  flex-shrink: 0;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 12px;
   overflow-x: auto;
   /* The per-thumb x hangs outside the thumb box, so the scroll container needs
      its own room or it clips the button and the first drop-target ring. */
   padding: 8px 8px 4px 2px;
+}
+/* Same 56px box as a queue thumbnail, and outside the scrolling strip so it
+   stays reachable however many cuts are queued. */
+.up-add {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 56px;
+  height: 56px;
+  /* Lines up with the thumbnails under the strip's top padding. */
+  margin-top: 8px;
+  padding: 0;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-2);
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-1) var(--ease),
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.up-add:hover,
+.up-add:focus-visible {
+  border-color: var(--text-muted);
+  background: var(--elevated);
+  color: var(--text);
 }
 .up-slot {
   position: relative;
@@ -1271,6 +1336,9 @@ const startUpload = async () => {
   .up-strip {
     /* The larger remove target hangs 8px past the thumb. */
     padding: 10px 10px 4px 2px;
+  }
+  .up-add {
+    margin-top: 10px;
   }
   .up-thumb__remove {
     top: -8px;
