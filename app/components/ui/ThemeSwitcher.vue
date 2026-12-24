@@ -3,7 +3,7 @@
     class="theme-switch"
     type="button"
     :aria-label="`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`"
-    :title="`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`"
+    :title="`${modeLabel} theme — switch to ${theme === 'dark' ? 'light' : 'dark'}`"
     @click="toggle"
   >
     <Sun v-if="theme === 'dark'" :size="16" />
@@ -12,8 +12,11 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Sun, Moon } from '@lucide/vue'
-const { theme, toggle } = useTheme()
+
+const { theme, mode, toggle } = useTheme()
+const modeLabel = computed(() => mode.value[0]!.toUpperCase() + mode.value.slice(1))
 </script>
 
 <style scoped>

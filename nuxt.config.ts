@@ -65,9 +65,12 @@ export default defineNuxtConfig({
       ],
       script: [
         {
-          // Apply the saved theme before first paint so light mode does not flash dark
+          // Apply the saved theme before first paint so light/system/custom
+          // modes do not flash wrong. The custom branch mirrors
+          // deriveCustomVars in useTheme.ts (all five accent vars, text
+          // accent contrast-adjusted against every base surface) — keep in sync.
           textContent:
-            "(function(){try{var t=localStorage.getItem('aa-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})()",
+            "(function(){try{var m=localStorage.getItem('aa-theme');var t='dark';if(m==='light'||m==='dark'){t=m}else if(m==='system'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}else if(m==='custom'){try{var c=JSON.parse(localStorage.getItem('aa-theme-custom')||'{}');if(c.base==='light')t='light';if(typeof c.accent==='string'&&/^#[0-9a-f]{6}$/i.test(c.accent)){var r=parseInt(c.accent.slice(1,3),16),g=parseInt(c.accent.slice(3,5),16),b=parseInt(c.accent.slice(5,7),16);function lum(x,y,z){function f(v){v/=255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4)}return 0.2126*f(x)+0.7152*f(y)+0.0722*f(z)}function cr(x,y,z,u,v,w){var a=lum(x,y,z),d=lum(u,v,w);return (Math.max(a,d)+0.05)/(Math.min(a,d)+0.05)}var surfs=t==='dark'?[[7,8,12],[16,19,27],[23,27,38],[32,38,54]]:[[233,236,245],[255,255,255],[243,245,251],[230,234,244]];function passes(x,y,z){for(var i=0;i<surfs.length;i++){if(cr(x,y,z,surfs[i][0],surfs[i][1],surfs[i][2])<4.5)return false}return true}var ar=r,ag=g,ab=b;if(!passes(ar,ag,ab)){var ww=1e9,wb=1e9,i;for(i=0;i<surfs.length;i++){ww=Math.min(ww,cr(255,255,255,surfs[i][0],surfs[i][1],surfs[i][2]));wb=Math.min(wb,cr(0,0,0,surfs[i][0],surfs[i][1],surfs[i][2]))}var gw=ww>=wb,gr=gw?255:0,gg=gw?255:0,gb=gw?255:0;for(i=1;i<=20;i++){var tt=i/20,nr=r+(gr-r)*tt,ng=g+(gg-g)*tt,nb=b+(gb-b)*tt;if(passes(nr,ng,nb)){ar=nr;ag=ng;ab=nb;break}ar=gr;ag=gg;ab=gb}}function hx(v){return ('0'+Math.round(v).toString(16)).slice(-2)}function hex(x,y,z){return '#'+hx(x)+hx(y)+hx(z)}var s=document.documentElement.style;s.setProperty('--accent',hex(ar,ag,ab));s.setProperty('--accent-fill',hex(r,g,b));s.setProperty('--accent-fill-hover',hex(r*0.88,g*0.88,b*0.88));s.setProperty('--accent-soft','rgba('+r+', '+g+', '+b+', '+(t==='dark'?'0.2':'0.12')+')');s.setProperty('--accent-ink',cr(r,g,b,16,19,27)>=cr(r,g,b,255,255,255)?'#10131b':'#ffffff')}}catch(e){}}}document.documentElement.setAttribute('data-theme',t)}catch(e){}})()",
         },
       ],
       link: [
