@@ -254,6 +254,15 @@ MAX_UPLOAD_SIZE_MB = int(os.environ.get('MAX_UPLOAD_SIZE_MB', '50'))
 GOOGLE_DRIVE_MAX_UPLOAD_MB = int(
     os.environ.get('GOOGLE_DRIVE_MAX_UPLOAD_MB', str(MAX_UPLOAD_SIZE_MB))
 )
+# Full-archive bundle (.zip) transfers: an archive of many cuts legitimately
+# exceeds the single-image cap, so bundles get their own (larger) ceiling.
+# Imports are synchronous; the cap documents the supported bundle size.
+ARCHIVE_BUNDLE_MAX_UPLOAD_MB = int(
+    os.environ.get('ARCHIVE_BUNDLE_MAX_UPLOAD_MB', '512')
+)
+ARCHIVE_BUNDLE_MAX_FILE_MB = int(
+    os.environ.get('ARCHIVE_BUNDLE_MAX_FILE_MB', str(MAX_UPLOAD_SIZE_MB))
+)
 # Signed Drive preview URLs stay stable within this window (seconds) so
 # browsers can cache them; each token is valid for 1x–2x the window.
 DRIVE_PREVIEW_URL_TTL_SECONDS = int(
@@ -282,4 +291,6 @@ CORS_ALLOW_CREDENTIALS = env_bool('CORS_ALLOW_CREDENTIALS', False)
 
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
 # Whole-request limit must clear the largest accepted upload plus form fields.
-DATA_UPLOAD_MAX_MEMORY_SIZE = (max(MAX_UPLOAD_SIZE_MB, GOOGLE_DRIVE_MAX_UPLOAD_MB) + 5) * 1024 * 1024
+DATA_UPLOAD_MAX_MEMORY_SIZE = (
+    max(MAX_UPLOAD_SIZE_MB, GOOGLE_DRIVE_MAX_UPLOAD_MB, ARCHIVE_BUNDLE_MAX_UPLOAD_MB) + 5
+) * 1024 * 1024

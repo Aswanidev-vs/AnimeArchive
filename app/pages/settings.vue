@@ -498,25 +498,29 @@
           <div class="row row--stack">
             <span class="row__key">Export</span>
             <span class="row__val">
-              Series, episodes, collections, tags and every cut's metadata as one JSON file.
+              Metadata (.json): series, episodes, collections, tags and every cut's details. Full archive (.zip): the same metadata plus every stored image file, for rebuilding the archive under a new account.
             </span>
           </div>
         </div>
         <div class="drive-actions">
           <button class="btn btn--primary" type="button" :disabled="exporting" @click="exportArchive">
             <Download :size="15" />
-            {{ exporting ? 'Preparing…' : 'Export archive' }}
+            {{ exporting ? 'Preparing…' : 'Export metadata (.json)' }}
+          </button>
+          <button class="btn" type="button" :disabled="exporting" @click="exportFullArchive">
+            <Download :size="15" />
+            {{ exporting ? 'Preparing…' : 'Export full archive (.zip)' }}
           </button>
         </div>
         <p class="card__note">
-          Single cuts are deleted from the viewer; a collection is deleted from its own page.
+          The .zip contains every private image — treat it like a backup. Single cuts are deleted from the viewer; a collection is deleted from its own page.
         </p>
 
         <div class="rows">
           <div class="row row--stack">
             <span class="row__key">Import</span>
             <span class="row__val">
-              Restore series, episodes, collections, tags and cut metadata from an AnimeArchive JSON export. Image bytes and Drive files are not included.
+              Restore from a metadata (.json) or full-archive (.zip) AnimeArchive export. A .zip also restores image files into your connected Drive (or local disk).
             </span>
           </div>
         </div>
@@ -524,7 +528,7 @@
           <input
             ref="importInput"
             type="file"
-            accept="application/json,.json"
+            accept="application/json,.json,application/zip,.zip"
             class="sr-only"
             @change="onImportFile"
           />
@@ -534,7 +538,7 @@
           </button>
         </div>
         <p class="card__note">
-          Existing series, episodes, tags and collections are kept and matched by name; imported cuts start with metadata only.
+          Existing series, episodes, tags and collections are kept and matched by name. JSON imports stay metadata-only; .zip imports bring the images back too, and re-importing the same bundle changes nothing.
         </p>
 
         <p v-if="dataNotice" class="form-note" role="status">{{ dataNotice }}</p>
@@ -763,6 +767,28 @@ const exportArchive = async () => {
   }
 }
 
+const exportFullArchive = async () => {
+  dataNotice.value = ''
+  dataError.value = ''
+  let detail = 'This ZIP contains every private image in the archive. Treat it like a backup — anyone with the file can see every cut.'
+  try {
+    const summary = await api.exportBundleSummary()
+    detail += `\n\n${summary.images} cuts, about ${formatBytes(summary.totalBytes)} of stored images.`
+  } catch {
+    /* the generic warning still applies */
+  }
+  if (!window.confirm(`${detail}\n\nDownload it now?`)) return
+  exporting.value = true
+  try {
+    await api.exportArchive('zip')
+    dataNotice.value = 'Full archive bundle downloaded.'
+  } catch (error) {
+    dataError.value = errorMessage(error, 'Could not export the full archive.')
+  } finally {
+    exporting.value = false
+  }
+}
+
 const importSummary = (result: ImportResult): string => {
   const sections = [
     { label: 'series', ...result.anime },
@@ -773,7 +799,12 @@ const importSummary = (result: ImportResult): string => {
   ]
   const counts = sections.map((section) => `${section.created + section.updated} ${section.label}`)
   const updated = sections.reduce((total, section) => total + section.updated, 0)
-  const summary = `Imported ${counts.join(', ')}.`
+  let summary = `Imported ${counts.join(', ')}.`
+  if (result.files) {
+    const { stored, existing, failed, coversStored } = result.files
+    summary += ` Images: ${stored} restored, ${existing} already present, ${failed} failed.`
+    if (coversStored > 0) summary += ` ${coversStored} covers restored.`
+  }
   return updated > 0
     ? `${summary} ${updated} existing ${updated === 1 ? 'record was' : 'records were'} updated.`
     : summary

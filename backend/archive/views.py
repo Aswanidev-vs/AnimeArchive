@@ -6,6 +6,7 @@ page's tools and are the only additions beyond that contract.
 """
 
 import json
+from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
@@ -22,6 +23,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from archive import avatars, covers
+from archive.bundle import (
+    ArchiveBundleError,
+    build_bundle_spool,
+    import_bundle,
+)
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
     ingest_image,
@@ -963,6 +969,16 @@ class ArchiveExportView(APIView):
     permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
+        # 'mode', not DRF's reserved 'format' query parameter (used for
+        # content negotiation, where 'zip' would 404 before reaching us).
+        export_format = (request.query_params.get('mode') or 'json').strip().lower()
+        if export_format not in {'json', 'zip'}:
+            return Response(
+                {'detail': 'Export mode must be "json" or "zip".'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if export_format == 'zip':
+            return self._bundle_response(request)
         stamp = timezone.now()
         response = StreamingHttpResponse(
             self._stream(request, stamp),
@@ -970,6 +986,60 @@ class ArchiveExportView(APIView):
         )
         response['Content-Disposition'] = (
             f'attachment; filename="animearchive-export-{stamp:%Y%m%d-%H%M}.json"'
+        )
+        return response
+
+    def _bundle_response(self, request):
+        """`GET /api/export/?mode=zip` -- full bundle ZIP (manifest + files/).
+
+        `&summary=1` returns counts/sizes only, so Settings can warn with
+        real numbers before the member downloads every private image.
+        """
+        summary = (request.query_params.get('summary') or '').strip().lower()
+        if summary in {'1', 'true', 'yes'}:
+            total = Image.objects.aggregate(total=Sum('file_size'))['total'] or 0
+            return Response(
+                {
+                    'format': 'zip',
+                    'images': Image.objects.count(),
+                    'totalBytes': int(total),
+                }
+            )
+        stamp = timezone.now()
+        try:
+            spool_path = build_bundle_spool(
+                request,
+                stamp,
+                anime_qs=anime_queryset(),
+                episode_qs=episode_queryset(),
+                tag_qs=Tag.objects.all(),
+                collection_qs=collection_queryset().visible_to(
+                    _authenticated_user(request)
+                ),
+                image_qs=image_queryset(),
+            )
+        except Exception:
+            return Response(
+                {'detail': 'The full archive could not be built.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        def stream_spool():
+            try:
+                with open(spool_path, 'rb') as handle:
+                    while True:
+                        chunk = handle.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        yield chunk
+            finally:
+                Path(spool_path).unlink(missing_ok=True)
+
+        response = StreamingHttpResponse(
+            stream_spool(), content_type='application/zip'
+        )
+        response['Content-Disposition'] = (
+            f'attachment; filename="animearchive-bundle-{stamp:%Y%m%d-%H%M}.zip"'
         )
         return response
 
@@ -1004,9 +1074,12 @@ class ArchiveImportView(APIView):
     """`POST /api/import/` — metadata-only, idempotent import of an export.
 
     Accepts the JSON export as a multipart upload in the ``file`` field or as
-    a raw ``application/json`` body. Image bytes and image source URLs are
-    never imported (see ``archive.importer``); the whole import commits or
-    rolls back as one transaction.
+    a raw ``application/json`` body, and full-archive bundle ZIPs (detected
+    by their ``PK`` signature) as multipart uploads. JSON imports never carry
+    image bytes (see ``archive.importer``) and commit or roll back as one
+    transaction; bundle imports restore metadata the same way, then store
+    each verified file into the importing member's own Drive (or local disk)
+    with per-file warnings (see ``archive.bundle``).
     """
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
@@ -1025,6 +1098,41 @@ class ArchiveImportView(APIView):
                     {'file': 'Attach a JSON export file in the "file" field.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            try:
+                upload.seek(0)
+                header = upload.read(4)
+                upload.seek(0)
+            except (OSError, ValueError, AttributeError):
+                header = b''
+            if header.startswith(b'PK'):
+                bundle_max_mb = int(
+                    getattr(settings, 'ARCHIVE_BUNDLE_MAX_UPLOAD_MB', 512)
+                )
+                if upload.size > bundle_max_mb * 1024 * 1024:
+                    return Response(
+                        {'file': f'Maximum upload size is {bundle_max_mb} MB.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                try:
+                    result = import_bundle(
+                        upload, user=_authenticated_user(request)
+                    )
+                except ArchiveBundleError:
+                    return Response(
+                        {'file': 'This file is not a readable AnimeArchive bundle.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                except ArchiveImportError:
+                    return Response(
+                        {'detail': 'The bundle manifest is not a valid AnimeArchive export.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                except OSError:
+                    return Response(
+                        {'file': 'The export file could not be read.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                return Response(result, status=status.HTTP_200_OK)
             if upload.size > max_bytes:
                 return Response(
                     {'file': f'Maximum upload size is {settings.MAX_UPLOAD_SIZE_MB} MB.'},

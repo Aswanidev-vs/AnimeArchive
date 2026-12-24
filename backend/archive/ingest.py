@@ -177,6 +177,163 @@ def _drive_account(connection, uploader: User | None) -> StorageAccount:
     return account
 
 
+_CONNECTION_UNSET = object()
+
+
+def _persist_image_bytes(
+    image, *, payload, mime_type, stored_name, thumbnail, uploader, connection,
+    drive_description='', drive_tags='',
+):
+    """Store ``payload`` for ``image`` and record its locations.
+
+    Shared by fresh uploads (``ingest_image``) and full-bundle imports
+    (``attach_stored_image``) so both land bytes, thumbnails, preview-cache
+    seeds and Drive compensation identically. Local bytes go to the archive
+    disk; Drive bytes go to the uploader's own ``ScreenshotLibrary/<series>``
+    before the row is saved, and any later failure deletes the landed Drive
+    file again. Returns the Drive screenshot row, or None for local storage.
+    """
+    if connection is None:
+        image.original.save(stored_name, ContentFile(payload), save=False)
+        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+        image.save()
+
+        account = local_account()
+        for location_type, field in (
+            (ImageLocation.ORIGINAL, image.original),
+            (ImageLocation.THUMBNAIL, image.thumbnail),
+        ):
+            if not field:
+                continue
+            ImageLocation.objects.get_or_create(
+                image=image,
+                storage_account=account,
+                object_key=field.name,
+                defaults={
+                    'location_type': location_type,
+                    'verification_status': ImageLocation.VERIFIED,
+                    'size_bytes': field.size,
+                },
+            )
+        return None
+
+    # Bytes go to the uploader's own Drive, inside ScreenshotLibrary/<series>;
+    # the archive row keeps only metadata plus locations pointing at the
+    # Drive file ids. Upload before saving the row so a Drive failure
+    # leaves no phantom frame.
+    drive_folder_name = image.anime.title
+    drive_shot = drive_services.upload_screenshot(
+        connection,
+        uploader,
+        ContentFile(payload, name=stored_name),
+        stored_name,
+        mime_type,
+        description=drive_description,
+        tags=drive_tags,
+        series_name=drive_folder_name,
+    )
+    # The Drive file has landed; everything from here until the caller's
+    # transaction commits must either finish or remove those bytes again,
+    # or a failed upload would leave an orphan file in the member's Drive.
+    try:
+        # Seed the preview cache with the exact uploaded bytes so the first
+        # preview request does not need to fetch the file back from Drive.
+        # Caching is best-effort and must never fail a landed Drive upload.
+        try:
+            drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+        except Exception:
+            pass
+        # A small derived thumbnail stays on local disk so gallery cards never
+        # download the full Drive original; Drive remains the source of truth.
+        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+        image.save()
+
+        account = _drive_account(connection, uploader)
+        ImageLocation.objects.create(
+            image=image,
+            storage_account=account,
+            object_key=drive_shot.google_file_id,
+            location_type=ImageLocation.ORIGINAL,
+            verification_status=ImageLocation.VERIFIED,
+            size_bytes=image.file_size,
+        )
+        if image.thumbnail:
+            ImageLocation.objects.create(
+                image=image,
+                storage_account=local_account(),
+                object_key=image.thumbnail.name,
+                location_type=ImageLocation.THUMBNAIL,
+                verification_status=ImageLocation.VERIFIED,
+                size_bytes=image.thumbnail.size,
+            )
+    except Exception:
+        try:
+            drive_services.delete_drive_file(
+                drive_shot, folder_name=drive_folder_name
+            )
+        except Exception:
+            pass
+        raise
+    return drive_shot
+
+
+def attach_stored_image(
+    image, *, payload, mime_type, extension, width, height, stored_name,
+    uploader, connection=_CONNECTION_UNSET, drive_description='', drive_tags='',
+) -> Image:
+    """Attach already-canonical stored bytes to an existing ``Image`` row.
+
+    Used by full-archive bundle imports: the bundle carries the archive's
+    stored form verbatim (checksum-stable, so re-imports dedupe exactly),
+    thumbnails are regenerated like fresh uploads, and bytes land on the
+    importing member's own Drive (or local disk when they have no Drive).
+    Pass ``connection=None`` to force local storage; omit it to resolve the
+    uploader's connection (raising when it needs re-authentication).
+    """
+    if not payload:
+        raise serializers.ValidationError(
+            {'original': 'An image file is required.'}
+        )
+    if not (mime_type or '').lower().startswith(ALLOWED_MIME_PREFIX):
+        raise serializers.ValidationError(
+            {'original': f'Expected an image, received {mime_type or "unknown"}.'}
+        )
+
+    # The stored name must carry the decoded type's extension, not whatever
+    # suffix the caller guessed (a bundle path can lie about its contents).
+    if not (isinstance(extension, str) and extension.startswith('.')):
+        extension = '.img'
+    stored_name = f"{Path(stored_name).stem or 'frame'}{extension}"
+
+    upload = io.BytesIO(payload)
+    upload.name = stored_name
+    thumbnail = build_thumbnail(upload)
+    resolved = (
+        _drive_connection_for(uploader)
+        if connection is _CONNECTION_UNSET
+        else connection
+    )
+
+    image.width = width
+    image.height = height
+    image.mime_type = mime_type
+    image.file_size = len(payload)
+    image.checksum_sha256 = _checksum(payload)
+    image.upload_status = Image.UPLOAD_READY
+    _persist_image_bytes(
+        image,
+        payload=payload,
+        mime_type=mime_type,
+        stored_name=stored_name,
+        thumbnail=thumbnail,
+        uploader=uploader,
+        connection=resolved,
+        drive_description=drive_description,
+        drive_tags=drive_tags,
+    )
+    return image
+
+
 def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image:
     upload = validated_data.pop('original', None)
     tag_names = validated_data.pop('tags', []) or []
@@ -210,90 +367,19 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         upload_status=Image.UPLOAD_READY,
     )
 
-    drive_shot = None
-    drive_folder_name = ''
-    if connection is None:
-        image.original.save(stored_name, ContentFile(payload), save=False)
-        image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
-        image.save()
-
-        account = local_account()
-        for location_type, field in (
-            (ImageLocation.ORIGINAL, image.original),
-            (ImageLocation.THUMBNAIL, image.thumbnail),
-        ):
-            if not field:
-                continue
-            ImageLocation.objects.get_or_create(
-                image=image,
-                storage_account=account,
-                object_key=field.name,
-                defaults={
-                    'location_type': location_type,
-                    'verification_status': ImageLocation.VERIFIED,
-                    'size_bytes': field.size,
-                },
-            )
-    else:
-        # Bytes go to the uploader's own Drive, inside ScreenshotLibrary/<series>;
-        # the archive row keeps only metadata plus locations pointing at the
-        # Drive file ids. Upload before saving the row so a Drive failure
-        # leaves no phantom frame.
-        drive_folder_name = image.anime.title
-        drive_shot = drive_services.upload_screenshot(
-            connection,
-            uploader,
-            ContentFile(payload, name=stored_name),
-            stored_name,
-            mime_type,
-            description=str(
-                validated_data.get('description') or validated_data.get('notes') or ''
-            ),
-            tags=','.join(tag_names),
-            series_name=drive_folder_name,
-        )
-        # The Drive file has landed; everything from here until the caller's
-        # transaction commits must either finish or remove those bytes again,
-        # or a failed upload would leave an orphan file in the member's Drive.
-        try:
-            # Seed the preview cache with the exact uploaded bytes so the first
-            # preview request does not need to fetch the file back from Drive.
-            # Caching is best-effort and must never fail a landed Drive upload.
-            try:
-                drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
-            except Exception:
-                pass
-            # A small derived thumbnail stays on local disk so gallery cards never
-            # download the full Drive original; Drive remains the source of truth.
-            image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
-            image.save()
-
-            account = _drive_account(connection, uploader)
-            ImageLocation.objects.create(
-                image=image,
-                storage_account=account,
-                object_key=drive_shot.google_file_id,
-                location_type=ImageLocation.ORIGINAL,
-                verification_status=ImageLocation.VERIFIED,
-                size_bytes=image.file_size,
-            )
-            if image.thumbnail:
-                ImageLocation.objects.create(
-                    image=image,
-                    storage_account=local_account(),
-                    object_key=image.thumbnail.name,
-                    location_type=ImageLocation.THUMBNAIL,
-                    verification_status=ImageLocation.VERIFIED,
-                    size_bytes=image.thumbnail.size,
-                )
-        except Exception:
-            try:
-                drive_services.delete_drive_file(
-                    drive_shot, folder_name=drive_folder_name
-                )
-            except Exception:
-                pass
-            raise
+    drive_shot = _persist_image_bytes(
+        image,
+        payload=payload,
+        mime_type=mime_type,
+        stored_name=stored_name,
+        thumbnail=thumbnail,
+        uploader=uploader,
+        connection=connection,
+        drive_description=str(
+            validated_data.get('description') or validated_data.get('notes') or ''
+        ),
+        drive_tags=','.join(tag_names),
+    )
 
     try:
         image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
@@ -302,7 +388,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         if drive_shot is not None:
             try:
                 drive_services.delete_drive_file(
-                    drive_shot, folder_name=drive_folder_name
+                    drive_shot, folder_name=image.anime.title
                 )
             except Exception:
                 pass

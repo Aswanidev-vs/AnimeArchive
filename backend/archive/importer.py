@@ -465,6 +465,9 @@ def _import_collections(
             continue
         description = _clean_str(raw.get('description'))
         cover_url = _clean_collection_cover_url(raw.get('coverUrl'))
+        # A full-bundle manifest may reference an archived cut as the cover;
+        # JSON exports never carry it (their coverUrl is cleaned above).
+        cover_image = _lookup(image_map, raw.get('coverImageId'))
         raw_visibility = raw.get('visibility')
         visibility = (
             raw_visibility
@@ -501,6 +504,7 @@ def _import_collections(
                 name=name,
                 description=description,
                 cover_url=cover_url,
+                cover_image=cover_image,
                 visibility=create_visibility,
             )
             result['collections']['created'] += 1
@@ -510,6 +514,9 @@ def _import_collections(
                 changed = True
             if cover_url and collection.cover_url != cover_url:
                 collection.cover_url = cover_url
+                changed = True
+            if cover_image is not None and collection.cover_image_id != cover_image.pk:
+                collection.cover_image = cover_image
                 changed = True
             if visibility and collection.visibility != visibility:
                 can_own = (
@@ -563,12 +570,12 @@ def _import_collections(
     return collection_map
 
 
-def import_archive(payload, *, user: User | None = None) -> dict:
-    """Import an export document and return per-section created/updated counts.
+def _run_import(payload, *, user: User | None = None):
+    """Import ``payload`` and return ``(result, anime_map, episode_map, image_map, collection_map)``.
 
-    Raises ``ArchiveImportError`` when the document is not a usable export
-    (non-object, a recognized section that is not a list, or no recognized
-    sections at all). Row-level problems are reported in ``warnings``.
+    The maps key export ids to the rows they resolved to. ``import_archive``
+    discards them; the full-bundle importer needs them to attach restored
+    image bytes and covers to the rows this import created or matched.
     """
     if not isinstance(payload, dict):
         raise ArchiveImportError('The import payload must be a JSON object.')
@@ -600,8 +607,19 @@ def import_archive(payload, *, user: User | None = None) -> dict:
         image_map = _import_images(
             payload.get('images', []), anime_map, episode_map, result
         )
-        _import_collections(
+        collection_map = _import_collections(
             payload.get('collections', []), image_map, result, owner
         )
 
+    return result, anime_map, episode_map, image_map, collection_map
+
+
+def import_archive(payload, *, user: User | None = None) -> dict:
+    """Import an export document and return per-section created/updated counts.
+
+    Raises ``ArchiveImportError`` when the document is not a usable export
+    (non-object, a recognized section that is not a list, or no recognized
+    sections at all). Row-level problems are reported in ``warnings``.
+    """
+    result, *_maps = _run_import(payload, user=user)
     return result
