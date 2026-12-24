@@ -65,9 +65,11 @@ export default defineNuxtConfig({
       ],
       script: [
         {
-          // Apply the saved theme before first paint so light mode does not flash dark
+          // Apply the saved theme before first paint so light/system/custom
+          // modes do not flash wrong. Custom paints the raw accent fill +
+          // soft tint/ink here; the app refines the text accent on init.
           textContent:
-            "(function(){try{var t=localStorage.getItem('aa-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})()",
+            "(function(){try{var m=localStorage.getItem('aa-theme');var t='dark';if(m==='light'||m==='dark'){t=m}else if(m==='system'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'}else if(m==='custom'){try{var c=JSON.parse(localStorage.getItem('aa-theme-custom')||'{}');if(c.base==='light')t='light';if(typeof c.accent==='string'&&/^#[0-9a-f]{6}$/i.test(c.accent)){var r=parseInt(c.accent.slice(1,3),16),g=parseInt(c.accent.slice(3,5),16),b=parseInt(c.accent.slice(5,7),16);var s=document.documentElement.style;s.setProperty('--accent-fill',c.accent);s.setProperty('--accent-soft','rgba('+r+', '+g+', '+b+', '+(t==='dark'?'0.2':'0.12')+')');s.setProperty('--accent-ink',((0.299*r+0.587*g+0.114*b)/255>0.6?'#10131b':'#ffffff'))}}catch(e){}}}document.documentElement.setAttribute('data-theme',t)}catch(e){}})()",
         },
       ],
       link: [

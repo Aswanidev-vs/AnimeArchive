@@ -169,14 +169,59 @@
         <header class="card__head">
           <h2 class="card__title">Appearance</h2>
         </header>
-        <div class="row">
+        <div class="row row--stack">
           <span class="row__key">Theme</span>
-          <span class="row__val row__val--inline">
-            {{ theme === 'dark' ? 'Dark' : 'Light' }}
-            <ThemeSwitcher />
-          </span>
+          <div class="theme-modes" role="radiogroup" aria-label="Theme">
+            <button
+              v-for="option in themeOptions"
+              :key="option.value"
+              type="button"
+              role="radio"
+              class="theme-mode"
+              :class="{ 'is-on': mode === option.value }"
+              :aria-checked="mode === option.value"
+              @click="setMode(option.value)"
+            >
+              <component :is="option.icon" :size="15" aria-hidden="true" />
+              {{ option.label }}
+            </button>
+          </div>
         </div>
-        <p class="card__note">Dark is the night desk. Light is the paper sheet.</p>
+        <div v-if="mode === 'custom'" class="theme-custom">
+          <label class="theme-custom__field" for="custom-accent">
+            <span class="label">Accent</span>
+            <input
+              id="custom-accent"
+              class="theme-custom__color"
+              type="color"
+              :value="custom.accent"
+              @input="onCustomAccentInput"
+            />
+          </label>
+          <div class="theme-custom__base" role="group" aria-label="Custom theme base">
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-on': custom.base === 'dark' }"
+              :aria-pressed="custom.base === 'dark'"
+              @click="setCustomBase('dark')"
+            >
+              Dark base
+            </button>
+            <button
+              type="button"
+              class="btn btn--sm"
+              :class="{ 'is-on': custom.base === 'light' }"
+              :aria-pressed="custom.base === 'light'"
+              @click="setCustomBase('light')"
+            >
+              Light base
+            </button>
+          </div>
+        </div>
+        <p class="card__note">
+          Dark is the night desk. Light is the paper sheet. System follows your device appearance; Custom picks your own accent over a dark or light base.
+        </p>
       </section>
 
       <section class="panel card card--wide">
@@ -577,7 +622,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, RefreshCw, Smartphone, Trash2, Upload } from '@lucide/vue'
+import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, Moon, Palette, RefreshCw, Smartphone, Sun, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
 import type {
@@ -601,7 +646,18 @@ import {
 import { AVATAR_MAX_BYTES, isAvatarType } from '~/utils/avatar'
 import { formatBytes, shortDate } from '~/utils/catalog'
 
-const { theme } = useTheme()
+const { mode, custom, setMode, setCustomAccent, setCustomBase } = useTheme()
+
+const themeOptions = [
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'system', label: 'System', icon: Monitor },
+  { value: 'custom', label: 'Custom', icon: Palette },
+] as const
+
+const onCustomAccentInput = (event: Event) => {
+  setCustomAccent((event.target as HTMLInputElement).value)
+}
 const queryClient = useQueryClient()
 const { data: sessionData } = useSessionQuery()
 const sessionUser = computed(() => sessionData.value ?? null)
@@ -1826,5 +1882,73 @@ const disconnectGoogle = async () => {
   select.field {
     height: 44px;
   }
+}
+.theme-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.theme-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.theme-mode:hover {
+  background: var(--elevated);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+.theme-mode.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.theme-mode:focus-visible,
+.theme-custom__color:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.theme-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px;
+  margin-top: 12px;
+}
+.theme-custom__field {
+  display: grid;
+  gap: 6px;
+}
+.theme-custom__color {
+  width: 52px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+  cursor: pointer;
+}
+.theme-custom__base {
+  display: flex;
+  gap: 8px;
+}
+.theme-custom__base .btn.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
 }
 </style>
