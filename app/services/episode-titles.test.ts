@@ -1,11 +1,12 @@
 /// <reference types="bun" />
 import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { resetAniListCachesForTests } from './anilist'
+import { fetchWithTimeout, resetAniListCachesForTests } from './anilist'
 import {
   findStreamingEpisodeTitle,
   parseStreamingEpisodeTitle,
   pickJikanEpisodeTitle,
+  pickTvmazeEpisodeTitle,
   resetEpisodeTitleCacheForTests,
   resolveEpisodeTitle,
 } from './episode-titles'
@@ -21,6 +22,11 @@ let jikanEpisodesPage: (malId: number, page: number) => unknown
 let jikanSearchData: unknown[] = []
 let jikanFail = false
 let anilistQueries: string[] = []
+let anilistSearchData: unknown[] = []
+let tvmazeSearchData: unknown[] = []
+let tvmazeEpisodesData: unknown[] = []
+let jikan429Once = false
+let jikanEpisodeCalls = 0
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -37,6 +43,12 @@ function installFetchStub() {
     if (url.includes('api.jikan.moe')) {
       if (jikanFail) return jsonResponse({ status: 429 }, 429)
       if (url.includes('/episodes')) {
+        if (jikan429Once && jikanEpisodeCalls++ === 0) {
+          return new Response(JSON.stringify({ status: 429 }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
+          })
+        }
         const match = url.match(/\/anime\/(\d+)\/episodes\?page=(\d+)/)
         if (!match) return jsonResponse({}, 404)
         return jsonResponse(jikanEpisodesPage(Number(match[1]), Number(match[2])))
@@ -47,6 +59,9 @@ function installFetchStub() {
     if (url.includes('graphql.anilist.co')) {
       const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
       anilistQueries.push(body.query ?? '')
+      if ((body.query ?? '').includes('Page')) {
+        return jsonResponse({ data: { Page: { media: anilistSearchData } } })
+      }
       return jsonResponse({
         data: {
           Media: {
@@ -55,6 +70,12 @@ function installFetchStub() {
           },
         },
       })
+    }
+    if (url.includes('api.tvmaze.com/search/shows')) {
+      return jsonResponse(tvmazeSearchData)
+    }
+    if (url.includes('api.tvmaze.com/shows/') && url.includes('/episodes')) {
+      return jsonResponse(tvmazeEpisodesData)
     }
     return jsonResponse({}, 404)
   })
@@ -90,6 +111,11 @@ beforeEach(() => {
   jikanSearchData = []
   jikanFail = false
   anilistQueries = []
+  anilistSearchData = []
+  tvmazeSearchData = []
+  tvmazeEpisodesData = []
+  jikan429Once = false
+  jikanEpisodeCalls = 0
   jikanEpisodesPage = () => ({ data: [], pagination: { has_next_page: false, last_visible_page: 1 } })
 })
 
@@ -212,6 +238,73 @@ describe('resolveEpisodeTitle', () => {
       resolveEpisodeTitle({ anilistId: 16498, seriesName: 'Attack on Titan' }, 1),
     ).resolves.toBeNull()
     await expect(resolveEpisodeTitle({ malId: 16498 }, 0)).resolves.toBeNull()
+  })
+
+  it('retries a transient Jikan 429 and still resolves', async () => {
+    installFetchStub()
+    jikan429Once = true
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'After Retry' })
+    const resolved = await resolveEpisodeTitle({ malId: 16498 }, 1)
+    expect(resolved).toEqual({ title: 'After Retry', source: 'jikan' })
+    expect(jikanEpisodeCalls).toBeGreaterThanOrEqual(2)
+  })
+
+  it('falls back to AniList found by exact series name when no ids are known', async () => {
+    installFetchStub()
+    anilistSearchData = [{
+      id: 16498,
+      idMal: null,
+      title: { english: 'Attack on Titan', romaji: 'Shingeki no Kyojin', native: '進撃の巨人' },
+      synonyms: [],
+      coverImage: { extraLarge: 'https://example.com/cover.jpg' },
+    }]
+    anilistMedia = { idMal: null, streamingTitles: ['Episode 1 - By Name'] }
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
+    expect(resolved).toEqual({ title: 'By Name', source: 'anilist' })
+  })
+
+  it('falls back to TVMaze when Jikan and AniList miss', async () => {
+    installFetchStub()
+    tvmazeSearchData = [{ score: 0.9, show: { id: 919, name: 'Attack on Titan' } }]
+    tvmazeEpisodesData = [
+      { name: 'Special Recap', season: 0, number: 1 },
+      { name: 'To You, 2,000 Years in the Future', season: 1, number: 1 },
+      { name: 'That Day', season: 1, number: 2 },
+    ]
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
+    expect(resolved).toEqual({
+      title: 'To You, 2,000 Years in the Future',
+      source: 'tvmaze',
+    })
+  })
+
+  it('picks TVMaze titles by exact season and number only', () => {
+    const episodes = [
+      { name: 'Special', season: 0, number: 1 },
+      { name: 'First', season: 1, number: 1 },
+      { name: 'Finale of S1', season: 1, number: 12 },
+      { name: '  ', season: 2, number: 1 },
+    ]
+    expect(pickTvmazeEpisodeTitle(episodes, 1, 1)).toBe('First')
+    expect(pickTvmazeEpisodeTitle(episodes, 2, 1)).toBeNull()
+    expect(pickTvmazeEpisodeTitle(episodes, 1, 2)).toBeNull()
+  })
+})
+
+describe('fetchWithTimeout', () => {
+  it('aborts a hung request at the timeout instead of waiting forever', async () => {
+    globalThis.fetch = mock((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted')
+        err.name = 'AbortError'
+        reject(err)
+      })
+    })) as unknown as typeof fetch
+    const started = Date.now()
+    const error = await fetchWithTimeout('https://api.jikan.moe/v4/anime/1/episodes', {}, 30)
+      .then(() => null, (err: unknown) => err)
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect((error as Error).name).toBe('AbortError')
   })
 })
 
