@@ -356,42 +356,53 @@ function tvmazeNameCandidates(seriesName: string): string[] {
   return stripped && stripped !== trimmed ? [trimmed, stripped] : [trimmed]
 }
 
-async function searchTvmazeShowId(
-  seriesName: string,
-  signal?: AbortSignal,
-): Promise<number | null> {
+/** Season implied by a MAL-style suffix ("… Season 2" / "… Part 3"), if present. */
+function seasonFromSeriesName(seriesName: string): number | null {
+  const match = seriesName.match(/\b(?:season|part)\s*(\d+)\s*$/i)
+  if (!match?.[1]) return null
+  const season = Number(match[1])
+  return Number.isInteger(season) && season >= 1 ? season : null
+}
+
+async function searchTvmazeShowId(seriesName: string): Promise<number | null> {
   const key = normalizeSeriesQuery(seriesName)
   if (!key) return null
   let pending = tvmazeShowCache.get(key)
   if (!pending) {
     pending = (async () => {
-      try {
-        const candidates = tvmazeNameCandidates(seriesName)
-        const wanted = candidates.map(normalizeTitleKey)
-        // A season-suffixed query can return no TVmaze results at all, so
-        // search each candidate form (full name first, then the bare show).
-        for (const candidate of candidates) {
-          const body = await fetchTvmazeJson(
+      const candidates = tvmazeNameCandidates(seriesName)
+      const wanted = candidates.map(normalizeTitleKey)
+      let failed = false
+      // A season-suffixed query can return no TVmaze results at all, so
+      // search each candidate form (full name first, then the bare show);
+      // one candidate failing must not skip the rest. Fetches carry no
+      // caller signal (timeout only): this promise is shared via the cache,
+      // so one caller's abort must not poison it for the others.
+      for (const candidate of candidates) {
+        let body: unknown
+        try {
+          body = await fetchTvmazeJson(
             `${TVMAZE_BASE}/search/shows?q=${encodeURIComponent(candidate)}`,
-            signal,
           )
-          if (!Array.isArray(body)) continue
-          for (const item of body) {
-            if (!item || typeof item !== 'object') continue
-            const show = (item as { show?: unknown }).show
-            if (!show || typeof show !== 'object') continue
-            const entry = show as { id?: unknown; name?: unknown }
-            const id = entry.id
-            const name = cleanText(entry.name)
-            if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || !name) continue
-            if (wanted.includes(normalizeTitleKey(name))) return id
-          }
+        } catch {
+          failed = true
+          continue
         }
-        return null
-      } catch {
-        tvmazeShowCache.delete(key)
-        return null
+        if (!Array.isArray(body)) continue
+        for (const item of body) {
+          if (!item || typeof item !== 'object') continue
+          const show = (item as { show?: unknown }).show
+          if (!show || typeof show !== 'object') continue
+          const entry = show as { id?: unknown; name?: unknown }
+          const id = entry.id
+          const name = cleanText(entry.name)
+          if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || !name) continue
+          if (wanted.includes(normalizeTitleKey(name))) return id
+        }
       }
+      // Only cache a clean miss; a failed search may succeed on retry.
+      if (failed) tvmazeShowCache.delete(key)
+      return null
     })()
     tvmazeShowCache.set(key, pending)
     evictOldest(tvmazeShowCache)
@@ -403,16 +414,16 @@ function findTvmazeEpisodeTitle(
   showId: number,
   season: number,
   episodeNumber: number,
-  signal?: AbortSignal,
 ): Promise<string | null> {
   const key = `${showId}:${season}:${episodeNumber}`
   let pending = tvmazeEpisodeCache.get(key)
   if (!pending) {
     pending = (async () => {
       try {
+        // No caller signal: the cached promise is shared, so one caller's
+        // abort must not resolve a spurious miss for the others.
         const body = await fetchTvmazeJson(
           `${TVMAZE_BASE}/shows/${showId}/episodebynumber?season=${season}&number=${episodeNumber}`,
-          signal,
         )
         if (!body || typeof body !== 'object') return null
         return cleanText((body as { name?: unknown }).name)
@@ -467,13 +478,16 @@ export async function resolveEpisodeTitle(
     }
 
     if (ctx.seriesName?.trim()) {
-      const showId = await searchTvmazeShowId(ctx.seriesName, signal)
+      const showId = await searchTvmazeShowId(ctx.seriesName)
       if (showId) {
+        // Archive season wins; a name suffix ("… Season 2") only fills in
+        // when no season was supplied, never silently defaults a later
+        // season's request to season 1.
         const season =
           Number.isInteger(ctx.season) && (ctx.season as number) >= 1
             ? (ctx.season as number)
-            : 1
-        const title = await findTvmazeEpisodeTitle(showId, season, episodeNumber, signal)
+            : (seasonFromSeriesName(ctx.seriesName) ?? 1)
+        const title = await findTvmazeEpisodeTitle(showId, season, episodeNumber)
         if (title) return { title, source: 'tvmaze' }
       }
     }
