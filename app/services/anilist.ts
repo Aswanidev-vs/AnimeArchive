@@ -92,6 +92,88 @@ interface RawSearchBody {
 
 const cache = new Map<string, AnimeSeriesSuggestion[]>()
 
+export function abortError(): Error {
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError())
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(abortError())
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/**
+ * Fetch with a hard timeout composed with the caller's signal. Without this
+ * a hung upstream (Jikan routinely stalls) blocks the lookup until the
+ * browser's TCP timeout, minutes later.
+ */
+export async function fetchWithTimeout(
+  input: string,
+  init: RequestInit,
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<Response> {
+  // An already-aborted signal never fires the listener below, so reject
+  // immediately instead of starting a fetch nobody is listening for.
+  if (signal?.aborted) throw abortError()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const onAbort = () => controller.abort()
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    return await fetch(input, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onAbort)
+  }
+}
+
+function retryDelayMs(response: Response): number {
+  const header = response.headers.get('Retry-After')
+  const seconds = header ? Number(header) : Number.NaN
+  const requested = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 1000
+  return Math.min(Math.max(requested, 200), 6000)
+}
+
+/**
+ * Fetch with a per-attempt timeout and one bounded retry on 429/503,
+ * honoring Retry-After (capped). Jikan (60/min + upstream MAL limits),
+ * AniList (currently degraded to 30/min) and TVMaze all rate-limit this
+ * way; without a retry a single transient 429 loses the whole lookup.
+ */
+export async function fetchWithRetry(
+  input: string,
+  init: RequestInit,
+  options: { timeoutMs: number; retries?: number; signal?: AbortSignal },
+): Promise<Response> {
+  const retries = options.retries ?? 1
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetchWithTimeout(input, init, options.timeoutMs, options.signal)
+    const retryable = response.status === 429 || response.status === 503
+    if (!retryable || attempt >= retries) return response
+    try {
+      await response.body?.cancel()
+    } catch {
+      /* best-effort */
+    }
+    await sleepWithAbort(retryDelayMs(response), options.signal)
+  }
+}
+
 export function normalizeSeriesQuery(query: string): string {
   return query.trim().replace(/\s+/g, ' ').toLowerCase()
 }
@@ -264,15 +346,19 @@ export async function searchAnimeSeries(
   const cached = cache.get(key)
   if (cached) return cached
 
-  const response = await fetch(ANILIST_ENDPOINT, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
+  const response = await fetchWithTimeout(
+    ANILIST_ENDPOINT,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ query: SEARCH_QUERY, variables: { search } }),
     },
-    body: JSON.stringify({ query: SEARCH_QUERY, variables: { search } }),
+    8000,
     signal,
-  })
+  )
 
   if (!response.ok) {
     throw new Error(`AniList search failed (${response.status})`)
@@ -357,15 +443,18 @@ export async function fetchAniListMediaById(
   if (!pending) {
     pending = (async () => {
       try {
-        const response = await fetch(ANILIST_ENDPOINT, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
+        const response = await fetchWithRetry(
+          ANILIST_ENDPOINT,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({ query: MEDIA_BY_ID_QUERY, variables: { id: anilistId } }),
           },
-          body: JSON.stringify({ query: MEDIA_BY_ID_QUERY, variables: { id: anilistId } }),
-          signal,
-        })
+          { timeoutMs: 8000, retries: 1, signal },
+        )
         if (!response.ok) throw new Error(`AniList lookup failed (${response.status})`)
         const parsed = (await response.json()) as unknown
         if (!parsed || typeof parsed !== 'object') return empty

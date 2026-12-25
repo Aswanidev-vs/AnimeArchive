@@ -1,7 +1,7 @@
 /// <reference types="bun" />
 import { ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import { resetAniListCachesForTests } from './anilist'
+import { fetchWithTimeout, resetAniListCachesForTests } from './anilist'
 import {
   findStreamingEpisodeTitle,
   parseStreamingEpisodeTitle,
@@ -24,6 +24,9 @@ let anilistQueries: string[] = []
 let tvmazeShows: unknown[] = []
 let tvmazeEpisodes: Record<string, unknown> = {}
 let tvmazeSearchFailFor = ''
+let anilistSearchData: unknown[] = []
+let jikan429Once = false
+let jikanEpisodeCalls = 0
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -48,6 +51,12 @@ function installFetchStub() {
     const host = hostnameOf(url)
     if (host === 'api.jikan.moe') {
       if (jikanFail) return jsonResponse({ status: 429 }, 429)
+      if (url.includes('/episodes') && jikan429Once && jikanEpisodeCalls++ === 0) {
+        return new Response(JSON.stringify({ status: 429 }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
+        })
+      }
       if (url.includes('/episodes')) {
         const match = url.match(/\/anime\/(\d+)\/episodes\?page=(\d+)/)
         if (!match) return jsonResponse({}, 404)
@@ -59,6 +68,9 @@ function installFetchStub() {
     if (host === 'graphql.anilist.co') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
       anilistQueries.push(body.query ?? '')
+      if ((body.query ?? '').includes('Page')) {
+        return jsonResponse({ data: { Page: { media: anilistSearchData } } })
+      }
       return jsonResponse({
         data: {
           Media: {
@@ -116,6 +128,9 @@ beforeEach(() => {
   tvmazeShows = []
   tvmazeEpisodes = {}
   tvmazeSearchFailFor = ''
+  anilistSearchData = []
+  jikan429Once = false
+  jikanEpisodeCalls = 0
   jikanEpisodesPage = () => ({ data: [], pagination: { has_next_page: false, last_visible_page: 1 } })
 })
 
@@ -289,6 +304,58 @@ describe('resolveEpisodeTitle', () => {
     tvmazeShows = [{ show: { id: 1, name: 'Attack on Titan: Junior High' } }]
     tvmazeEpisodes = { '1:1:1': { name: 'Wrong Show' } }
     await expect(resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)).resolves.toBeNull()
+  })
+
+  it('retries a transient Jikan 429 and still resolves', async () => {
+    installFetchStub()
+    jikan429Once = true
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'After Retry' })
+    const resolved = await resolveEpisodeTitle({ malId: 16498 }, 1)
+    expect(resolved).toEqual({ title: 'After Retry', source: 'jikan' })
+    expect(jikanEpisodeCalls).toBeGreaterThanOrEqual(2)
+  })
+
+  it('falls back to AniList found by exact series name when no ids are known', async () => {
+    installFetchStub()
+    anilistSearchData = [{
+      id: 16498,
+      idMal: null,
+      title: { english: 'Attack on Titan', romaji: 'Shingeki no Kyojin', native: '進撃の巨人' },
+      synonyms: [],
+      coverImage: { extraLarge: 'https://example.com/cover.jpg' },
+    }]
+    anilistMedia = { idMal: null, streamingTitles: ['Episode 1 - By Name'] }
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
+    expect(resolved).toEqual({ title: 'By Name', source: 'anilist' })
+  })
+})
+
+describe('fetchWithTimeout', () => {
+  it('aborts a hung request at the timeout instead of waiting forever', async () => {
+    globalThis.fetch = mock((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted')
+        err.name = 'AbortError'
+        reject(err)
+      })
+    })) as unknown as typeof fetch
+    const started = Date.now()
+    const error = await fetchWithTimeout('https://api.jikan.moe/v4/anime/1/episodes', {}, 30)
+      .then(() => null, (err: unknown) => err)
+    expect(Date.now() - started).toBeLessThan(2000)
+    expect((error as Error).name).toBe('AbortError')
+  })
+
+  it('rejects immediately on a pre-aborted signal without fetching', async () => {
+    const fetchMock = installFetchStub()
+    const error = await fetchWithTimeout(
+      'https://graphql.anilist.co',
+      {},
+      1000,
+      AbortSignal.abort(),
+    ).then(() => null, (err: unknown) => err)
+    expect((error as Error).name).toBe('AbortError')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 

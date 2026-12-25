@@ -1,4 +1,9 @@
-import { fetchAniListMediaById, normalizeSeriesQuery } from './anilist'
+import {
+  fetchAniListMediaById,
+  fetchWithRetry,
+  normalizeSeriesQuery,
+  searchAnimeSeries,
+} from './anilist'
 
 export interface EpisodeTitleContext {
   anilistId?: number | null
@@ -108,38 +113,17 @@ function scheduleJikan<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T
   return pending
 }
 
-/** Caller signal plus a hard timeout, so a dead upstream cannot stall the lookup. */
-function signalWithTimeout(
-  signal: AbortSignal | undefined,
-  timeoutMs: number,
-): { signal: AbortSignal; cleanup: () => void } {
-  const controller = new AbortController()
-  if (signal?.aborted) controller.abort()
-  const onAbort = () => controller.abort()
-  signal?.addEventListener('abort', onAbort, { once: true })
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-    },
-  }
-}
-
 async function fetchJikanJson(url: string, signal?: AbortSignal): Promise<unknown> {
   return scheduleJikan(async () => {
-    const timed = signalWithTimeout(signal, REQUEST_TIMEOUT_MS)
-    try {
-      const response = await fetch(url, {
-        signal: timed.signal,
-        headers: { Accept: 'application/json' },
-      })
-      if (!response.ok) throw new Error(`Jikan request failed (${response.status})`)
-      return await response.json()
-    } finally {
-      timed.cleanup()
-    }
+    // Timeout + one Retry-After-aware retry inside the throttle: a bare
+    // 429 (60/min, or MAL throttling Jikan) must not lose the lookup.
+    const response = await fetchWithRetry(
+      url,
+      { headers: { Accept: 'application/json' } },
+      { timeoutMs: REQUEST_TIMEOUT_MS, retries: 1, signal },
+    )
+    if (!response.ok) throw new Error(`Jikan request failed (${response.status})`)
+    return response.json()
   }, signal)
 }
 
@@ -336,17 +320,13 @@ function evictOldest<T>(cache: Map<string, T>): void {
 }
 
 async function fetchTvmazeJson(url: string, signal?: AbortSignal): Promise<unknown> {
-  const timed = signalWithTimeout(signal, REQUEST_TIMEOUT_MS)
-  try {
-    const response = await fetch(url, {
-      signal: timed.signal,
-      headers: { Accept: 'application/json' },
-    })
-    if (!response.ok) throw new Error(`TVmaze request failed (${response.status})`)
-    return await response.json()
-  } finally {
-    timed.cleanup()
-  }
+  const response = await fetchWithRetry(
+    url,
+    { headers: { Accept: 'application/json' } },
+    { timeoutMs: REQUEST_TIMEOUT_MS, retries: 1, signal },
+  )
+  if (!response.ok) throw new Error(`TVmaze request failed (${response.status})`)
+  return response.json()
 }
 
 /** TVmaze has one entry per show; MAL-style "… Season 2" names must also match the bare show name. */
@@ -475,6 +455,30 @@ export async function resolveEpisodeTitle(
       streamingTitles ??= (await fetchAniListMediaById(ctx.anilistId, signal)).streamingTitles
       const title = findStreamingEpisodeTitle(streamingTitles, episodeNumber)
       if (title) return { title, source: 'anilist' }
+    }
+
+    // No picked suggestion: find the AniList entry by exact series name
+    // instead of skipping the AniList fallback for manual entries.
+    if (!ctx.anilistId && ctx.seriesName?.trim()) {
+      try {
+        const suggestions = await searchAnimeSeries(ctx.seriesName, signal)
+        const wanted = normalizeTitleKey(ctx.seriesName)
+        const exact = suggestions.find((suggestion) =>
+          [suggestion.title, suggestion.english, suggestion.romaji, suggestion.native, ...suggestion.synonyms]
+            .some((value) => value && normalizeTitleKey(value) === wanted),
+        )
+        if (exact) {
+          const media = await fetchAniListMediaById(exact.id, signal)
+          const title = findStreamingEpisodeTitle(media.streamingTitles, episodeNumber)
+          if (title) return { title, source: 'anilist' }
+          if (media.idMal && media.idMal !== malId) {
+            const viaMal = await findJikanEpisodeTitle(ctx, media.idMal, episodeNumber, signal)
+            if (viaMal) return { title: viaMal, source: 'jikan' }
+          }
+        }
+      } catch {
+        /* fall through to TVmaze */
+      }
     }
 
     if (ctx.seriesName?.trim()) {
