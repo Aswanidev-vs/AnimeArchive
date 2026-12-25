@@ -1484,6 +1484,7 @@ const disconnectGoogle = async () => {
 }
 .drive-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
 }
