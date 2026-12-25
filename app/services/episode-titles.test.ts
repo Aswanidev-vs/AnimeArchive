@@ -336,6 +336,24 @@ describe('resolveEpisodeTitle', () => {
     const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
     expect(resolved).toEqual({ title: 'By Name', source: 'anilist' })
   })
+
+  it('tries Jikan with the AniList idMal when the context MAL id misses', async () => {
+    installFetchStub()
+    anilistSearchData = [{
+      id: 16498,
+      idMal: 222,
+      title: { english: 'Attack on Titan', romaji: 'Shingeki no Kyojin', native: '進撃の巨人' },
+      synonyms: [],
+      coverImage: { extraLarge: 'https://example.com/cover.jpg' },
+    }]
+    anilistMedia = { idMal: 222, streamingTitles: [] }
+    jikanEpisodesPage = jikanPage(222, 1, { 1: 'Via Second Candidate' })
+    const resolved = await resolveEpisodeTitle(
+      { malId: 111, seriesName: 'Attack on Titan' },
+      1,
+    )
+    expect(resolved).toEqual({ title: 'Via Second Candidate', source: 'jikan' })
+  })
 })
 
 describe('fetchWithTimeout', () => {

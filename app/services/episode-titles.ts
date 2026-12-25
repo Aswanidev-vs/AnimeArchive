@@ -438,12 +438,13 @@ export async function resolveEpisodeTitle(
     let streamingTitles: string[] | null = null
     let anilistId: number | null =
       typeof ctx.anilistId === 'number' && ctx.anilistId > 0 ? ctx.anilistId : null
+    let malIdFromAnilist: number | null = null
 
     const loadAnilist = async () => {
       if (!anilistId || streamingTitles !== null) return
       const media = await fetchAniListMediaById(anilistId, signal)
       streamingTitles = media.streamingTitles
-      if (!malId) malId = media.idMal
+      malIdFromAnilist = media.idMal
     }
 
     if (anilistId) {
@@ -471,15 +472,26 @@ export async function resolveEpisodeTitle(
       if (title) return { title, source: 'anilist' }
     }
 
-    let source: EpisodeTitleSource = 'jikan'
-    if (!malId && ctx.seriesName?.trim()) {
-      malId = await searchJikanByTitle(ctx.seriesName, signal)
-      source = 'jikan-title-search'
+    // Try every MAL id the chain produced: the context id first, then the
+    // AniList entry's id when it differs — either may be the right entry.
+    const triedMalIds = new Set<number>()
+    const tryJikan = async (
+      candidate: number | null,
+      source: EpisodeTitleSource,
+    ): Promise<ResolvedEpisodeTitle | null> => {
+      if (!candidate || triedMalIds.has(candidate)) return null
+      triedMalIds.add(candidate)
+      const title = await findJikanEpisodeTitle(ctx, candidate, episodeNumber, signal)
+      return title ? { title, source } : null
     }
-
-    if (malId) {
-      const title = await findJikanEpisodeTitle(ctx, malId, episodeNumber, signal)
-      if (title) return { title, source }
+    const direct = await tryJikan(malId, 'jikan')
+    if (direct) return direct
+    const viaAnilist = await tryJikan(malIdFromAnilist, 'jikan')
+    if (viaAnilist) return viaAnilist
+    if (!malId && !malIdFromAnilist && ctx.seriesName?.trim()) {
+      const found = await searchJikanByTitle(ctx.seriesName, signal)
+      const searched = await tryJikan(found, 'jikan-title-search')
+      if (searched) return searched
     }
 
     if (ctx.seriesName?.trim()) {
