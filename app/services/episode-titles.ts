@@ -61,7 +61,8 @@ export function parseStreamingEpisodeTitle(
   const rawNumber = match[1]
   if (!rawNumber) return null
   const episodeNumber = Number(rawNumber.replace(/,/g, ''))
-  const title = (match[2] ?? '').trim()
+  // Crunchyroll-style part markers ("… (1)") are not part of the title.
+  const title = (match[2] ?? '').trim().replace(/\s*\(\d+\)$/, '')
   if (!Number.isInteger(episodeNumber) || episodeNumber < 1 || !title) return null
   return { episodeNumber, title }
 }
@@ -419,9 +420,11 @@ function findTvmazeEpisodeTitle(
 }
 
 /**
- * Resolve an episode title: Jikan (by MAL id, else exact title search) first,
- * then AniList streaming episodes, then TVmaze (exact series-name match).
- * Never rejects — null means the caller leaves the field for manual entry.
+ * Resolve an episode title: AniList streaming episodes first (reachable
+ * everywhere, while Jikan stalls or times out on some networks), then
+ * Jikan (by MAL id, else exact title search), then TVmaze (exact
+ * series-name match). Never rejects — null means the caller leaves the
+ * field for manual entry.
  */
 export async function resolveEpisodeTitle(
   ctx: EpisodeTitleContext,
@@ -433,33 +436,22 @@ export async function resolveEpisodeTitle(
     let malId: number | null =
       typeof ctx.malId === 'number' && ctx.malId > 0 ? ctx.malId : null
     let streamingTitles: string[] | null = null
+    let anilistId: number | null =
+      typeof ctx.anilistId === 'number' && ctx.anilistId > 0 ? ctx.anilistId : null
+    let malIdFromAnilist: number | null = null
 
-    if (!malId && ctx.anilistId) {
-      const media = await fetchAniListMediaById(ctx.anilistId, signal)
+    const loadAnilist = async () => {
+      if (!anilistId || streamingTitles !== null) return
+      const media = await fetchAniListMediaById(anilistId, signal)
       streamingTitles = media.streamingTitles
-      malId = media.idMal
+      malIdFromAnilist = media.idMal
     }
 
-    let source: EpisodeTitleSource = 'jikan'
-    if (!malId && ctx.seriesName?.trim()) {
-      malId = await searchJikanByTitle(ctx.seriesName, signal)
-      source = 'jikan-title-search'
-    }
-
-    if (malId) {
-      const title = await findJikanEpisodeTitle(ctx, malId, episodeNumber, signal)
-      if (title) return { title, source }
-    }
-
-    if (ctx.anilistId) {
-      streamingTitles ??= (await fetchAniListMediaById(ctx.anilistId, signal)).streamingTitles
-      const title = findStreamingEpisodeTitle(streamingTitles, episodeNumber)
-      if (title) return { title, source: 'anilist' }
-    }
-
-    // No picked suggestion: find the AniList entry by exact series name
-    // instead of skipping the AniList fallback for manual entries.
-    if (!ctx.anilistId && ctx.seriesName?.trim()) {
+    if (anilistId) {
+      await loadAnilist()
+    } else if (ctx.seriesName?.trim()) {
+      // No picked suggestion: find the AniList entry by exact series name
+      // instead of skipping AniList for manual entries.
       try {
         const suggestions = await searchAnimeSeries(ctx.seriesName, signal)
         const wanted = normalizeTitleKey(ctx.seriesName)
@@ -468,17 +460,38 @@ export async function resolveEpisodeTitle(
             .some((value) => value && normalizeTitleKey(value) === wanted),
         )
         if (exact) {
-          const media = await fetchAniListMediaById(exact.id, signal)
-          const title = findStreamingEpisodeTitle(media.streamingTitles, episodeNumber)
-          if (title) return { title, source: 'anilist' }
-          if (media.idMal && media.idMal !== malId) {
-            const viaMal = await findJikanEpisodeTitle(ctx, media.idMal, episodeNumber, signal)
-            if (viaMal) return { title: viaMal, source: 'jikan' }
-          }
+          anilistId = exact.id
+          await loadAnilist()
         }
       } catch {
-        /* fall through to TVmaze */
+        /* fall through to Jikan/TVmaze */
       }
+    }
+    if (streamingTitles) {
+      const title = findStreamingEpisodeTitle(streamingTitles, episodeNumber)
+      if (title) return { title, source: 'anilist' }
+    }
+
+    // Try every MAL id the chain produced: the context id first, then the
+    // AniList entry's id when it differs — either may be the right entry.
+    const triedMalIds = new Set<number>()
+    const tryJikan = async (
+      candidate: number | null,
+      source: EpisodeTitleSource,
+    ): Promise<ResolvedEpisodeTitle | null> => {
+      if (!candidate || triedMalIds.has(candidate)) return null
+      triedMalIds.add(candidate)
+      const title = await findJikanEpisodeTitle(ctx, candidate, episodeNumber, signal)
+      return title ? { title, source } : null
+    }
+    const direct = await tryJikan(malId, 'jikan')
+    if (direct) return direct
+    const viaAnilist = await tryJikan(malIdFromAnilist, 'jikan')
+    if (viaAnilist) return viaAnilist
+    if (!malId && !malIdFromAnilist && ctx.seriesName?.trim()) {
+      const found = await searchJikanByTitle(ctx.seriesName, signal)
+      const searched = await tryJikan(found, 'jikan-title-search')
+      if (searched) return searched
     }
 
     if (ctx.seriesName?.trim()) {

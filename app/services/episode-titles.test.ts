@@ -146,7 +146,7 @@ describe('parseStreamingEpisodeTitle', () => {
       ),
     ).toEqual({
       episodeNumber: 1,
-      title: 'To You, 2,000 Years in the Future - The Fall of Zhiganshina (1)',
+      title: 'To You, 2,000 Years in the Future - The Fall of Zhiganshina',
     })
     expect(parseStreamingEpisodeTitle('Episode 12: Wound')).toEqual({
       episodeNumber: 12,
@@ -190,7 +190,7 @@ describe('resolveEpisodeTitle', () => {
     expect(anilistQueries).toHaveLength(0)
   })
 
-  it('falls back to AniList streaming titles when Jikan misses', async () => {
+  it('resolves from AniList streaming titles before Jikan', async () => {
     installFetchStub()
     jikanEpisodesPage = jikanPage(16498, 1, { 1: 'To You' })
     anilistMedia = {
@@ -199,6 +199,14 @@ describe('resolveEpisodeTitle', () => {
     }
     const resolved = await resolveEpisodeTitle({ malId: 16498, anilistId: 16498 }, 2)
     expect(resolved).toEqual({ title: 'That Day', source: 'anilist' })
+  })
+
+  it('prefers AniList streaming over Jikan when both have the episode', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'Jikan Title' })
+    anilistMedia = { idMal: 16498, streamingTitles: ['Episode 1 - AniList Title'] }
+    const resolved = await resolveEpisodeTitle({ malId: 16498, anilistId: 16498 }, 1)
+    expect(resolved).toEqual({ title: 'AniList Title', source: 'anilist' })
   })
 
   it('uses the AniList media idMal when the suggestion has none', async () => {
@@ -327,6 +335,24 @@ describe('resolveEpisodeTitle', () => {
     anilistMedia = { idMal: null, streamingTitles: ['Episode 1 - By Name'] }
     const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
     expect(resolved).toEqual({ title: 'By Name', source: 'anilist' })
+  })
+
+  it('tries Jikan with the AniList idMal when the context MAL id misses', async () => {
+    installFetchStub()
+    anilistSearchData = [{
+      id: 16498,
+      idMal: 222,
+      title: { english: 'Attack on Titan', romaji: 'Shingeki no Kyojin', native: '進撃の巨人' },
+      synonyms: [],
+      coverImage: { extraLarge: 'https://example.com/cover.jpg' },
+    }]
+    anilistMedia = { idMal: 222, streamingTitles: [] }
+    jikanEpisodesPage = jikanPage(222, 1, { 1: 'Via Second Candidate' })
+    const resolved = await resolveEpisodeTitle(
+      { malId: 111, seriesName: 'Attack on Titan' },
+      1,
+    )
+    expect(resolved).toEqual({ title: 'Via Second Candidate', source: 'jikan' })
   })
 })
 
