@@ -127,6 +127,9 @@ export async function fetchWithTimeout(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<Response> {
+  // An already-aborted signal never fires the listener below, so reject
+  // immediately instead of starting a fetch nobody is listening for.
+  if (signal?.aborted) throw abortError()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   const onAbort = () => controller.abort()

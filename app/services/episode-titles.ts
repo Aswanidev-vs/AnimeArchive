@@ -1,5 +1,4 @@
 import {
-  abortError,
   fetchAniListMediaById,
   fetchWithRetry,
   normalizeSeriesQuery,
@@ -32,6 +31,8 @@ const JIKAN_MIN_INTERVAL_MS = 400
 const JIKAN_PAGE_SIZE = 100
 const JIKAN_MAX_PAGES = 50
 const LIST_CACHE_LIMIT = 50
+/** Hard cap per upstream request so a dead host cannot stall the lookup. */
+const REQUEST_TIMEOUT_MS = 8000
 
 function cleanText(value: unknown): string | null {
   if (typeof value !== 'string') return null
@@ -89,6 +90,12 @@ export function pickJikanEpisodeTitle(
 let jikanChain: Promise<unknown> = Promise.resolve()
 let nextJikanAt = 0
 
+function abortError(): Error {
+  const error = new Error('Aborted')
+  error.name = 'AbortError'
+  return error
+}
+
 function scheduleJikan<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const run = async (): Promise<T> => {
     if (signal?.aborted) throw abortError()
@@ -108,12 +115,12 @@ function scheduleJikan<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T
 
 async function fetchJikanJson(url: string, signal?: AbortSignal): Promise<unknown> {
   return scheduleJikan(async () => {
-    // Timeout + one Retry-After-aware retry: Jikan allows 60/min and MAL
-    // rate-limits Jikan's own servers, so a bare 429 must not lose the lookup.
+    // Timeout + one Retry-After-aware retry inside the throttle: a bare
+    // 429 (60/min, or MAL throttling Jikan) must not lose the lookup.
     const response = await fetchWithRetry(
       url,
       { headers: { Accept: 'application/json' } },
-      { timeoutMs: 8000, retries: 1, signal },
+      { timeoutMs: REQUEST_TIMEOUT_MS, retries: 1, signal },
     )
     if (!response.ok) throw new Error(`Jikan request failed (${response.status})`)
     return response.json()
@@ -299,133 +306,122 @@ async function searchJikanByTitle(
   return pending
 }
 
-// --- TVMaze fallback (by series name; exact season+number pick) ---
+// --- TVmaze fallback (keyless; by series name + archive season/number) ---
 const TVMAZE_BASE = 'https://api.tvmaze.com'
-
-export interface TvmazeEpisode {
-  name: string
-  season: number
-  number: number
-}
-
-/** Exact season+number pick; specials (season 0) and unnumbered entries never match. */
-export function pickTvmazeEpisodeTitle(
-  episodes: readonly TvmazeEpisode[],
-  season: number,
-  episodeNumber: number,
-): string | null {
-  const hit = episodes.find(
-    (ep) => ep.season === season && ep.number === episodeNumber && ep.name.trim(),
-  )
-  return hit ? hit.name.trim() : null
-}
-
 const tvmazeShowCache = new Map<string, Promise<number | null>>()
-const tvmazeEpisodesCache = new Map<number, Promise<Map<string, string>>>()
+const tvmazeEpisodeCache = new Map<string, Promise<string | null>>()
 
-async function searchTvmazeShow(name: string, signal?: AbortSignal): Promise<number | null> {
-  const trimmed = name.trim()
-  const key = normalizeSeriesQuery(trimmed)
+function evictOldest<T>(cache: Map<string, T>): void {
+  while (cache.size > LIST_CACHE_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+async function fetchTvmazeJson(url: string, signal?: AbortSignal): Promise<unknown> {
+  const response = await fetchWithRetry(
+    url,
+    { headers: { Accept: 'application/json' } },
+    { timeoutMs: REQUEST_TIMEOUT_MS, retries: 1, signal },
+  )
+  if (!response.ok) throw new Error(`TVmaze request failed (${response.status})`)
+  return response.json()
+}
+
+/** TVmaze has one entry per show; MAL-style "… Season 2" names must also match the bare show name. */
+function tvmazeNameCandidates(seriesName: string): string[] {
+  const trimmed = seriesName.trim()
+  const stripped = trimmed.replace(/\s+(?:final\s+)?(?:season|part)\s*\d*\s*$/i, '').trim()
+  return stripped && stripped !== trimmed ? [trimmed, stripped] : [trimmed]
+}
+
+/** Season implied by a MAL-style suffix ("… Season 2" / "… Part 3"), if present. */
+function seasonFromSeriesName(seriesName: string): number | null {
+  const match = seriesName.match(/\b(?:season|part)\s*(\d+)\s*$/i)
+  if (!match?.[1]) return null
+  const season = Number(match[1])
+  return Number.isInteger(season) && season >= 1 ? season : null
+}
+
+async function searchTvmazeShowId(seriesName: string): Promise<number | null> {
+  const key = normalizeSeriesQuery(seriesName)
   if (!key) return null
   let pending = tvmazeShowCache.get(key)
   if (!pending) {
     pending = (async () => {
-      try {
-        const response = await fetchWithRetry(
-          `${TVMAZE_BASE}/search/shows?q=${encodeURIComponent(trimmed)}`,
-          { headers: { Accept: 'application/json' } },
-          { timeoutMs: 8000, retries: 1, signal },
-        )
-        if (!response.ok) throw new Error(`TVMaze search failed (${response.status})`)
-        const body: unknown = await response.json()
-        if (!Array.isArray(body)) return null
-        const wanted = normalizeTitleKey(trimmed)
-        for (const entry of body) {
-          if (!entry || typeof entry !== 'object') continue
-          const show = (entry as { show?: unknown }).show
-          if (!show || typeof show !== 'object') continue
-          const record = show as { id?: unknown; name?: unknown }
-          const showName = cleanText(record.name)
-          if (typeof record.id !== 'number' || !Number.isInteger(record.id) || record.id <= 0) continue
-          if (showName && normalizeTitleKey(showName) === wanted) return record.id
+      const candidates = tvmazeNameCandidates(seriesName)
+      const wanted = candidates.map(normalizeTitleKey)
+      let failed = false
+      // A season-suffixed query can return no TVmaze results at all, so
+      // search each candidate form (full name first, then the bare show);
+      // one candidate failing must not skip the rest. Fetches carry no
+      // caller signal (timeout only): this promise is shared via the cache,
+      // so one caller's abort must not poison it for the others.
+      for (const candidate of candidates) {
+        let body: unknown
+        try {
+          body = await fetchTvmazeJson(
+            `${TVMAZE_BASE}/search/shows?q=${encodeURIComponent(candidate)}`,
+          )
+        } catch {
+          failed = true
+          continue
         }
-        return null
-      } catch {
-        tvmazeShowCache.delete(key)
-        return null
+        if (!Array.isArray(body)) continue
+        for (const item of body) {
+          if (!item || typeof item !== 'object') continue
+          const show = (item as { show?: unknown }).show
+          if (!show || typeof show !== 'object') continue
+          const entry = show as { id?: unknown; name?: unknown }
+          const id = entry.id
+          const name = cleanText(entry.name)
+          if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0 || !name) continue
+          if (wanted.includes(normalizeTitleKey(name))) return id
+        }
       }
+      // Only cache a clean miss; a failed search may succeed on retry.
+      if (failed) tvmazeShowCache.delete(key)
+      return null
     })()
     tvmazeShowCache.set(key, pending)
-    while (tvmazeShowCache.size > LIST_CACHE_LIMIT) {
-      const oldest = tvmazeShowCache.keys().next().value
-      if (oldest === undefined) break
-      tvmazeShowCache.delete(oldest)
-    }
+    evictOldest(tvmazeShowCache)
   }
   return pending
 }
 
-async function loadTvmazeEpisodes(
+function findTvmazeEpisodeTitle(
   showId: number,
-  signal?: AbortSignal,
-): Promise<Map<string, string>> {
-  let pending = tvmazeEpisodesCache.get(showId)
+  season: number,
+  episodeNumber: number,
+): Promise<string | null> {
+  const key = `${showId}:${season}:${episodeNumber}`
+  let pending = tvmazeEpisodeCache.get(key)
   if (!pending) {
     pending = (async () => {
       try {
-        const response = await fetchWithRetry(
-          `${TVMAZE_BASE}/shows/${showId}/episodes`,
-          { headers: { Accept: 'application/json' } },
-          { timeoutMs: 8000, retries: 1, signal },
+        // No caller signal: the cached promise is shared, so one caller's
+        // abort must not resolve a spurious miss for the others.
+        const body = await fetchTvmazeJson(
+          `${TVMAZE_BASE}/shows/${showId}/episodebynumber?season=${season}&number=${episodeNumber}`,
         )
-        if (!response.ok) throw new Error(`TVMaze episodes failed (${response.status})`)
-        const body: unknown = await response.json()
-        const titles = new Map<string, string>()
-        if (Array.isArray(body)) {
-          for (const item of body) {
-            if (!item || typeof item !== 'object') continue
-            const entry = item as { name?: unknown; season?: unknown; number?: unknown }
-            const name = cleanText(entry.name)
-            if (!name) continue
-            if (typeof entry.season !== 'number' || !Number.isInteger(entry.season) || entry.season < 1) continue
-            if (typeof entry.number !== 'number' || !Number.isInteger(entry.number) || entry.number < 1) continue
-            const key = `${entry.season}:${entry.number}`
-            if (!titles.has(key)) titles.set(key, name)
-          }
-        }
-        return titles
+        if (!body || typeof body !== 'object') return null
+        return cleanText((body as { name?: unknown }).name)
       } catch {
-        tvmazeEpisodesCache.delete(showId)
-        return new Map<string, string>()
+        tvmazeEpisodeCache.delete(key)
+        return null
       }
     })()
-    tvmazeEpisodesCache.set(showId, pending)
-    while (tvmazeEpisodesCache.size > LIST_CACHE_LIMIT) {
-      const oldest = tvmazeEpisodesCache.keys().next().value
-      if (oldest === undefined) break
-      tvmazeEpisodesCache.delete(oldest)
-    }
+    tvmazeEpisodeCache.set(key, pending)
+    evictOldest(tvmazeEpisodeCache)
   }
   return pending
-}
-
-async function findTvmazeEpisodeTitle(
-  ctx: EpisodeTitleContext,
-  episodeNumber: number,
-  signal?: AbortSignal,
-): Promise<string | null> {
-  if (!ctx.seriesName?.trim()) return null
-  const showId = await searchTvmazeShow(ctx.seriesName, signal)
-  if (!showId) return null
-  const episodes = await loadTvmazeEpisodes(showId, signal)
-  return episodes.get(`${ctx.season ?? 1}:${episodeNumber}`) ?? null
 }
 
 /**
  * Resolve an episode title: Jikan (by MAL id, else exact title search) first,
- * then AniList streaming episodes (by picked id, else exact name search),
- * then TVMaze by series name. Never rejects — null means the caller leaves
- * the field for manual entry.
+ * then AniList streaming episodes, then TVmaze (exact series-name match).
+ * Never rejects — null means the caller leaves the field for manual entry.
  */
 export async function resolveEpisodeTitle(
   ctx: EpisodeTitleContext,
@@ -434,46 +430,36 @@ export async function resolveEpisodeTitle(
 ): Promise<ResolvedEpisodeTitle | null> {
   try {
     if (!Number.isInteger(episodeNumber) || episodeNumber < 1) return null
-    const triedMalIds = new Set<number>()
-    let streamingTitles: string[] | null = null
-    let anilistId: number | null =
-      typeof ctx.anilistId === 'number' && ctx.anilistId > 0 ? ctx.anilistId : null
-    let malIdFromAnilist: number | null = null
-
-    const loadAnilist = async () => {
-      if (!anilistId) return
-      const media = await fetchAniListMediaById(anilistId, signal)
-      streamingTitles = media.streamingTitles
-      malIdFromAnilist = media.idMal
-    }
-    const tryJikan = async (
-      malId: number | null,
-      source: EpisodeTitleSource,
-    ): Promise<ResolvedEpisodeTitle | null> => {
-      if (!malId || triedMalIds.has(malId)) return null
-      triedMalIds.add(malId)
-      const title = await findJikanEpisodeTitle(ctx, malId, episodeNumber, signal)
-      return title ? { title, source } : null
-    }
-
     let malId: number | null =
       typeof ctx.malId === 'number' && ctx.malId > 0 ? ctx.malId : null
-    if (!malId && anilistId) {
-      await loadAnilist()
-      malId = malIdFromAnilist
-    }
-    const direct = await tryJikan(malId, 'jikan')
-    if (direct) return direct
+    let streamingTitles: string[] | null = null
 
+    if (!malId && ctx.anilistId) {
+      const media = await fetchAniListMediaById(ctx.anilistId, signal)
+      streamingTitles = media.streamingTitles
+      malId = media.idMal
+    }
+
+    let source: EpisodeTitleSource = 'jikan'
     if (!malId && ctx.seriesName?.trim()) {
-      const found = await searchJikanByTitle(ctx.seriesName, signal)
-      const searched = await tryJikan(found, 'jikan-title-search')
-      if (searched) return searched
+      malId = await searchJikanByTitle(ctx.seriesName, signal)
+      source = 'jikan-title-search'
     }
 
-    // AniList fallback even when no suggestion was picked: find the entry by
-    // exact series name instead of giving up on manual entries.
-    if (!anilistId && ctx.seriesName?.trim()) {
+    if (malId) {
+      const title = await findJikanEpisodeTitle(ctx, malId, episodeNumber, signal)
+      if (title) return { title, source }
+    }
+
+    if (ctx.anilistId) {
+      streamingTitles ??= (await fetchAniListMediaById(ctx.anilistId, signal)).streamingTitles
+      const title = findStreamingEpisodeTitle(streamingTitles, episodeNumber)
+      if (title) return { title, source: 'anilist' }
+    }
+
+    // No picked suggestion: find the AniList entry by exact series name
+    // instead of skipping the AniList fallback for manual entries.
+    if (!ctx.anilistId && ctx.seriesName?.trim()) {
       try {
         const suggestions = await searchAnimeSeries(ctx.seriesName, signal)
         const wanted = normalizeTitleKey(ctx.seriesName)
@@ -481,23 +467,34 @@ export async function resolveEpisodeTitle(
           [suggestion.title, suggestion.english, suggestion.romaji, suggestion.native, ...suggestion.synonyms]
             .some((value) => value && normalizeTitleKey(value) === wanted),
         )
-        if (exact) anilistId = exact.id
+        if (exact) {
+          const media = await fetchAniListMediaById(exact.id, signal)
+          const title = findStreamingEpisodeTitle(media.streamingTitles, episodeNumber)
+          if (title) return { title, source: 'anilist' }
+          if (media.idMal && media.idMal !== malId) {
+            const viaMal = await findJikanEpisodeTitle(ctx, media.idMal, episodeNumber, signal)
+            if (viaMal) return { title: viaMal, source: 'jikan' }
+          }
+        }
       } catch {
-        /* fall through to TVMaze */
+        /* fall through to TVmaze */
       }
     }
-    if (anilistId) {
-      if (streamingTitles === null) await loadAnilist()
-      const title = streamingTitles
-        ? findStreamingEpisodeTitle(streamingTitles, episodeNumber)
-        : null
-      if (title) return { title, source: 'anilist' }
-      const viaMal = await tryJikan(malIdFromAnilist, 'jikan')
-      if (viaMal) return viaMal
-    }
 
-    const tvmazeTitle = await findTvmazeEpisodeTitle(ctx, episodeNumber, signal)
-    if (tvmazeTitle) return { title: tvmazeTitle, source: 'tvmaze' }
+    if (ctx.seriesName?.trim()) {
+      const showId = await searchTvmazeShowId(ctx.seriesName)
+      if (showId) {
+        // Archive season wins; a name suffix ("… Season 2") only fills in
+        // when no season was supplied, never silently defaults a later
+        // season's request to season 1.
+        const season =
+          Number.isInteger(ctx.season) && (ctx.season as number) >= 1
+            ? (ctx.season as number)
+            : (seasonFromSeriesName(ctx.seriesName) ?? 1)
+        const title = await findTvmazeEpisodeTitle(showId, season, episodeNumber)
+        if (title) return { title, source: 'tvmaze' }
+      }
+    }
     return null
   } catch {
     return null
@@ -509,7 +506,7 @@ export function resetEpisodeTitleCacheForTests(): void {
   episodeListCaches.clear()
   malIdSearchCache.clear()
   tvmazeShowCache.clear()
-  tvmazeEpisodesCache.clear()
+  tvmazeEpisodeCache.clear()
   jikanChain = Promise.resolve()
   nextJikanAt = 0
 }

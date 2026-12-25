@@ -6,7 +6,6 @@ import {
   findStreamingEpisodeTitle,
   parseStreamingEpisodeTitle,
   pickJikanEpisodeTitle,
-  pickTvmazeEpisodeTitle,
   resetEpisodeTitleCacheForTests,
   resolveEpisodeTitle,
 } from './episode-titles'
@@ -22,9 +21,10 @@ let jikanEpisodesPage: (malId: number, page: number) => unknown
 let jikanSearchData: unknown[] = []
 let jikanFail = false
 let anilistQueries: string[] = []
+let tvmazeShows: unknown[] = []
+let tvmazeEpisodes: Record<string, unknown> = {}
+let tvmazeSearchFailFor = ''
 let anilistSearchData: unknown[] = []
-let tvmazeSearchData: unknown[] = []
-let tvmazeEpisodesData: unknown[] = []
 let jikan429Once = false
 let jikanEpisodeCalls = 0
 
@@ -37,18 +37,27 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 const originalFetch = globalThis.fetch
 
+function hostnameOf(url: string): string {
+  try {
+    return new URL(url).hostname
+  } catch {
+    return ''
+  }
+}
+
 function installFetchStub() {
   const fetchMock = mock(async (input: unknown, init?: RequestInit) => {
     const url = String(input)
-    if (url.includes('api.jikan.moe')) {
+    const host = hostnameOf(url)
+    if (host === 'api.jikan.moe') {
       if (jikanFail) return jsonResponse({ status: 429 }, 429)
+      if (url.includes('/episodes') && jikan429Once && jikanEpisodeCalls++ === 0) {
+        return new Response(JSON.stringify({ status: 429 }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
+        })
+      }
       if (url.includes('/episodes')) {
-        if (jikan429Once && jikanEpisodeCalls++ === 0) {
-          return new Response(JSON.stringify({ status: 429 }), {
-            status: 429,
-            headers: { 'Content-Type': 'application/json', 'Retry-After': '0' },
-          })
-        }
         const match = url.match(/\/anime\/(\d+)\/episodes\?page=(\d+)/)
         if (!match) return jsonResponse({}, 404)
         return jsonResponse(jikanEpisodesPage(Number(match[1]), Number(match[2])))
@@ -56,7 +65,7 @@ function installFetchStub() {
       if (url.includes('/anime?')) return jsonResponse({ data: jikanSearchData })
       return jsonResponse({}, 404)
     }
-    if (url.includes('graphql.anilist.co')) {
+    if (host === 'graphql.anilist.co') {
       const body = JSON.parse(String(init?.body ?? '{}')) as { query?: string }
       anilistQueries.push(body.query ?? '')
       if ((body.query ?? '').includes('Page')) {
@@ -71,11 +80,16 @@ function installFetchStub() {
         },
       })
     }
-    if (url.includes('api.tvmaze.com/search/shows')) {
-      return jsonResponse(tvmazeSearchData)
-    }
-    if (url.includes('api.tvmaze.com/shows/') && url.includes('/episodes')) {
-      return jsonResponse(tvmazeEpisodesData)
+    if (host === 'api.tvmaze.com') {
+      if (url.includes('/search/shows')) {
+        const q = new URL(url).searchParams.get('q') ?? ''
+        if (q === tvmazeSearchFailFor) return jsonResponse({}, 500)
+        return jsonResponse(tvmazeShows)
+      }
+      const match = url.match(/\/shows\/(\d+)\/episodebynumber\?season=(\d+)&number=(\d+)/)
+      if (!match) return jsonResponse({}, 404)
+      const body = tvmazeEpisodes[`${match[1]}:${match[2]}:${match[3]}`]
+      return body === undefined ? jsonResponse({ name: 'Not Found' }, 404) : jsonResponse(body)
     }
     return jsonResponse({}, 404)
   })
@@ -111,9 +125,10 @@ beforeEach(() => {
   jikanSearchData = []
   jikanFail = false
   anilistQueries = []
+  tvmazeShows = []
+  tvmazeEpisodes = {}
+  tvmazeSearchFailFor = ''
   anilistSearchData = []
-  tvmazeSearchData = []
-  tvmazeEpisodesData = []
   jikan429Once = false
   jikanEpisodeCalls = 0
   jikanEpisodesPage = () => ({ data: [], pagination: { has_next_page: false, last_visible_page: 1 } })
@@ -240,6 +255,57 @@ describe('resolveEpisodeTitle', () => {
     await expect(resolveEpisodeTitle({ malId: 16498 }, 0)).resolves.toBeNull()
   })
 
+  it('falls back to TVmaze by exact series name when Jikan and AniList miss', async () => {
+    installFetchStub()
+    jikanFail = true
+    tvmazeShows = [{ score: 1, show: { id: 919, name: 'Attack on Titan' } }]
+    tvmazeEpisodes = { '919:1:2': { name: 'That Day' } }
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan', season: 1 }, 2)
+    expect(resolved).toEqual({ title: 'That Day', source: 'tvmaze' })
+  })
+
+  it('matches a TVmaze show through a MAL-style season suffix', async () => {
+    installFetchStub()
+    jikanFail = true
+    tvmazeShows = [{ show: { id: 919, name: 'Attack on Titan' } }]
+    tvmazeEpisodes = { '919:2:1': { name: 'I Am What I Am' } }
+    const resolved = await resolveEpisodeTitle(
+      { seriesName: 'Attack on Titan Season 2', season: 2 },
+      1,
+    )
+    expect(resolved).toEqual({ title: 'I Am What I Am', source: 'tvmaze' })
+  })
+
+  it('derives the season from the series-name suffix when none is given', async () => {
+    installFetchStub()
+    jikanFail = true
+    tvmazeShows = [{ show: { id: 919, name: 'Attack on Titan' } }]
+    tvmazeEpisodes = { '919:2:1': { name: 'I Am What I Am' } }
+    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan Season 2' }, 1)
+    expect(resolved).toEqual({ title: 'I Am What I Am', source: 'tvmaze' })
+  })
+
+  it('tries the bare show name when the suffixed search fails', async () => {
+    installFetchStub()
+    jikanFail = true
+    tvmazeSearchFailFor = 'Attack on Titan Season 2'
+    tvmazeShows = [{ show: { id: 919, name: 'Attack on Titan' } }]
+    tvmazeEpisodes = { '919:2:1': { name: 'I Am What I Am' } }
+    const resolved = await resolveEpisodeTitle(
+      { seriesName: 'Attack on Titan Season 2', season: 2 },
+      1,
+    )
+    expect(resolved).toEqual({ title: 'I Am What I Am', source: 'tvmaze' })
+  })
+
+  it('never guesses a TVmaze show from a non-exact name', async () => {
+    installFetchStub()
+    jikanFail = true
+    tvmazeShows = [{ show: { id: 1, name: 'Attack on Titan: Junior High' } }]
+    tvmazeEpisodes = { '1:1:1': { name: 'Wrong Show' } }
+    await expect(resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)).resolves.toBeNull()
+  })
+
   it('retries a transient Jikan 429 and still resolves', async () => {
     installFetchStub()
     jikan429Once = true
@@ -262,33 +328,6 @@ describe('resolveEpisodeTitle', () => {
     const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
     expect(resolved).toEqual({ title: 'By Name', source: 'anilist' })
   })
-
-  it('falls back to TVMaze when Jikan and AniList miss', async () => {
-    installFetchStub()
-    tvmazeSearchData = [{ score: 0.9, show: { id: 919, name: 'Attack on Titan' } }]
-    tvmazeEpisodesData = [
-      { name: 'Special Recap', season: 0, number: 1 },
-      { name: 'To You, 2,000 Years in the Future', season: 1, number: 1 },
-      { name: 'That Day', season: 1, number: 2 },
-    ]
-    const resolved = await resolveEpisodeTitle({ seriesName: 'Attack on Titan' }, 1)
-    expect(resolved).toEqual({
-      title: 'To You, 2,000 Years in the Future',
-      source: 'tvmaze',
-    })
-  })
-
-  it('picks TVMaze titles by exact season and number only', () => {
-    const episodes = [
-      { name: 'Special', season: 0, number: 1 },
-      { name: 'First', season: 1, number: 1 },
-      { name: 'Finale of S1', season: 1, number: 12 },
-      { name: '  ', season: 2, number: 1 },
-    ]
-    expect(pickTvmazeEpisodeTitle(episodes, 1, 1)).toBe('First')
-    expect(pickTvmazeEpisodeTitle(episodes, 2, 1)).toBeNull()
-    expect(pickTvmazeEpisodeTitle(episodes, 1, 2)).toBeNull()
-  })
 })
 
 describe('fetchWithTimeout', () => {
@@ -305,6 +344,18 @@ describe('fetchWithTimeout', () => {
       .then(() => null, (err: unknown) => err)
     expect(Date.now() - started).toBeLessThan(2000)
     expect((error as Error).name).toBe('AbortError')
+  })
+
+  it('rejects immediately on a pre-aborted signal without fetching', async () => {
+    const fetchMock = installFetchStub()
+    const error = await fetchWithTimeout(
+      'https://graphql.anilist.co',
+      {},
+      1000,
+      AbortSignal.abort(),
+    ).then(() => null, (err: unknown) => err)
+    expect((error as Error).name).toBe('AbortError')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })
 
