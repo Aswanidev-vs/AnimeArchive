@@ -146,7 +146,7 @@ describe('parseStreamingEpisodeTitle', () => {
       ),
     ).toEqual({
       episodeNumber: 1,
-      title: 'To You, 2,000 Years in the Future - The Fall of Zhiganshina (1)',
+      title: 'To You, 2,000 Years in the Future - The Fall of Zhiganshina',
     })
     expect(parseStreamingEpisodeTitle('Episode 12: Wound')).toEqual({
       episodeNumber: 12,
@@ -190,7 +190,7 @@ describe('resolveEpisodeTitle', () => {
     expect(anilistQueries).toHaveLength(0)
   })
 
-  it('falls back to AniList streaming titles when Jikan misses', async () => {
+  it('resolves from AniList streaming titles before Jikan', async () => {
     installFetchStub()
     jikanEpisodesPage = jikanPage(16498, 1, { 1: 'To You' })
     anilistMedia = {
@@ -199,6 +199,14 @@ describe('resolveEpisodeTitle', () => {
     }
     const resolved = await resolveEpisodeTitle({ malId: 16498, anilistId: 16498 }, 2)
     expect(resolved).toEqual({ title: 'That Day', source: 'anilist' })
+  })
+
+  it('prefers AniList streaming over Jikan when both have the episode', async () => {
+    installFetchStub()
+    jikanEpisodesPage = jikanPage(16498, 1, { 1: 'Jikan Title' })
+    anilistMedia = { idMal: 16498, streamingTitles: ['Episode 1 - AniList Title'] }
+    const resolved = await resolveEpisodeTitle({ malId: 16498, anilistId: 16498 }, 1)
+    expect(resolved).toEqual({ title: 'AniList Title', source: 'anilist' })
   })
 
   it('uses the AniList media idMal when the suggestion has none', async () => {
