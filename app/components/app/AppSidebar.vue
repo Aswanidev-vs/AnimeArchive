@@ -13,113 +13,95 @@
     </button>
 
     <nav class="sidebar__nav" aria-label="Archive">
-      <div class="nav-group">
-        <p v-if="!isCollapsed" class="nav-label">Browse</p>
-        <NuxtLink
-          v-for="item in primaryNav"
-          :key="item.to"
-          :to="item.to"
-          class="nav-link"
-          :class="{ 'is-active': isActive(item.to) }"
-          :aria-current="isActive(item.to) ? 'page' : undefined"
-          :aria-label="isCollapsed ? item.label : undefined"
-          :title="isCollapsed ? item.label : undefined"
-        >
-          <component :is="item.icon" :size="18" />
-          <span v-if="!isCollapsed" class="nav-link__label">{{ item.label }}</span>
-        </NuxtLink>
-      </div>
+      <template v-for="(section, idx) in visibleSections" :key="section.id">
+        <div v-if="isCollapsed && idx > 0" class="nav-divider" aria-hidden="true" />
+        <div class="nav-group">
+          <button
+            v-if="!isCollapsed && section.collapsible"
+            type="button"
+            class="nav-label nav-label--toggle"
+            :aria-expanded="isSectionOpen(section.id)"
+            @click="toggleSection(section.id)"
+          >
+            <span>{{ section.label }}</span>
+            <ChevronDown
+              :size="14"
+              class="nav-label__chevron"
+              :class="{ 'is-open': isSectionOpen(section.id) }"
+              aria-hidden="true"
+            />
+          </button>
+          <p v-else-if="!isCollapsed" class="nav-label">{{ section.label }}</p>
 
-      <div class="nav-group">
-        <p v-if="!isCollapsed" class="nav-label">Your archive</p>
-        <NuxtLink
-          v-for="item in indexNav"
-          :key="item.to"
-          :to="item.to"
-          class="nav-link"
-          :class="{ 'is-active': isActive(item.to) }"
-          :aria-current="isActive(item.to) ? 'page' : undefined"
-          :aria-label="isCollapsed ? item.label : undefined"
-          :title="isCollapsed ? item.label : undefined"
-        >
-          <component :is="item.icon" :size="18" />
-          <span v-if="!isCollapsed" class="nav-link__label">{{ item.label }}</span>
-          <span v-if="!isCollapsed && item.to === '/favourites' && favCount" class="nav-link__count">{{ favCount }}</span>
-        </NuxtLink>
-      </div>
+          <template v-if="isCollapsed || !section.collapsible || isSectionOpen(section.id)">
+            <NuxtLink
+              v-for="item in section.items"
+              :key="item.to"
+              :to="item.to"
+              class="nav-link"
+              :class="{ 'is-active': isActive(item.to) }"
+              :aria-current="isActive(item.to) ? 'page' : undefined"
+              :aria-label="isCollapsed ? item.label : undefined"
+              :title="isCollapsed ? item.label : undefined"
+            >
+              <component :is="item.icon" :size="18" />
+              <span v-if="!isCollapsed" class="nav-link__label">{{ item.label }}</span>
+              <span v-if="!isCollapsed && itemBadge(item)" class="nav-link__count">{{ itemBadge(item) }}</span>
+            </NuxtLink>
+          </template>
+        </div>
+      </template>
 
       <div v-if="!isCollapsed && (collections.length || recentAnime.length)" class="nav-group">
-        <p class="nav-label">Shelves</p>
-        <NuxtLink
-          v-for="c in collections"
-          :key="c.id"
-          :to="`/collections/${c.id}`"
-          class="shelf-link"
+        <button
+          type="button"
+          class="nav-label nav-label--toggle"
+          :aria-expanded="isSectionOpen('shelves')"
+          @click="toggleSection('shelves')"
         >
-          <FolderKanban :size="18" />
-          <span class="shelf-link__label">{{ c.name }}</span>
-          <span class="shelf-link__count">{{ c.screenshotIds.length }}</span>
-        </NuxtLink>
-        <NuxtLink
-          v-for="a in recentAnime"
-          :key="a.id"
-          :to="`/anime/${a.id}`"
-          class="shelf-link"
-        >
-          <Library :size="18" />
-          <span class="shelf-link__label">{{ a.title }}</span>
-          <span class="shelf-link__count">{{ a.screenshotCount }}</span>
-        </NuxtLink>
-      </div>
+          <span>Shelves</span>
+          <ChevronDown
+            :size="14"
+            class="nav-label__chevron"
+            :class="{ 'is-open': isSectionOpen('shelves') }"
+            aria-hidden="true"
+          />
+        </button>
 
-      <div v-if="isStaff" class="nav-group">
-        <p v-if="!isCollapsed" class="nav-label">Admin</p>
-        <NuxtLink
-          to="/admin"
-          class="nav-link"
-          :class="{ 'is-active': isActive('/admin') }"
-          :aria-current="isActive('/admin') ? 'page' : undefined"
-          :aria-label="isCollapsed ? 'Admin overview' : undefined"
-          :title="isCollapsed ? 'Admin overview' : undefined"
-        >
-          <ShieldCheck :size="18" />
-          <span v-if="!isCollapsed" class="nav-link__label">Admin overview</span>
-        </NuxtLink>
-        <NuxtLink
-          to="/status"
-          class="nav-link"
-          :class="{ 'is-active': isActive('/status') }"
-          :aria-current="isActive('/status') ? 'page' : undefined"
-          :aria-label="isCollapsed ? 'System status' : undefined"
-          :title="isCollapsed ? 'System status' : undefined"
-        >
-          <HeartPulse :size="18" />
-          <span v-if="!isCollapsed" class="nav-link__label">System status</span>
-        </NuxtLink>
-        <NuxtLink
-          to="/log"
-          class="nav-link"
-          :class="{ 'is-active': isActive('/log') }"
-          :aria-current="isActive('/log') ? 'page' : undefined"
-          :aria-label="isCollapsed ? 'Activity log' : undefined"
-          :title="isCollapsed ? 'Activity log' : undefined"
-        >
-          <ScrollText :size="18" />
-          <span v-if="!isCollapsed" class="nav-link__label">Activity log</span>
-        </NuxtLink>
+        <template v-if="isSectionOpen('shelves')">
+          <NuxtLink
+            v-for="c in collections"
+            :key="c.id"
+            :to="`/collections/${c.id}`"
+            class="shelf-link"
+          >
+            <FolderKanban :size="16" />
+            <span class="shelf-link__label">{{ c.name }}</span>
+            <span class="shelf-link__count">{{ c.screenshotIds.length }}</span>
+          </NuxtLink>
+          <NuxtLink
+            v-for="a in recentAnime"
+            :key="a.id"
+            :to="`/anime/${a.id}`"
+            class="shelf-link"
+          >
+            <Library :size="16" />
+            <span class="shelf-link__label">{{ a.title }}</span>
+            <span class="shelf-link__count">{{ a.screenshotCount }}</span>
+          </NuxtLink>
+        </template>
       </div>
     </nav>
 
     <div class="sidebar__foot">
       <div v-if="!isCollapsed && isStaff && storage" class="storage">
         <div class="storage__head">
-          <span class="storage__title">Storage</span>
+          <span class="storage__meta">{{ formatBytes(storage.usedBytes) }} / {{ formatBytes(storage.totalBytes) }}</span>
           <span class="storage__pct">{{ usedPct }}%</span>
         </div>
-        <div class="storage__bar">
+        <div class="storage__bar" role="progressbar" :aria-valuenow="usedPct" aria-valuemin="0" aria-valuemax="100">
           <span class="storage__fill" :style="{ transform: `scaleX(${usedRatio})` }" />
         </div>
-        <p class="storage__meta">{{ formatBytes(storage.usedBytes) }} of {{ formatBytes(storage.totalBytes) }}</p>
       </div>
 
       <NuxtLink
@@ -148,21 +130,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, reactive } from 'vue'
 import { useRoute } from 'vue-router'
 import {
-  Home,
-  Images,
-  Library,
+  ChevronDown,
   FolderKanban,
-  Heart,
-  HeartPulse,
-  Clock,
-  ScrollText,
-  Settings,
+  Library,
   PanelLeft,
   Plus,
-  ShieldCheck,
+  Settings,
 } from '@lucide/vue'
 import {
   useAnimeQuery,
@@ -173,6 +149,7 @@ import {
 import { useSidebar } from '~/composables/useSidebar'
 import { useAuth } from '~/composables/useAuth'
 import { formatBytes } from '~/utils/catalog'
+import { SIDEBAR_SECTIONS, type NavItem } from '~/utils/navigation'
 
 const props = defineProps<{ expanded?: boolean }>()
 
@@ -180,6 +157,17 @@ const route = useRoute()
 const { collapsed, toggle } = useSidebar()
 const { isSignedIn, isStaff } = useAuth()
 const isCollapsed = computed(() => !props.expanded && collapsed.value)
+
+const openSections = reactive<Record<string, boolean>>({
+  tools: true,
+  shelves: false,
+  admin: false,
+})
+
+const isSectionOpen = (id: string) => Boolean(openSections[id])
+const toggleSection = (id: string) => {
+  openSections[id] = !openSections[id]
+}
 
 const { data: collectionsData } = useCollectionsQuery()
 const { data: animeData } = useAnimeQuery()
@@ -196,19 +184,27 @@ const usedRatio = computed(() => {
 })
 const usedPct = computed(() => Math.round(usedRatio.value * 100))
 
-const primaryNav = [
-  { to: '/', label: 'Home', icon: Home },
-  { to: '/gallery', label: 'Gallery', icon: Images },
-  { to: '/recent', label: 'Recently added', icon: Clock },
-]
+const visibleSections = computed(() =>
+  SIDEBAR_SECTIONS
+    .filter((section) => !section.requiresStaff || isStaff.value)
+    .map((section) => ({
+      ...section,
+      items: section.items.filter(
+        (item) =>
+          (!item.requiresAuth || isSignedIn.value) &&
+          (!item.requiresStaff || isStaff.value),
+      ),
+    }))
+    .filter((section) => section.items.length > 0),
+)
 
-const indexNav = [
-  { to: '/anime', label: 'Anime library', icon: Library },
-  { to: '/collections', label: 'Collections', icon: FolderKanban },
-  { to: '/favourites', label: 'Favourites', icon: Heart },
-]
+const itemBadge = (item: NavItem) => {
+  if (item.badgeKey === 'favourites' && favCount.value > 0) return favCount.value
+  return undefined
+}
 
-const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/'))
+const isActive = (to: string) =>
+  to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/')
 </script>
 
 <style scoped>
@@ -217,14 +213,11 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  /* Sticks below the 64px app header; 92px = header + the 28px shell inset
-     that the floating window keeps, so a short page never gains scroll. */
   height: calc(100vh - 92px);
   height: calc(100dvh - 92px);
   position: sticky;
   top: 64px;
   overflow-y: auto;
-  /* The rail is one column: never let a focus ring or a long label widen it. */
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 18px 12px 16px;
@@ -236,10 +229,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   display: none;
 }
 .sidebar.is-collapsed {
-  /* 8px gutters leave room for a 44px rail button's 4px focus ring inside the
-     72px column, so the ring never clips against the rail edge. */
   padding: 18px 8px 16px;
-  /* Keep the collapse control on the same 4px rhythm as the icon rows below. */
   gap: 4px;
 }
 
@@ -280,35 +270,63 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
 .sidebar__nav {
   display: flex;
   flex-direction: column;
-  /* Same 12px as label-to-item spacing, so sections sit at the same rhythm as rows */
-  gap: 12px;
+  gap: 14px;
   flex: 1;
 }
 .is-collapsed .sidebar__nav {
-  /* No labels when collapsed: every row gets the same gap as inside a group */
-  gap: 4px;
-  /* Preserve the visual break left by the hidden Browse label. */
+  gap: 6px;
   padding-top: 8px;
+}
+.nav-divider {
+  width: 28px;
+  height: 1px;
+  margin: 4px auto;
+  background: var(--line);
 }
 .nav-group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 .nav-label {
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 16px;
   color: var(--text-muted);
-  /* Align section labels with the nav text; icons sit in the left gutter */
-  padding: 0 12px 0 38px;
-  margin-bottom: 8px;
+  padding: 0 12px;
+  margin-bottom: 4px;
+}
+.nav-label--toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 28px;
+  border: 0;
+  border-radius: var(--r-2);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.nav-label--toggle:hover {
+  background: var(--elevated);
+  color: var(--text);
+}
+.nav-label__chevron {
+  transition: transform var(--dur-1) var(--ease);
+  transform: rotate(-90deg);
+}
+.nav-label__chevron.is-open {
+  transform: rotate(0deg);
 }
 .nav-link {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 38px;
   padding: 0 12px;
   border-radius: var(--r-3);
   color: var(--text-muted);
@@ -384,28 +402,28 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
 .sidebar__foot {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
+  gap: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 .storage {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-4);
-  background: var(--elevated);
+  gap: 5px;
+  padding: 2px 12px 6px;
 }
 .storage__head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
+  gap: 8px;
 }
-.storage__title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-2);
+.storage__meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .storage__pct {
   font-family: var(--font-mono);
@@ -414,7 +432,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   font-variant-numeric: tabular-nums;
 }
 .storage__bar {
-  height: 6px;
+  height: 4px;
   border-radius: var(--r-pill);
   background: var(--raised);
   overflow: hidden;
@@ -427,16 +445,12 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   transform-origin: left;
   transition: transform var(--dur-4) var(--ease);
 }
-.storage__meta {
-  font-size: 11px;
-  color: var(--text-muted);
-}
 
 .settings-link {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
+  height: 38px;
   padding: 0 12px;
   border-radius: var(--r-3);
   color: var(--text-muted);
@@ -461,9 +475,7 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
 
 .sidebar__upload {
   width: 100%;
-  /* Same 40px row height as the nav links it sits under. */
-  height: 40px;
-  /* Match the nav text column: same padding, icon size and left alignment as .nav-link */
+  height: 38px;
   padding: 0 12px;
   justify-content: flex-start;
 }
@@ -472,20 +484,16 @@ const isActive = (to: string) => (to === '/' ? route.path === '/' : route.path =
   height: 44px;
   margin: 0 auto;
   padding: 0;
-  /* Center the + in the circle; expanded keeps the left-aligned text column */
   justify-content: center;
   border-radius: var(--r-pill);
 }
 
-/* Touch: every row is a tap target, so they all grow to 44px. The collapsed
-   rail is already 44px and keeps its own sizing by specificity. */
 @media (hover: none) {
   .sidebar__collapse,
+  .nav-label--toggle,
   .nav-link,
   .shelf-link,
-  .settings-link {
-    height: 44px;
-  }
+  .settings-link,
   .sidebar__upload {
     height: 44px;
   }
