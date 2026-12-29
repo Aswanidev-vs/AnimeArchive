@@ -35,17 +35,20 @@ def _drive_state(user):
         # The flag is sticky: it is only cleared when an expired-token
         # refresh succeeds, so a connection whose token was still valid
         # (or refreshed elsewhere) can show "needs reconnecting" forever
-        # while actually working. Verify against Google once here; a
-        # successful credential load clears the flag for everyone.
+        # while actually working. Verify against Google once here; on
+        # success clear the flag ourselves (get_credentials saves nothing
+        # on the unexpired path), on genuine rejection keep it.
         try:
             gdrive_services.get_credentials(connection)
-            connection.refresh_from_db(fields=['reauth_required'])
         except GoogleReauthRequired:
             pass
         except Exception:
             # Transient errors must not flip the reported state either way;
             # keep the stored flag.
             pass
+        else:
+            connection.reauth_required = False
+            connection.save(update_fields=['reauth_required', 'updated_at'])
     if connection is None:
         status = 'not_connected'
     elif connection.reauth_required:

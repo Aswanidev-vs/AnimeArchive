@@ -2782,9 +2782,8 @@ class AdminOverviewTests(ArchiveBase):
         )
 
         def verify(conn):
-            # Mirror the real service: a successful load clears the flag.
-            conn.reauth_required = False
-            conn.save(update_fields=['reauth_required'])
+            # Mirror the real service on the unexpired path: it returns
+            # credentials and saves NOTHING — clearing is _drive_state's job.
             return mock.Mock(token='fresh')
 
         with mock.patch('gdrive.services.get_credentials', side_effect=verify):
