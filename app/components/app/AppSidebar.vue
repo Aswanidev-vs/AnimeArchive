@@ -99,7 +99,14 @@
           <span class="storage__meta">{{ formatBytes(storage.usedBytes) }} / {{ formatBytes(storage.totalBytes) }}</span>
           <span class="storage__pct">{{ usedPct }}%</span>
         </div>
-        <div class="storage__bar" role="progressbar" :aria-valuenow="usedPct" aria-valuemin="0" aria-valuemax="100">
+        <div
+          class="storage__bar"
+          role="progressbar"
+          aria-label="Storage"
+          :aria-valuenow="usedPct"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
           <span class="storage__fill" :style="{ transform: `scaleX(${usedRatio})` }" />
         </div>
       </div>
@@ -130,7 +137,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   ChevronDown,
@@ -159,9 +166,14 @@ const { isSignedIn, isStaff } = useAuth()
 const isCollapsed = computed(() => !props.expanded && collapsed.value)
 
 const openSections = reactive<Record<string, boolean>>({
-  tools: true,
+  ...Object.fromEntries(
+    SIDEBAR_SECTIONS.filter((section) => section.collapsible).map((section) => [
+      section.id,
+      section.defaultOpen ?? false,
+    ]),
+  ),
+  // Locally-rendered group below the registry sections.
   shelves: false,
-  admin: false,
 })
 
 const isSectionOpen = (id: string) => Boolean(openSections[id])
@@ -205,6 +217,27 @@ const itemBadge = (item: NavItem) => {
 
 const isActive = (to: string) =>
   to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(to + '/')
+
+// Never hide the current page: if the active route lives inside a collapsed
+// section, open that section (initial load and every navigation).
+watch(
+  () => route.path,
+  (path) => {
+    for (const section of SIDEBAR_SECTIONS) {
+      if (!section.collapsible) continue
+      if (section.items.some((item) => isActive(item.to))) {
+        openSections[section.id] = true
+      }
+    }
+    if (
+      path.startsWith('/collections/') ||
+      path.startsWith('/anime/')
+    ) {
+      openSections.shelves = true
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>
