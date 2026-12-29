@@ -262,8 +262,8 @@ watch(
   display: none;
 }
 .sidebar.is-collapsed {
-  padding: 18px 8px 16px;
-  gap: 4px;
+  padding: 12px 8px 12px;
+  gap: 6px;
 }
 
 .sidebar__collapse {
@@ -291,8 +291,9 @@ watch(
   color: var(--text);
 }
 .is-collapsed .sidebar__collapse {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
   justify-content: center;
   padding: 0;
   margin: 0 auto;
@@ -305,16 +306,23 @@ watch(
   flex-direction: column;
   gap: 14px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.sidebar__nav::-webkit-scrollbar {
+  display: none;
 }
 .is-collapsed .sidebar__nav {
-  gap: 6px;
-  padding-top: 8px;
+  gap: 4px;
+  padding-top: 2px;
 }
 .nav-divider {
-  width: 28px;
+  width: 24px;
   height: 1px;
-  margin: 4px auto;
+  margin: 2px auto;
   background: var(--line);
+  flex-shrink: 0;
 }
 .nav-group {
   display: flex;
@@ -394,8 +402,8 @@ watch(
   opacity: 0.75;
 }
 .is-collapsed .nav-link {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   margin: 0 auto;
   justify-content: center;
   padding: 0;
@@ -436,6 +444,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
@@ -498,9 +507,14 @@ watch(
   background: var(--elevated);
   color: var(--text);
 }
+.is-collapsed .sidebar__foot {
+  gap: 6px;
+  padding-top: 8px;
+  flex-shrink: 0;
+}
 .is-collapsed .settings-link {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   margin: 0 auto;
   justify-content: center;
   padding: 0;
@@ -511,10 +525,11 @@ watch(
   height: 38px;
   padding: 0 12px;
   justify-content: flex-start;
+  flex-shrink: 0;
 }
 .is-collapsed .sidebar__upload {
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   margin: 0 auto;
   padding: 0;
   justify-content: center;
@@ -528,6 +543,15 @@ watch(
   .shelf-link,
   .settings-link,
   .sidebar__upload {
+    height: 44px;
+  }
+  /* Collapsed rail: keep the established 44px square touch targets. These
+     two-class selectors (0,2,0) beat the one-class .is-collapsed rules. */
+  .is-collapsed .sidebar__collapse,
+  .is-collapsed .nav-link,
+  .is-collapsed .settings-link,
+  .is-collapsed .sidebar__upload {
+    width: 44px;
     height: 44px;
   }
 }
