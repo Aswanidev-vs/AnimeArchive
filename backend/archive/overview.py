@@ -20,6 +20,7 @@ from archive.permissions import STAFF_PERMISSIONS
 from archive.serializers import ImageSerializer
 from archive.views import _authenticated_user, image_queryset, storage_summary
 from gdrive import services as gdrive_services
+from gdrive.exceptions import GoogleReauthRequired
 from gdrive.models import DriveSyncRecord, UploadRecord
 from storage.models import BackupJob
 
@@ -30,6 +31,21 @@ CONSOLE_ROW_LIMIT = 10
 
 def _drive_state(user):
     connection = gdrive_services.get_user_connection(user)
+    if connection is not None and connection.reauth_required:
+        # The flag is sticky: it is only cleared when an expired-token
+        # refresh succeeds, so a connection whose token was still valid
+        # (or refreshed elsewhere) can show "needs reconnecting" forever
+        # while actually working. Verify against Google once here; a
+        # successful credential load clears the flag for everyone.
+        try:
+            gdrive_services.get_credentials(connection)
+            connection.refresh_from_db(fields=['reauth_required'])
+        except GoogleReauthRequired:
+            pass
+        except Exception:
+            # Transient errors must not flip the reported state either way;
+            # keep the stored flag.
+            pass
     if connection is None:
         status = 'not_connected'
     elif connection.reauth_required:

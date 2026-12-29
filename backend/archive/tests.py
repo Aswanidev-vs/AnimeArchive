@@ -2773,6 +2773,46 @@ class AdminOverviewTests(ArchiveBase):
         for secret in ('SECRET-ACCESS', 'SECRET-REFRESH', 'access_token', 'refresh_token'):
             self.assertNotIn(secret, body)
 
+    def test_overview_clears_stale_reauth_flag_when_credentials_verify(self):
+        from unittest import mock
+
+        connection = self.make_connection(
+            self.collab, 'miyu@example.com',
+            is_connected=True, reauth_required=True,
+        )
+
+        def verify(conn):
+            # Mirror the real service: a successful load clears the flag.
+            conn.reauth_required = False
+            conn.save(update_fields=['reauth_required'])
+            return mock.Mock(token='fresh')
+
+        with mock.patch('gdrive.services.get_credentials', side_effect=verify):
+            data, _body = self.overview()
+        by_user = {m['username']: m for m in data['members']}
+        self.assertEqual(by_user['miyu']['drive']['status'], 'connected')
+        self.assertFalse(by_user['miyu']['drive']['reauthRequired'])
+        connection.refresh_from_db()
+        self.assertFalse(connection.reauth_required)
+
+    def test_overview_keeps_reauth_flag_when_verification_fails(self):
+        from unittest import mock
+
+        from gdrive.exceptions import GoogleReauthRequired
+
+        self.make_connection(
+            self.collab, 'miyu@example.com',
+            is_connected=True, reauth_required=True,
+        )
+        with mock.patch(
+            'gdrive.services.get_credentials',
+            side_effect=GoogleReauthRequired(),
+        ):
+            data, _body = self.overview()
+        by_user = {m['username']: m for m in data['members']}
+        self.assertEqual(by_user['miyu']['drive']['status'], 'reauth_required')
+        self.assertTrue(by_user['miyu']['drive']['reauthRequired'])
+
     def test_overview_includes_sync_and_backup_status_only_when_rows_exist(self):
         from gdrive.models import DriveSyncRecord
         connection = self.make_connection(
