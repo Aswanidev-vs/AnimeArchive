@@ -307,6 +307,11 @@ watch(
   gap: 14px;
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.sidebar__nav::-webkit-scrollbar {
+  display: none;
 }
 .is-collapsed .sidebar__nav {
   gap: 4px;
@@ -439,6 +444,7 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex-shrink: 0;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
@@ -537,6 +543,15 @@ watch(
   .shelf-link,
   .settings-link,
   .sidebar__upload {
+    height: 44px;
+  }
+  /* Collapsed rail: keep the established 44px square touch targets. These
+     two-class selectors (0,2,0) beat the one-class .is-collapsed rules. */
+  .is-collapsed .sidebar__collapse,
+  .is-collapsed .nav-link,
+  .is-collapsed .settings-link,
+  .is-collapsed .sidebar__upload {
+    width: 44px;
     height: 44px;
   }
 }
