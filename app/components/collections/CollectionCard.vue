@@ -26,13 +26,19 @@
 
 <script setup lang="ts">
 import { FolderKanban, Lock } from '@lucide/vue'
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { Collection } from '~/services/api/types'
 import { collectionNo } from '~/utils/catalog'
 
 const props = defineProps<{ collection: Collection }>()
 
 const coverBroken = ref(false)
+watch(
+  () => [props.collection.id, props.collection.coverUrl] as const,
+  () => {
+    coverBroken.value = false
+  },
+)
 function onCoverError() {
   coverBroken.value = true
 }
