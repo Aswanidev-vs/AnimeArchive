@@ -203,6 +203,17 @@
             >
               {{ backfilling ? 'Backfilling…' : 'Backfill thumbnails' }}
             </button>
+            <div v-if="backfilling" class="backfill-progress">
+              <div class="backfill-progress__bar">
+                <div
+                  class="backfill-progress__fill"
+                  :style="{ width: backfillTotal ? `${Math.round((backfillProgress / backfillTotal) * 100)}%` : '0%' }"
+                />
+              </div>
+              <span class="backfill-progress__label">
+                {{ backfillProgress }} / {{ backfillTotal }} — {{ backfillMessage }}
+              </span>
+            </div>
             <span v-if="!ownDriveConnected" class="card__note">
               Connect your Google Drive in Settings to run a sync.
             </span>
@@ -546,17 +557,27 @@ const runDriveSync = async () => {
 }
 
 const backfilling = ref(false)
+const backfillProgress = ref(0)
+const backfillTotal = ref(0)
+const backfillMessage = ref('')
 const backfillNotice = ref('')
 const backfillError = ref('')
 
 const runBackfillThumbnails = async () => {
   if (backfilling.value) return
   backfilling.value = true
+  backfillProgress.value = 0
+  backfillTotal.value = 0
+  backfillMessage.value = ''
   backfillNotice.value = ''
   backfillError.value = ''
   try {
-    const result = await api.backfillThumbnails()
-    backfillNotice.value = result.stdout?.trim() || 'Backfill complete.'
+    const result = await api.backfillThumbnails((p) => {
+      backfillProgress.value = p.done
+      backfillTotal.value = p.total
+      backfillMessage.value = p.message
+    })
+    backfillNotice.value = result.message || 'Backfill complete.'
     await queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview })
   } catch (error) {
     backfillError.value = errorMessage(error, 'Could not backfill thumbnails.')
@@ -567,6 +588,29 @@ const runBackfillThumbnails = async () => {
 </script>
 
 <style scoped>
+.backfill-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  min-width: 260px;
+}
+.backfill-progress__bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--elevated, rgba(255, 255, 255, 0.08));
+  overflow: hidden;
+}
+.backfill-progress__fill {
+  height: 100%;
+  background: var(--accent, #6ea8fe);
+  transition: width 0.2s ease;
+}
+.backfill-progress__label {
+  font-size: 12px;
+  color: var(--text-2, #9aa4b2);
+  font-variant-numeric: tabular-nums;
+}
 .admin {
   display: flex;
   flex-direction: column;

@@ -361,10 +361,10 @@ before they can be previewed or deleted again.
   upload and reused by name. Queued thumbnails can be dragged to reorder the
   upload (or removed individually with their x button). Signing in is required
   to open the uploader.
-- **Fast Drive delivery** — derived local thumbnails, stable signed preview
-  URLs, HTTP cache headers, bounded origin preview cache (outside `MEDIA_ROOT`),
-  signed local `/media` URLs with private cache headers, and TanStack Query in
-  the SPA.
+- **Fast Drive delivery** — derived local thumbnails (1200px for the viewer
+  fallback, 640px for gallery cards), stable signed preview URLs, HTTP cache
+  headers, bounded origin preview cache (outside `MEDIA_ROOT`), signed local
+  `/media` URLs with private cache headers, and TanStack Query in the SPA.
 - **Unified Drive gallery API** across both accounts (`/api/drive/files/…`)
   with source-account attribution, pagination and signed previews.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
@@ -417,14 +417,19 @@ before they can be previewed or deleted again.
 
 ## Drive preview cache & backfill
 
-- New Drive uploads save a derived thumbnail locally automatically.
+- New Drive uploads save a derived thumbnail locally automatically. Uploads
+  now generate two local thumbnails: a 1200px JPEG (used by the viewer's
+  fallback and zoom) and a 640px JPEG (used by gallery cards), so grid
+  scrolling stays light without hurting full-size quality.
 - New Drive uploads also seed `drive-cache` with the converted original bytes
   already in memory, so the uploader's first preview request is served from
   local disk without calling Google Drive. Seeding is best-effort and respects
   the cache TTL/size limits below.
 - Existing Drive-backed images created before this feature can be backfilled
-  once (idempotent; skips records without a Drive row and reports failures):
-
+  once (idempotent; skips records without a Drive row and reports failures).
+  The command now also generates the 640px grid variant, and the admin page
+  exposes a "Backfill thumbnails" button with a live progress bar:
+  
 ```bash
 docker compose exec api python manage.py backfill_drive_thumbnails
 # or locally:
