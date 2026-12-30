@@ -6,6 +6,9 @@ Drive sync trigger) require a signed-in staff member.
 """
 
 from django.contrib.auth.models import User
+import logging
+
+logger = logging.getLogger(__name__)
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -174,9 +177,10 @@ class AdminBackfillThumbnailsView(APIView):
         err = StringIO()
         try:
             call_command('backfill_drive_thumbnails', stdout=out, stderr=err)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
+            logger.exception('Thumbnail backfill failed.')
             return Response(
-                {'error': str(exc), 'stderr': err.getvalue()},
+                {'error': 'Thumbnail backfill failed.', 'stderr': err.getvalue()},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         return Response({'stdout': out.getvalue(), 'stderr': err.getvalue()},

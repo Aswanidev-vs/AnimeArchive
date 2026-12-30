@@ -114,6 +114,12 @@ def _content_disposition(download: bool, filename: str) -> str:
     return f'{disposition}; filename="{safe_filename}"'
 
 
+# Bounded pool so a burst of stalled previews cannot spawn unbounded
+# worker threads; each stalled download keeps its thread until the underlying
+# socket gives up, but the pool caps how many can accumulate.
+_PREVIEW_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix='drive-preview')
+
+
 def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, max_age=None):
     """Stream a gallery screenshot's bytes inline (preview) or as a file."""
     if shot is None:
@@ -159,25 +165,18 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
             getattr(settings, 'DRIVE_PREVIEW_FIRST_CHUNK_TIMEOUT_SECONDS', 10) or 0
         )
         if timeout > 0:
-            executor = ThreadPoolExecutor(max_workers=1)
-            future = executor.submit(next, chunks, None)
+            future = _PREVIEW_EXECUTOR.submit(next, chunks, None)
             try:
                 first_chunk = future.result(timeout=timeout)
             except FuturesTimeoutError:
-                executor.shutdown(wait=False)
                 raise GoogleAPIError(
                     code='GOOGLE_PREVIEW_TIMEOUT',
                     http_status=504,
                     message='Google Drive took too long to respond.',
                 )
             except GoogleReauthRequired:
-                executor.shutdown(wait=False)
                 services._mark_reauth_required(connection)
                 raise
-            except Exception:
-                executor.shutdown(wait=False)
-                raise
-            executor.shutdown(wait=False)
         else:
             try:
                 first_chunk = next(chunks, None)

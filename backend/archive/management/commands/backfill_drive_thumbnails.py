@@ -28,7 +28,11 @@ class Command(BaseCommand):
             return True
         if not image.has_local_thumbnail:
             return True
-        return not image.thumbnail.storage.exists(image.thumbnail.name)
+        if not image.thumbnail.storage.exists(image.thumbnail.name):
+            return True
+        if not image.thumbnail_grid or not image.thumbnail_grid.storage.exists(image.thumbnail_grid.name):
+            return True
+        return False
 
     def handle(self, *args, **options):
         local_thumbnail_locations = ImageLocation.objects.filter(

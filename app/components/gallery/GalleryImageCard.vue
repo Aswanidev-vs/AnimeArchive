@@ -116,6 +116,7 @@ const scheduleRetry = () => {
   }
   const delay = 400 * 2 ** retryCount.value
   retryCount.value += 1
+  imageFailed.value = true
   if (retryTimer.value) clearTimeout(retryTimer.value)
   retryTimer.value = setTimeout(() => {
     imageFailed.value = false
@@ -140,8 +141,10 @@ onMounted(() => {
   if (!rootEl.value) return
   visibilityObserver = new IntersectionObserver((entries) => {
     for (const entry of entries) {
-      if (entry.isIntersecting && imageFailed.value && retryCount.value < MAX_RETRIES) {
+      if (entry.isIntersecting && imageFailed.value) {
+        retryCount.value = 0
         imageFailed.value = false
+        if (retryTimer.value) { clearTimeout(retryTimer.value); retryTimer.value = null }
       }
     }
   })
