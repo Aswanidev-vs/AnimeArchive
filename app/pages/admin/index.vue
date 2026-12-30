@@ -203,7 +203,7 @@
             >
               {{ backfilling ? 'Backfilling…' : 'Backfill thumbnails' }}
             </button>
-            <div v-if="backfilling" class="backfill-progress" role="status" aria-live="polite">
+            <div v-if="backfilling" class="backfill-progress">
               <div class="backfill-progress__bar">
                 <div
                   class="backfill-progress__fill"

@@ -556,6 +556,7 @@ export const api: ApiClient = {
     const decoder = new TextDecoder()
     let buffer = ''
     let last: { done: number; total: number; message: string; status?: string } = { done: 0, total: 0, message: '' }
+    let sawDone = false
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -567,6 +568,7 @@ export const api: ApiClient = {
         try {
           const obj = JSON.parse(line)
           last = { ...last, ...obj }
+          if (obj.status === 'done') sawDone = true
           onProgress?.({ done: last.done, total: last.total, message: last.message })
         } catch {
           /* ignore non-JSON lines */
@@ -577,10 +579,14 @@ export const api: ApiClient = {
       try {
         const obj = JSON.parse(buffer)
         last = { ...last, ...obj }
+        if (obj.status === 'done') sawDone = true
         onProgress?.({ done: last.done, total: last.total, message: last.message })
       } catch {
         /* ignore */
       }
+    }
+    if (!sawDone) {
+      throw new Error('Backfill stream ended without a completion line.')
     }
     return last
   },

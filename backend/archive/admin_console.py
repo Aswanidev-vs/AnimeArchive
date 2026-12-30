@@ -309,3 +309,140 @@ class AdminBackfillThumbnailsView(APIView):
             return False
 
         return StreamingHttpResponse(stream(), content_type='application/x-ndjson', status=200)
+
+
+
+
+def _needs_backfill(image):
+    if not image.thumbnail:
+        return True
+    try:
+        if not image.thumbnail.storage.exists(image.thumbnail.name):
+            return True
+    except Exception:  # noqa: BLE001
+        return True
+    if not image.thumbnail_grid or not image.thumbnail_grid.storage.exists(image.thumbnail_grid.name):
+        return True
+    return False
+
+
+class AdminBackfillThumbnailsView(APIView):
+    """POST /api/admin/thumbnails/backfill/ -- stream missing-thumbnail backfill."""
+
+    permission_classes = STAFF_PERMISSIONS
+
+    def post(self, request):
+        from django.http import StreamingHttpResponse
+
+        NL = chr(10)
+
+        def stream():
+            from archive.ingest import build_grid_thumbnail, build_thumbnail, local_account
+            from archive.models import Image, ImageLocation
+            from django.db import transaction
+            from django.db.models import Exists, OuterRef
+            from gdrive import services as drive_services
+            from gdrive.models import Screenshot as DriveScreenshot
+            from io import BytesIO
+            from storage.models import StorageAccount
+
+            local_thumbnail_locations = ImageLocation.objects.filter(
+                image=OuterRef('pk'),
+                location_type=ImageLocation.THUMBNAIL,
+                storage_account__provider=StorageAccount.LOCAL,
+                object_key=OuterRef('thumbnail'),
+            )
+            queryset = (
+                Image.objects.filter(
+                    locations__location_type=ImageLocation.ORIGINAL,
+                    locations__storage_account__provider=StorageAccount.GDRIVE,
+                )
+                .annotate(has_local_thumbnail=Exists(local_thumbnail_locations))
+                .distinct()
+                .order_by('pk')
+            )
+            images = [img for img in queryset if _needs_backfill(img)]
+            total = len(images)
+            updated = skipped = failed = 0
+            yield json.dumps({'done': 0, 'total': total,
+                             'message': 'Starting backfill of %d thumbnail(s)...' % total}) + NL
+
+            for index, image in enumerate(images, start=1):
+                message = 'Image %s' % image.pk
+                try:
+                    location = (
+                        image.locations.filter(
+                            location_type=ImageLocation.ORIGINAL,
+                            storage_account__provider=StorageAccount.GDRIVE,
+                        )
+                        .order_by('-created_at')
+                        .first()
+                    )
+                    drive_shot = (
+                        DriveScreenshot.objects.filter(google_file_id=location.object_key)
+                        .select_related('connection')
+                        .first()
+                        if location is not None
+                        else None
+                    )
+                    if drive_shot is None:
+                        skipped += 1
+                        message = 'Image %s: no Drive screenshot record; skipped.' % image.pk
+                    elif image.thumbnail and image.thumbnail.storage.exists(image.thumbnail.name):
+                        with transaction.atomic():
+                            ImageLocation.objects.get_or_create(
+                                image=image,
+                                storage_account=local_account(),
+                                object_key=image.thumbnail.name,
+                                defaults={
+                                    'location_type': ImageLocation.THUMBNAIL,
+                                    'verification_status': ImageLocation.VERIFIED,
+                                    'size_bytes': image.thumbnail.size,
+                                },
+                            )
+                        if not image.thumbnail_grid or not image.thumbnail_grid.storage.exists(image.thumbnail_grid.name):
+                            payload = b''.join(drive_services.download_screenshot(drive_shot))
+                            drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+                            grid_thumb = build_grid_thumbnail(BytesIO(payload))
+                            image.thumbnail_grid.save('%s_g.jpg' % image.pk, grid_thumb, save=False)
+                            image.save(update_fields=['thumbnail_grid'])
+                        updated += 1
+                        message = 'Image %s: grid variant added.' % image.pk
+                    else:
+                        payload = b''.join(drive_services.download_screenshot(drive_shot))
+                        drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+                        thumbnail = build_thumbnail(BytesIO(payload))
+                        grid_thumbnail = build_grid_thumbnail(BytesIO(payload))
+                        with transaction.atomic():
+                            image.thumbnail.save('%s.jpg' % image.pk, thumbnail, save=False)
+                            image.thumbnail_grid.save('%s_g.jpg' % image.pk, grid_thumbnail, save=False)
+                            image.save(update_fields=['thumbnail', 'thumbnail_grid'])
+                            ImageLocation.objects.get_or_create(
+                                image=image,
+                                storage_account=local_account(),
+                                object_key=image.thumbnail.name,
+                                defaults={
+                                    'location_type': ImageLocation.THUMBNAIL,
+                                    'verification_status': ImageLocation.VERIFIED,
+                                    'size_bytes': image.thumbnail.size,
+                                },
+                            )
+                            ImageLocation.objects.filter(
+                                image=image,
+                                storage_account__provider=StorageAccount.LOCAL,
+                                location_type=ImageLocation.THUMBNAIL,
+                            ).exclude(object_key=image.thumbnail.name).delete()
+                        updated += 1
+                        message = 'Image %s: thumbnail generated.' % image.pk
+                except Exception:  # noqa: BLE001
+                    failed += 1
+                    logger.exception('Thumbnail backfill failed for image %s.', image.pk)
+                    message = 'Image %s: failed.' % image.pk
+                yield json.dumps({'done': index, 'total': total, 'message': message,
+                                 'updated': updated, 'skipped': skipped, 'failed': failed}) + NL
+
+            yield json.dumps({'status': 'done', 'done': total, 'total': total,
+                             'updated': updated, 'skipped': skipped, 'failed': failed,
+                             'message': 'Backfilled %d thumbnail(s); skipped %d; failed %d.' % (updated, skipped, failed)}) + NL
+
+        return StreamingHttpResponse(stream(), content_type='application/x-ndjson', status=200)
