@@ -1164,6 +1164,41 @@ class CollectionCoverTests(ArchiveBase):
             )
         self.assertEqual(download.call_count, 0)
 
+    def test_orphaned_drive_cover_does_not_render_broken_url(self):
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        self.client.force_authenticate(user=self.owner)
+        self._create_drive_connection()
+        collection = Collection.objects.create(
+            name='Orphan Cover Vault', cover_drive_file_id='cover-orphan-1'
+        )
+        # No available Screenshot row backs this id -> must not emit a
+        # signed URL. The stored pointer is preserved so a repaired sync
+        # can make the cover servable again.
+        res = self.client.get(f'/api/collections/{collection.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['coverUrl'], '')
+        collection.refresh_from_db()
+        self.assertEqual(collection.cover_drive_file_id, 'cover-orphan-1')
+
+        # An available row makes the signed URL render again.
+        from gdrive.models import GoogleDriveConnection
+
+        DriveScreenshot.objects.create(
+            connection=GoogleDriveConnection.objects.get(user=self.owner),
+            uploaded_by=self.owner,
+            google_file_id='cover-orphan-1',
+            filename='cover.avif',
+            mime_type='image/avif',
+            status='available',
+        )
+        collection.cover_drive_file_id = 'cover-orphan-1'
+        collection.save(update_fields=['cover_drive_file_id'])
+        res = self.client.get(f'/api/collections/{collection.pk}/')
+        self.assertIn(
+            '/api/drive/files/cover-orphan-1/preview/?exp=', res.json()['coverUrl']
+        )
+
     def test_drive_reauth_required_rolls_back_update(self):
         self.client.force_authenticate(user=self.owner)
         connection = self._create_drive_connection()

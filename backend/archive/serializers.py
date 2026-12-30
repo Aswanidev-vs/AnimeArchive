@@ -410,8 +410,20 @@ class CollectionSerializer(serializers.ModelSerializer):
     def get_coverUrl(self, obj):
         request = self.context.get('request')
         if obj.cover_drive_file_id:
-            path = build_drive_preview_path(obj.cover_drive_file_id)
-            return request.build_absolute_uri(path) if request else path
+            from gdrive.models import Screenshot as DriveScreenshot
+
+            # A Drive-backed cover is only servable while its Screenshot row is
+            # still available. Rows can become unavailable (full Drive sync
+            # marking a file missing, disconnect, manual cleanup) while
+            # ``cover_drive_file_id`` still points at the old id -- emitting
+            # that signed URL would render a broken image. Fall through to
+            # the next cover source for now, but keep the stored pointer:
+            # a repaired sync can make the row available again.
+            if DriveScreenshot.objects.filter(
+                google_file_id=obj.cover_drive_file_id, status='available'
+            ).exists():
+                path = build_drive_preview_path(obj.cover_drive_file_id)
+                return request.build_absolute_uri(path) if request else path
         local_url = existing_file_url(obj.cover_file, request)
         if local_url:
             return local_url
