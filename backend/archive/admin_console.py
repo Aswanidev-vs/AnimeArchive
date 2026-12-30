@@ -288,7 +288,7 @@ class AdminBackfillThumbnailsView(APIView):
                 except Exception as exc:  # noqa: BLE001
                     failed += 1
                     logger.exception('Thumbnail backfill failed for image %s.', image.pk)
-                    message = f'Image {image.pk}: {exc}'
+                    message = f'Image {image.pk}: failed.'
                 yield json.dumps({'done': index, 'total': total, 'message': message,
                                  'updated': updated, 'skipped': skipped, 'failed': failed}) + '\n'
 
