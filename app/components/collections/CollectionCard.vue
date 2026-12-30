@@ -1,7 +1,7 @@
 <template>
   <article class="shelf">
     <NuxtLink :to="`/collections/${collection.id}`" class="shelf__cover" :aria-label="`Open ${collection.name}`">
-      <img v-if="collection.coverUrl" :src="collection.coverUrl" :alt="collection.name" loading="lazy" />
+      <img v-if="collection.coverUrl && !coverBroken" :src="collection.coverUrl" :alt="collection.name" loading="lazy" @error="onCoverError" />
       <div v-else class="shelf__cover-empty"><FolderKanban :size="20" /></div>
       <span class="shelf__code slug">{{ collectionNo(collection.id) }}</span>
     </NuxtLink>
@@ -26,10 +26,16 @@
 
 <script setup lang="ts">
 import { FolderKanban, Lock } from '@lucide/vue'
+import { ref } from 'vue'
 import type { Collection } from '~/services/api/types'
 import { collectionNo } from '~/utils/catalog'
 
-defineProps<{ collection: Collection }>()
+const props = defineProps<{ collection: Collection }>()
+
+const coverBroken = ref(false)
+function onCoverError() {
+  coverBroken.value = true
+}
 </script>
 
 <style scoped>
