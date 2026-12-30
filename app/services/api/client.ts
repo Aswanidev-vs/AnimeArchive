@@ -95,7 +95,7 @@ export interface ApiClient {
   updateAdminMember(publicId: string, patch: AdminMemberUpdate): Promise<AdminMember>
   requeueBackups(ids?: number[]): Promise<BackupRequeueResult>
   triggerDriveSync(syncType?: 'full' | 'incremental'): Promise<AdminDriveSync>
-  backfillThumbnails(): Promise<{ stdout: string; stderr: string }>
+  backfillThumbnails(onProgress?: (p: { done: number; total: number; message: string }) => void): Promise<{ done: number; total: number; message: string; status?: string; updated?: number; skipped?: number; failed?: number }>
   systemStatus(): Promise<SystemStatus>
   adminActivity(kind: string, limit: number, offset?: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
@@ -539,11 +539,50 @@ export const api: ApiClient = {
     })
   },
 
-  async backfillThumbnails() {
-    return await request<{ stdout: string; stderr: string }>('/admin/thumbnails/backfill/', {
+  async backfillThumbnails(onProgress?: (p: { done: number; total: number; message: string }) => void) {
+    const base = apiBase()
+    const token = await ensureCsrfToken()
+    const headers: Record<string, string> = {}
+    if (token) headers['X-CSRFToken'] = token
+    const res = await fetch(`${base}/admin/thumbnails/backfill/`, {
       method: 'POST',
-      body: {},
+      credentials: 'include',
+      headers,
     })
+    if (!res.ok || !res.body) {
+      throw new Error(`Backfill failed (${res.status})`)
+    }
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let last: { done: number; total: number; message: string; status?: string } = { done: 0, total: 0, message: '' }
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        if (!line.trim()) continue
+        try {
+          const obj = JSON.parse(line)
+          last = { ...last, ...obj }
+          onProgress?.({ done: last.done, total: last.total, message: last.message })
+        } catch {
+          /* ignore non-JSON lines */
+        }
+      }
+    }
+    if (buffer.trim()) {
+      try {
+        const obj = JSON.parse(buffer)
+        last = { ...last, ...obj }
+        onProgress?.({ done: last.done, total: last.total, message: last.message })
+      } catch {
+        /* ignore */
+      }
+    }
+    return last
   },
 
   async systemStatus() {
