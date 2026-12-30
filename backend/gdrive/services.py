@@ -1281,7 +1281,6 @@ def download_screenshot(screenshot):
         try:
             _status, done = downloader.next_chunk()
         except (RefreshError, GoogleAuthError) as exc:
-            _mark_reauth_required(screenshot.connection)
             raise GoogleReauthRequired() from exc
         buffered = sink.getvalue()
         data = buffered[offset:]

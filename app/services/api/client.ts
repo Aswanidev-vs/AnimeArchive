@@ -95,6 +95,7 @@ export interface ApiClient {
   updateAdminMember(publicId: string, patch: AdminMemberUpdate): Promise<AdminMember>
   requeueBackups(ids?: number[]): Promise<BackupRequeueResult>
   triggerDriveSync(syncType?: 'full' | 'incremental'): Promise<AdminDriveSync>
+  backfillThumbnails(): Promise<{ stdout: string; stderr: string }>
   systemStatus(): Promise<SystemStatus>
   adminActivity(kind: string, limit: number, offset?: number): Promise<ActivityPage>
   wipeArchive(confirm: string): Promise<WipeResult>
@@ -535,6 +536,13 @@ export const api: ApiClient = {
     return await request<AdminDriveSync>('/admin/drive/sync/', {
       method: 'POST',
       body: { syncType },
+    })
+  },
+
+  async backfillThumbnails() {
+    return await request<{ stdout: string; stderr: string }>('/admin/thumbnails/backfill/', {
+      method: 'POST',
+      body: {},
     })
   },
 

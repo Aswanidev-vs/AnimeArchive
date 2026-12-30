@@ -1,5 +1,5 @@
 <template>
-  <article class="plate" :class="[`plate--${mode}`, { 'is-selected': selected, 'is-selecting': selecting }]">
+  <article class="plate" ref="rootEl" :class="[`plate--${mode}`, { 'is-selected': selected, 'is-selecting': selecting }]">
     <div class="plate__frame" :style="frameStyle">
       <button
         class="plate__hit"
@@ -9,13 +9,13 @@
         @click="onCardClick"
       >
         <img
-          v-if="item.thumbUrl && !imageFailed"
-          :src="item.thumbUrl"
+          v-if="(item.thumbGridUrl || item.thumbUrl) && !imageFailed"
+          :src="item.thumbGridUrl || item.thumbUrl"
           :alt="item.title || 'Anime screenshot'"
           loading="lazy"
           decoding="async"
           class="plate__img"
-          @error="imageFailed = true"
+          @error="scheduleRetry"
         />
         <span v-else class="plate__empty" aria-hidden="true">
           <Images :size="26" />
@@ -74,7 +74,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
@@ -105,12 +105,52 @@ const onCardClick = () => {
 
 const { seriesName } = useAnimeIndex()
 const imageFailed = ref(false)
+const retryCount = ref(0)
+const retryTimer = ref<ReturnType<typeof setTimeout> | null>(null)
+const MAX_RETRIES = 3
+
+const scheduleRetry = () => {
+  if (retryCount.value >= MAX_RETRIES) {
+    imageFailed.value = true
+    return
+  }
+  const delay = 400 * 2 ** retryCount.value
+  retryCount.value += 1
+  imageFailed.value = true
+  if (retryTimer.value) clearTimeout(retryTimer.value)
+  retryTimer.value = setTimeout(() => {
+    imageFailed.value = false
+    retryTimer.value = null
+  }, delay)
+}
+
 watch(
-  () => props.item.thumbUrl,
+  () => [props.item.thumbUrl, props.item.thumbGridUrl],
   () => {
     imageFailed.value = false
+    retryCount.value = 0
+    if (retryTimer.value) { clearTimeout(retryTimer.value); retryTimer.value = null }
   },
 )
+
+// When a card scrolls back into view after a failed/burst load, give it
+// another chance instead of leaving the placeholder forever.
+const rootEl = ref<HTMLElement | null>(null)
+let visibilityObserver: IntersectionObserver | null = null
+onMounted(() => {
+  if (!rootEl.value) return
+  visibilityObserver = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.isIntersecting && imageFailed.value) {
+        retryCount.value = 0
+        imageFailed.value = false
+        if (retryTimer.value) { clearTimeout(retryTimer.value); retryTimer.value = null }
+      }
+    }
+  })
+  visibilityObserver.observe(rootEl.value)
+})
+onBeforeUnmount(() => visibilityObserver?.disconnect())
 
 const subtitle = computed(
   () => props.item.notes || props.item.description || props.item.sceneTitle || '',

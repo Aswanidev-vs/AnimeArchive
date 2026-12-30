@@ -5,6 +5,7 @@ from rest_framework.routers import DefaultRouter
 
 from archive.admin_console import (
     AdminBackupRequeueView,
+    AdminBackfillThumbnailsView,
     AdminDriveSyncView,
     AdminMemberDetailView,
     AdminMemberListView,
@@ -52,6 +53,7 @@ urlpatterns = [
         name='admin-backups-requeue',
     ),
     path('admin/drive/sync/', AdminDriveSyncView.as_view(), name='admin-drive-sync'),
+    path('admin/thumbnails/backfill/', AdminBackfillThumbnailsView.as_view(), name='admin-backfill-thumbnails'),
     path('export/', ArchiveExportView.as_view(), name='archive-export'),
     path('import/', ArchiveImportView.as_view(), name='archive-import'),
 ]

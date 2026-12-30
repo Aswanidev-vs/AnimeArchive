@@ -157,6 +157,7 @@ class Image(models.Model):
     # Stored bytes. Empty for rows imported as external references.
     original = models.FileField(upload_to=_object_key, blank=True)
     thumbnail = models.FileField(upload_to=_thumb_key, blank=True)
+    thumbnail_grid = models.FileField(upload_to=_thumb_key, blank=True)
     # External source when no bytes are stored locally (seed/imported rows).
     original_url = models.URLField(blank=True)
     thumb_url = models.URLField(blank=True)

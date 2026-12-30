@@ -209,6 +209,7 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
             for image in image_qs.iterator(chunk_size=200):
                 row = dict(ImageSerializer(image, context=context).data)
                 row['thumbUrl'] = ''
+                row['thumbGridUrl'] = ''
                 row['originalUrl'] = ''
                 ref = None
                 try:

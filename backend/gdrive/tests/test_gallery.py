@@ -1,8 +1,10 @@
 """Gallery API tests: unified listing, membership, detail/preview/download."""
 
+import time
 from datetime import timedelta
 from unittest import mock
 
+from django.test import override_settings
 from django.utils import timezone
 from google.auth.exceptions import RefreshError
 from rest_framework.test import APIClient
@@ -139,7 +141,9 @@ class GalleryApiTests(GDriveTestCase):
 
         response = self.client.get(file_url('file-miyu-preview', 'preview'))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response_body_bytes(response), png_bytes)
+        self.assertEqual(
+            b''.join(response.streaming_content), png_bytes
+        )
         content_type = response.headers.get('Content-Type', '')
         self.assertTrue(content_type.startswith('image/png'), content_type)
         self.assertEqual(self.fake.files_resource.get_media_calls[-1],
@@ -159,7 +163,9 @@ class GalleryApiTests(GDriveTestCase):
         disposition = response.headers.get('Content-Disposition', '')
         self.assertIn('attachment', disposition)
         self.assertIn('haru-frame.png', disposition)
-        self.assertEqual(response_body_bytes(response), png_bytes)
+        self.assertEqual(
+            b''.join(response.streaming_content), png_bytes
+        )
 
     def test_preview_second_request_is_served_from_disk_cache(self):
         png_bytes = make_png_bytes()
@@ -168,13 +174,13 @@ class GalleryApiTests(GDriveTestCase):
 
         first = self.client.get(file_url('file-miyu-cached', 'preview'))
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(response_body_bytes(first), png_bytes)
+        self.assertEqual(b''.join(first.streaming_content), png_bytes)
         self.assertEqual(first.headers.get('Cache-Control'), 'private, no-store')
         self.fake.files_resource.get_media_calls.clear()
 
         second = self.client.get(file_url('file-miyu-cached', 'preview'))
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(response_body_bytes(second), png_bytes)
+        self.assertEqual(b''.join(second.streaming_content), png_bytes)
         self.assertEqual(self.fake.files_resource.get_media_calls, [])
 
     def test_preview_revoked_token_returns_401_and_marks_reauth(self):
@@ -185,10 +191,30 @@ class GalleryApiTests(GDriveTestCase):
             side_effect=RefreshError('invalid_grant: Token has been expired or revoked.'),
         ):
             response = self.client.get(file_url('file-revoked-preview', 'preview'))
-        self.assertEqual(response.status_code, 401, response.content)
+        self.assertEqual(response.status_code, 401)
         self.assertEqual(response.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
         self.conn_h.refresh_from_db()
         self.assertTrue(self.conn_h.reauth_required)
+
+    def test_preview_stalled_download_times_out_with_504(self):
+        self._shot(self.conn_m, self.miyu, 'file-miyu-stalled')
+
+        def stalled(shot):
+            time.sleep(2)
+            yield b'stalled-bytes'
+
+        started = time.monotonic()
+        with override_settings(DRIVE_PREVIEW_FIRST_CHUNK_TIMEOUT_SECONDS=0.2):
+            with mock.patch(
+                'gdrive.services.download_screenshot',
+                side_effect=lambda shot: stalled(shot),
+            ):
+                response = self.client.get(file_url('file-miyu-stalled', 'preview'))
+        elapsed = time.monotonic() - started
+        self.assertEqual(response.status_code, 504)
+        self.assertEqual(response.json()['code'], 'GOOGLE_PREVIEW_TIMEOUT')
+        # Must fail fast, not after the generator's 2s sleep.
+        self.assertLess(elapsed, 1.5)
 
     def test_preview_disconnected_connection_returns_400(self):
         self._shot(self.conn_m, self.miyu, 'file-miyu-disc')

@@ -290,6 +290,7 @@ class ImageSerializer(serializers.ModelSerializer):
     timecode = serializers.CharField(allow_blank=True)
     storage = serializers.SerializerMethodField()
     thumbUrl = serializers.SerializerMethodField()
+    thumbGridUrl = serializers.SerializerMethodField()
     originalUrl = serializers.SerializerMethodField()
     uploadedBy = serializers.SerializerMethodField()
     uploadedByName = serializers.SerializerMethodField()
@@ -304,7 +305,7 @@ class ImageSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'episodeTitle', 'title',
             'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
-            'storage', 'thumbUrl', 'originalUrl', 'favourite', 'uploadedBy',
+            'storage', 'thumbUrl', 'thumbGridUrl', 'originalUrl', 'favourite', 'uploadedBy',
             'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
             'height', 'mimeType', 'fileSize',
         ]
@@ -365,6 +366,19 @@ class ImageSerializer(serializers.ModelSerializer):
         # otherwise fall back to the original (local or signed Drive preview).
         return (
             self._file_url(obj.thumbnail)
+            or self._file_url(obj.original)
+            or self._drive_preview_url(obj, ImageLocation.ORIGINAL)
+            or self._drive_preview_url(obj, ImageLocation.THUMBNAIL)
+            or obj.thumb_url
+            or ''
+        )
+
+    def get_thumbGridUrl(self, obj):
+        # Smaller derived thumbnail for gallery cards; falls back to the
+        # full thumbnail so older rows keep working.
+        return (
+            self._file_url(obj.thumbnail_grid)
+            or self._file_url(obj.thumbnail)
             or self._file_url(obj.original)
             or self._drive_preview_url(obj, ImageLocation.ORIGINAL)
             or self._drive_preview_url(obj, ImageLocation.THUMBNAIL)
