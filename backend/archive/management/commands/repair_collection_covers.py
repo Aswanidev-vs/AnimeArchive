@@ -85,7 +85,8 @@ class Command(BaseCommand):
                 if not isinstance(meta, dict) or not meta.get('id'):
                     continue
 
-                # Re-create the missing Screenshot row.
+                # Re-create the missing Screenshot row, or flip an existing
+                # unavailable row (e.g. marked missing by a sync) back.
                 if dry_run:
                     self.stdout.write(
                         f'  would re-link {fid} via {connection.user.username} '
@@ -95,19 +96,21 @@ class Command(BaseCommand):
                     break
 
                 with transaction.atomic():
-                    Screenshot.objects.create(
+                    shot, _created = Screenshot.objects.update_or_create(
                         connection=connection,
-                        uploaded_by=connection.user,
                         google_file_id=meta['id'],
-                        filename=meta.get('name', '') or '',
-                        mime_type=meta.get('mimeType', '') or '',
-                        file_size=drive_services._int_or_none(meta.get('size')),
-                        thumbnail_url=meta.get('thumbnailLink', '') or '',
-                        drive_created_at=drive_services._parse_drive_time(
-                            meta.get('createdTime')
-                        ),
-                        description=meta.get('description', '') or '',
-                        status=Screenshot.AVAILABLE,
+                        defaults={
+                            'uploaded_by': connection.user,
+                            'filename': meta.get('name', '') or '',
+                            'mime_type': meta.get('mimeType', '') or '',
+                            'file_size': drive_services._int_or_none(meta.get('size')),
+                            'thumbnail_url': meta.get('thumbnailLink', '') or '',
+                            'drive_created_at': drive_services._parse_drive_time(
+                                meta.get('createdTime')
+                            ),
+                            'description': meta.get('description', '') or '',
+                            'status': Screenshot.AVAILABLE,
+                        },
                     )
                 relinked = True
                 repaired += 1

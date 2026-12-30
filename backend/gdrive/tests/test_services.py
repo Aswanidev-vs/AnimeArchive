@@ -293,6 +293,37 @@ class ServiceUploadAndSyncTests(GDriveTestCase):
         self.assertTrue(
             DriveSyncRecord.objects.filter(pk=record.pk, status='completed').exists())
 
+    def test_sync_recurses_into_series_subfolders(self):
+        # Real uploads live in ScreenshotLibrary/<series>/ subfolders. A
+        # full sync must descend into them; listing only the library root
+        # marks every real screenshot missing (breaking preview URLs).
+        self.fake.files_resource.register_file(
+            file_id='series-edo', name='Shadows of Edo',
+            mime_type='application/vnd.google-apps.folder', size=0,
+            parents=['folder-haru'])
+        self.fake.files_resource.register_file(
+            file_id='file-c', name='c.png', mime_type='image/png', size=333,
+            created_time='2026-01-01T03:00:00.000Z', parents=['series-edo'])
+        # Previously wrongly marked missing by a root-only full sync.
+        shot_c = make_screenshot(
+            self.conn, uploaded_by=self.haruki, google_file_id='file-c',
+            filename='c.png', status='missing')
+        stale = make_screenshot(
+            self.conn, uploaded_by=self.haruki, google_file_id='file-gone',
+            filename='gone.png', status='available')
+
+        record = services.sync_connection(self.conn, 'full')
+
+        shot_c.refresh_from_db()
+        self.assertEqual(shot_c.status, 'available')
+        stale.refresh_from_db()
+        self.assertEqual(stale.status, 'missing')
+        # The series folder itself must not be upserted as a screenshot.
+        self.assertFalse(
+            Screenshot.objects.filter(
+                connection=self.conn, google_file_id='series-edo').exists())
+        self.assertEqual(record.status, 'completed')
+
 
 class SeriesFolderAndDeleteTests(GDriveTestCase):
     """Per-series subfolders under ScreenshotLibrary, and Drive deletion."""

@@ -43,10 +43,10 @@
           <ChevronLeft :size="20" />
         </button>
         <img
-          v-if="current.originalUrl && !imageFailed"
-          :key="imageCorsFallback ? 'cors-fallback' : 'cors'"
+          v-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
+          :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
           ref="imageEl"
-          :src="current.originalUrl"
+          :src="displaySrc"
           :alt="current.title || 'Anime screenshot'"
           class="viewer__img"
           :crossorigin="imageCorsFallback ? undefined : 'anonymous'"
@@ -420,6 +420,13 @@ const zoom = ref(1)
 const imageFailed = ref(false)
 const imageEl = ref<HTMLImageElement | null>(null)
 const imageCorsFallback = ref(false)
+const usingThumbFallback = ref(false)
+const displaySrc = computed(() => {
+  if (!current.value) return ''
+  return usingThumbFallback.value
+    ? current.value.thumbUrl || current.value.originalUrl
+    : current.value.originalUrl || current.value.thumbUrl
+})
 const root = ref<HTMLElement | null>(null)
 
 const AMBIENT_STORAGE_KEY = 'aa-ambient'
@@ -515,6 +522,17 @@ const onImageLoad = () => {
 const onImageError = () => {
   if (!imageCorsFallback.value) {
     imageCorsFallback.value = true
+    return
+  }
+  // Original unavailable (e.g. its Drive row is not servable): fall back to
+  // the local thumbnail so the cut still renders instead of an empty state.
+  const thumb = current.value?.thumbUrl
+  if (
+    !usingThumbFallback.value
+    && thumb
+    && thumb !== current.value?.originalUrl
+  ) {
+    usingThumbFallback.value = true
     return
   }
   imageFailed.value = true
@@ -924,6 +942,7 @@ watch(
   current,
   (item) => {
     imageFailed.value = false
+    usingThumbFallback.value = false
     imageCorsFallback.value = Boolean(
       item?.originalUrl && isAmbientCorsBlocked(ambientKeyFor(item)),
     )

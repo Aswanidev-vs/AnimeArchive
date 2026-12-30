@@ -1311,70 +1311,85 @@ def sync_connection(connection, sync_type='full') -> DriveSyncRecord:
         service = get_drive_service(connection)
         folder_id = ensure_screenshot_library_folder(connection, service=service)
         now = timezone.now()
-        page_token = None
-
-        while True:
-            kwargs = {
-                'q': f"'{folder_id}' in parents and trashed = false",
-                'fields': (
-                    'nextPageToken,files(id,name,mimeType,size,createdTime,'
-                    'thumbnailLink,modifiedTime,description)'
-                ),
-                'pageSize': 100,
-            }
-            if page_token:
-                kwargs['pageToken'] = page_token
-            response = service.files().list(**kwargs).execute()
-            if not isinstance(response, dict):
-                response = {}
-            files = response.get('files', []) or []
-
-            for drive_file in files:
-                if not isinstance(drive_file, dict):
-                    continue
-                google_file_id = drive_file.get('id')
-                if not google_file_id:
-                    continue
-                seen.add(google_file_id)
-                files_processed += 1
-
-                defaults = {
-                    'filename': drive_file.get('name', ''),
-                    'mime_type': drive_file.get('mimeType', ''),
-                    'file_size': _int_or_none(drive_file.get('size')),
-                    'thumbnail_url': drive_file.get('thumbnailLink', '') or '',
-                    'drive_created_at': _parse_drive_time(drive_file.get('createdTime')),
-                    'description': drive_file.get('description', '') or '',
-                    'last_synced_at': now,
-                    'status': Screenshot.AVAILABLE,
+        # Walk the whole library tree: screenshots live in per-series
+        # subfolders (ScreenshotLibrary/<series>/...), so listing only the
+        # library root would miss every real file and a full sync would
+        # wrongly mark them all missing (breaking preview/original URLs).
+        pending_folders = [folder_id]
+        visited_folders: set[str] = set()
+        while pending_folders:
+            current_folder = pending_folders.pop()
+            if current_folder in visited_folders:
+                continue
+            visited_folders.add(current_folder)
+            page_token = None
+            while True:
+                kwargs = {
+                    'q': f"'{current_folder}' in parents and trashed = false",
+                    'fields': (
+                        'nextPageToken,files(id,name,mimeType,size,createdTime,'
+                        'thumbnailLink,modifiedTime,description)'
+                    ),
+                    'pageSize': 100,
                 }
-                shot = Screenshot.objects.filter(
-                    connection=connection, google_file_id=google_file_id
-                ).first()
-                if shot is None:
-                    Screenshot.objects.create(
-                        connection=connection,
-                        uploaded_by=connection.user,
-                        google_file_id=google_file_id,
-                        tags='',
-                        **defaults,
-                    )
-                else:
-                    for field, value in defaults.items():
-                        setattr(shot, field, value)
-                    shot.save()
-                # "Updated" counts every row written by the sync (created or
-                # refreshed), mirroring files_processed for this pass.
-                files_updated += 1
+                if page_token:
+                    kwargs['pageToken'] = page_token
+                response = service.files().list(**kwargs).execute()
+                if not isinstance(response, dict):
+                    response = {}
+                files = response.get('files', []) or []
 
-            page_token = response.get('nextPageToken')
-            record.last_page_token = page_token or ''
-            record.files_processed = files_processed
-            record.files_updated = files_updated
-            record.save()
+                for drive_file in files:
+                    if not isinstance(drive_file, dict):
+                        continue
+                    if drive_file.get('mimeType') == _FOLDER_MIME_TYPE:
+                        subfolder_id = drive_file.get('id')
+                        if subfolder_id:
+                            pending_folders.append(subfolder_id)
+                        continue
+                    google_file_id = drive_file.get('id')
+                    if not google_file_id:
+                        continue
+                    seen.add(google_file_id)
+                    files_processed += 1
 
-            if not page_token:
-                break
+                    defaults = {
+                        'filename': drive_file.get('name', ''),
+                        'mime_type': drive_file.get('mimeType', ''),
+                        'file_size': _int_or_none(drive_file.get('size')),
+                        'thumbnail_url': drive_file.get('thumbnailLink', '') or '',
+                        'drive_created_at': _parse_drive_time(drive_file.get('createdTime')),
+                        'description': drive_file.get('description', '') or '',
+                        'last_synced_at': now,
+                        'status': Screenshot.AVAILABLE,
+                    }
+                    shot = Screenshot.objects.filter(
+                        connection=connection, google_file_id=google_file_id
+                    ).first()
+                    if shot is None:
+                        Screenshot.objects.create(
+                            connection=connection,
+                            uploaded_by=connection.user,
+                            google_file_id=google_file_id,
+                            tags='',
+                            **defaults,
+                        )
+                    else:
+                        for field, value in defaults.items():
+                            setattr(shot, field, value)
+                        shot.save()
+                    # "Updated" counts every row written by the sync (created or
+                    # refreshed), mirroring files_processed for this pass.
+                    files_updated += 1
+
+                page_token = response.get('nextPageToken')
+                record.last_page_token = page_token or ''
+                record.files_processed = files_processed
+                record.files_updated = files_updated
+                record.save()
+
+                if not page_token:
+                    break
 
         if sync_type == 'full':
             Screenshot.objects.filter(connection=connection).exclude(

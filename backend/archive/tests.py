@@ -1173,12 +1173,13 @@ class CollectionCoverTests(ArchiveBase):
             name='Orphan Cover Vault', cover_drive_file_id='cover-orphan-1'
         )
         # No available Screenshot row backs this id -> must not emit a
-        # signed URL, and the dangling reference must be cleared.
+        # signed URL. The stored pointer is preserved so a repaired sync
+        # can make the cover servable again.
         res = self.client.get(f'/api/collections/{collection.pk}/')
         self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
         self.assertEqual(res.json()['coverUrl'], '')
         collection.refresh_from_db()
-        self.assertEqual(collection.cover_drive_file_id, '')
+        self.assertEqual(collection.cover_drive_file_id, 'cover-orphan-1')
 
         # An available row makes the signed URL render again.
         from gdrive.models import GoogleDriveConnection
