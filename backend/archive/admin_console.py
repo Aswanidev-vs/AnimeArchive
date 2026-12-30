@@ -188,7 +188,8 @@ class AdminBackfillThumbnailsView(APIView):
     def post(self, request):
         def stream():
             from archive.ingest import build_grid_thumbnail, build_thumbnail, local_account
-            from archive.models import Image, ImageLocation
+            from archive.models import Image
+            from storage.models import ImageLocation
             from django.db import transaction
             from django.db.models import Exists, OuterRef
             from gdrive import services as drive_services
