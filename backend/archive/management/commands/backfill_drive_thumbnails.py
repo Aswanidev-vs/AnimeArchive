@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 
-from archive.ingest import build_thumbnail, local_account
+from archive.ingest import build_grid_thumbnail, build_thumbnail, local_account
 from archive.models import Image
 from gdrive import services as drive_services
 from gdrive.models import Screenshot as DriveScreenshot
@@ -91,6 +91,15 @@ class Command(BaseCommand):
                                 'size_bytes': image.thumbnail.size,
                             },
                         )
+                    # Backfill the grid variant alongside the main thumbnail
+                    # when it is missing, so gallery cards get the smaller
+                    # file without re-downloading from Drive.
+                    if not image.thumbnail_grid or not image.thumbnail_grid.storage.exists(image.thumbnail_grid.name):
+                        payload = b''.join(drive_services.download_screenshot(drive_shot))
+                        drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
+                        grid_thumb = build_grid_thumbnail(BytesIO(payload))
+                        image.thumbnail_grid.save(f'{image.pk}_g.jpg', grid_thumb, save=False)
+                        image.save(update_fields=['thumbnail_grid'])
                     updated += 1
                 except Exception as exc:
                     failed += 1
@@ -104,10 +113,12 @@ class Command(BaseCommand):
                 # caching is best-effort and must not affect backfill outcomes.
                 drive_services.store_cached_drive_bytes(drive_shot.google_file_id, payload)
                 thumbnail = build_thumbnail(BytesIO(payload))
+                grid_thumbnail = build_grid_thumbnail(BytesIO(payload))
                 with transaction.atomic():
                     image.thumbnail.save(f'{image.pk}.jpg', thumbnail, save=False)
+                    image.thumbnail_grid.save(f'{image.pk}_g.jpg', grid_thumbnail, save=False)
                     saved_name = image.thumbnail.name
-                    image.save(update_fields=['thumbnail'])
+                    image.save(update_fields=['thumbnail', 'thumbnail_grid'])
                     ImageLocation.objects.get_or_create(
                         image=image,
                         storage_account=local_account(),

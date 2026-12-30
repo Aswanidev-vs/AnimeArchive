@@ -159,3 +159,25 @@ class AdminDriveSyncView(APIView):
             raise GoogleReauthRequired()
         record = gdrive_services.sync_connection(connection, sync_type=sync_type)
         return Response(sync_row(record), status=status.HTTP_201_CREATED)
+
+
+from django.core.management import call_command
+from io import StringIO
+
+
+class AdminBackfillThumbnailsView(APIView):
+    """`POST /api/admin/thumbnails/backfill/` — generate missing local thumbnails."""
+    permission_classes = STAFF_PERMISSIONS
+
+    def post(self, request):
+        out = StringIO()
+        err = StringIO()
+        try:
+            call_command('backfill_drive_thumbnails', stdout=out, stderr=err)
+        except Exception as exc:  # noqa: BLE001
+            return Response(
+                {'error': str(exc), 'stderr': err.getvalue()},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+        return Response({'stdout': out.getvalue(), 'stderr': err.getvalue()},
+                        status=status.HTTP_200_OK)

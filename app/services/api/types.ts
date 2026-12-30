@@ -85,6 +85,7 @@ export interface Screenshot {
   timecode?: string
   storage?: 'local' | 'drive'
   thumbUrl: string
+  thumbGridUrl?: string
   originalUrl: string
   favourite: boolean
   uploadedBy: string

@@ -284,6 +284,12 @@ DRIVE_PREVIEW_CACHE_TTL_SECONDS = int(
 DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES = int(
     os.environ.get('DRIVE_PREVIEW_CACHE_MAX_FILE_BYTES', str(25 * 1024 * 1024))
 )
+# A stalled Drive download must fail fast instead of holding a worker and the
+# browser's <img> indefinitely (the viewer cannot fall back to its thumbnail
+# until the original request actually errors).
+DRIVE_PREVIEW_FIRST_CHUNK_TIMEOUT_SECONDS = float(
+    os.environ.get('DRIVE_PREVIEW_FIRST_CHUNK_TIMEOUT_SECONDS', '10')
+)
 
 # The SPA needs credentialed requests for the OAuth session flow; origins are
 # already an explicit allowlist above, so this stays opt-in per environment.

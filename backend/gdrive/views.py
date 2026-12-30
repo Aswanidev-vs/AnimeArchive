@@ -15,6 +15,8 @@ account by mistake.
 """
 
 import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -151,7 +153,37 @@ def _screenshot_stream_response(request, file_id, *, download: bool, shot=None, 
         # Fetch the first chunk before sending headers: a revoked token or
         # Drive failure then maps to a typed 401/error response instead of an
         # exception crashing an already-started stream (the 500 HTML page).
-        first_chunk = next(chunks, None)
+        # Bounded so a stalled download errors (504) and the viewer can fall
+        # back to its thumbnail instead of hanging indefinitely.
+        timeout = float(
+            getattr(settings, 'DRIVE_PREVIEW_FIRST_CHUNK_TIMEOUT_SECONDS', 10) or 0
+        )
+        if timeout > 0:
+            executor = ThreadPoolExecutor(max_workers=1)
+            future = executor.submit(next, chunks, None)
+            try:
+                first_chunk = future.result(timeout=timeout)
+            except FuturesTimeoutError:
+                executor.shutdown(wait=False)
+                raise GoogleAPIError(
+                    code='GOOGLE_PREVIEW_TIMEOUT',
+                    http_status=504,
+                    message='Google Drive took too long to respond.',
+                )
+            except GoogleReauthRequired:
+                executor.shutdown(wait=False)
+                services._mark_reauth_required(connection)
+                raise
+            except Exception:
+                executor.shutdown(wait=False)
+                raise
+            executor.shutdown(wait=False)
+        else:
+            try:
+                first_chunk = next(chunks, None)
+            except GoogleReauthRequired:
+                services._mark_reauth_required(connection)
+                raise
     except HttpError as exc:
         raise map_http_error(exc)
 

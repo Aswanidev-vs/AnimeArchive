@@ -24,6 +24,8 @@ from storage.models import ImageLocation, StorageAccount
 
 THUMBNAIL_MAX_EDGE = 1200
 THUMBNAIL_QUALITY = 82
+GRID_THUMBNAIL_MAX_EDGE = 640
+GRID_THUMBNAIL_QUALITY = 78
 ALLOWED_MIME_PREFIX = 'image/'
 
 AVIF_QUALITY = 55
@@ -126,6 +128,17 @@ def build_thumbnail(upload) -> ContentFile:
     return ContentFile(buffer.getvalue())
 
 
+def build_grid_thumbnail(upload) -> ContentFile:
+    upload.seek(0)
+    with PILImage.open(upload) as source:
+        frame = source.convert('RGB')
+        frame.thumbnail((GRID_THUMBNAIL_MAX_EDGE, GRID_THUMBNAIL_MAX_EDGE))
+        buffer = io.BytesIO()
+        frame.save(buffer, format='JPEG', quality=GRID_THUMBNAIL_QUALITY, optimize=True)
+    upload.seek(0)
+    return ContentFile(buffer.getvalue())
+
+
 def _drive_connection_for(uploader: User | None):
     """The uploader's connected Drive, or None to stay on local storage.
 
@@ -181,8 +194,8 @@ _CONNECTION_UNSET = object()
 
 
 def _persist_image_bytes(
-    image, *, payload, mime_type, stored_name, thumbnail, uploader, connection,
-    drive_description='', drive_tags='',
+    image, *, payload, mime_type, stored_name, thumbnail, grid_thumbnail=None,
+    uploader, connection, drive_description='', drive_tags='',
 ):
     """Store ``payload`` for ``image`` and record its locations.
 
@@ -196,6 +209,8 @@ def _persist_image_bytes(
     if connection is None:
         image.original.save(stored_name, ContentFile(payload), save=False)
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+        if grid_thumbnail is not None:
+            image.thumbnail_grid.save(f'{image.pk or "new"}_g.jpg', grid_thumbnail, save=False)
         image.save()
 
         account = local_account()
@@ -246,6 +261,8 @@ def _persist_image_bytes(
         # A small derived thumbnail stays on local disk so gallery cards never
         # download the full Drive original; Drive remains the source of truth.
         image.thumbnail.save(f'{image.pk or "new"}.jpg', thumbnail, save=False)
+        if grid_thumbnail is not None:
+            image.thumbnail_grid.save(f'{image.pk or "new"}_g.jpg', grid_thumbnail, save=False)
         image.save()
 
         account = _drive_account(connection, uploader)
@@ -308,6 +325,7 @@ def attach_stored_image(
     upload = io.BytesIO(payload)
     upload.name = stored_name
     thumbnail = build_thumbnail(upload)
+    grid_thumbnail = build_grid_thumbnail(upload)
     resolved = (
         _drive_connection_for(uploader)
         if connection is _CONNECTION_UNSET
@@ -326,6 +344,7 @@ def attach_stored_image(
         mime_type=mime_type,
         stored_name=stored_name,
         thumbnail=thumbnail,
+        grid_thumbnail=grid_thumbnail,
         uploader=uploader,
         connection=resolved,
         drive_description=drive_description,
@@ -351,6 +370,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
     checksum = _checksum(payload)
     thumbnail = build_thumbnail(upload)
+    grid_thumbnail = build_grid_thumbnail(upload)
     stored_name = f'{Path(upload.name or "frame").stem or "frame"}{extension}'
 
     connection = _drive_connection_for(uploader)
@@ -373,6 +393,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         mime_type=mime_type,
         stored_name=stored_name,
         thumbnail=thumbnail,
+        grid_thumbnail=grid_thumbnail,
         uploader=uploader,
         connection=connection,
         drive_description=str(

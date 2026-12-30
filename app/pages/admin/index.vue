@@ -195,12 +195,22 @@
               <RefreshCw :size="14" />
               {{ syncing ? 'Syncing…' : 'Sync now' }}
             </button>
+            <button
+              type="button"
+              class="btn btn--sm btn--ghost"
+              :disabled="backfilling"
+              @click="runBackfillThumbnails"
+            >
+              {{ backfilling ? 'Backfilling…' : 'Backfill thumbnails' }}
+            </button>
             <span v-if="!ownDriveConnected" class="card__note">
               Connect your Google Drive in Settings to run a sync.
             </span>
           </div>
           <p v-if="syncNotice" class="form-note" role="status">{{ syncNotice }}</p>
           <p v-if="syncError" class="form-error" role="alert">{{ syncError }}</p>
+          <p v-if="backfillNotice" class="form-note" role="status">{{ backfillNotice }}</p>
+          <p v-if="backfillError" class="form-error" role="alert">{{ backfillError }}</p>
           <ul v-if="overview.driveSyncs.length" class="jobs">
             <li v-for="(sync, i) in overview.driveSyncs" :key="`${sync.startedAt}-${i}`" class="job">
               <div class="job__main">
@@ -532,6 +542,26 @@ const runDriveSync = async () => {
     syncError.value = errorMessage(error, 'Could not run the Drive sync.')
   } finally {
     syncing.value = false
+  }
+}
+
+const backfilling = ref(false)
+const backfillNotice = ref('')
+const backfillError = ref('')
+
+const runBackfillThumbnails = async () => {
+  if (backfilling.value) return
+  backfilling.value = true
+  backfillNotice.value = ''
+  backfillError.value = ''
+  try {
+    const result = await api.backfillThumbnails()
+    backfillNotice.value = result.stdout?.trim() || 'Backfill complete.'
+    await queryClient.invalidateQueries({ queryKey: queryKeys.adminOverview })
+  } catch (error) {
+    backfillError.value = errorMessage(error, 'Could not backfill thumbnails.')
+  } finally {
+    backfilling.value = false
   }
 }
 </script>
