@@ -2070,6 +2070,31 @@ class MediaUploadTests(ArchiveBase):
         self.assertTrue(image.thumbnail)
         self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
 
+    def test_audio_upload_uses_series_cover_when_no_poster(self):
+        from unittest import mock
+
+        from archive.ingest import _placeholder_thumbnail
+        from gdrive.tests.fakes import make_png_bytes
+
+        self.edo.cover_url = 'https://cdn.example/cover.png'
+        self.edo.save(update_fields=['cover_url'])
+        cover_response = mock.MagicMock()
+        cover_response.__enter__.return_value.read.return_value = make_png_bytes()
+        with mock.patch('urllib.request.urlopen', return_value=cover_response) as fetch:
+            res = self._post_media(
+                title='Cover Track',
+                original=SimpleUploadedFile(
+                    'track.ogg', b'fake-ogg-bytes', content_type='audio/ogg'
+                ),
+                durationSeconds='30',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        fetch.assert_called_once()
+        image = Image.objects.get(pk=res.json()['id'])
+        with image.thumbnail.storage.open(image.thumbnail.name, 'rb') as handle:
+            stored = handle.read()
+        self.assertNotEqual(stored, _placeholder_thumbnail().read())
+
     def test_media_upload_rejects_overlong_and_unsupported(self):
         overlong = self._post_media(
             original=SimpleUploadedFile(

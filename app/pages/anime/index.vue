@@ -75,7 +75,7 @@
         title="No series boards yet"
         description="Upload a screenshot and its series board is created for you."
       >
-        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">Upload</NuxtLink>
       </EmptyState>
     </div>
 

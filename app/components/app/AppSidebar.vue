@@ -126,11 +126,11 @@
         v-if="isSignedIn"
         to="/upload"
         class="btn btn--primary sidebar__upload"
-        :aria-label="isCollapsed ? 'Upload screenshots' : undefined"
-        :title="isCollapsed ? 'Upload screenshots' : undefined"
+        :aria-label="isCollapsed ? 'Upload' : undefined"
+        :title="isCollapsed ? 'Upload' : undefined"
       >
         <Plus :size="18" />
-        <span v-if="!isCollapsed">Upload screenshots</span>
+        <span v-if="!isCollapsed">Upload</span>
       </NuxtLink>
     </div>
   </aside>

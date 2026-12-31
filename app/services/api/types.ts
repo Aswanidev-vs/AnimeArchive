@@ -435,6 +435,7 @@ export interface UploadMetadata {
   notes?: string
   description?: string
   timecode?: string
+  audioType?: string
   coverUrl?: string
   characters?: string[] | string
   tags?: string[] | string

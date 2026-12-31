@@ -18,7 +18,7 @@
   <div v-else-if="!items.length" class="empty-wrap">
     <EmptyState :title="emptyTitle" :description="emptyDescription">
       <slot name="empty-action">
-        <NuxtLink v-if="editable" to="/upload" class="btn btn--primary btn--sm">Upload screenshots</NuxtLink>
+        <NuxtLink v-if="editable" to="/upload" class="btn btn--primary btn--sm">Upload</NuxtLink>
       </slot>
     </EmptyState>
   </div>

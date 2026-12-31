@@ -43,7 +43,7 @@
 
     <AppModal
       :open="modalOpen"
-      :title="uploadKind === 'artwork' ? 'Upload artworks' : 'Upload cuts'"
+      :title="audioOnly ? 'Upload audio' : uploadKind === 'artwork' ? 'Upload artworks' : 'Upload cuts'"
       :kicker="`${queue.length} in queue`"
       wide
       @close="closeModal"
@@ -52,12 +52,22 @@
         <button
           type="button"
           class="up-kind__btn"
-          :class="{ 'is-active': uploadKind === 'screenshot' }"
-          :aria-pressed="uploadKind === 'screenshot'"
+          :class="{ 'is-active': uploadKind === 'screenshot' && !audioOnly }"
+          :aria-pressed="uploadKind === 'screenshot' && !audioOnly"
           :disabled="uploading"
-          @click="setUploadKind('screenshot')"
+          @click="selectSegment('clips')"
         >
-          Episode screenshots
+          Episode clips
+        </button>
+        <button
+          type="button"
+          class="up-kind__btn"
+          :class="{ 'is-active': audioOnly }"
+          :aria-pressed="audioOnly"
+          :disabled="uploading"
+          @click="selectSegment('audio')"
+        >
+          Episode audio
         </button>
         <button
           type="button"
@@ -209,6 +219,17 @@
             />
           </label>
 
+          <label v-if="activeItem.file.type.startsWith('audio/')" class="queue__field">
+            <span class="queue__label">Audio type <span class="queue__optional">(optional)</span></span>
+            <select v-model="activeItem.metadata.audioType" class="field">
+              <option value="">Not sure</option>
+              <option value="op">OP — opening</option>
+              <option value="ed">ED — ending</option>
+              <option value="theme">Theme</option>
+              <option value="ost">OST</option>
+            </select>
+          </label>
+
           <label class="queue__field">
             <span class="queue__label">Characters <span class="queue__optional">(optional)</span></span>
             <input
@@ -239,7 +260,7 @@
       <template #actions>
         <div class="up-foot">
           <div v-if="queue.length" class="up-strip-row">
-            <div class="up-strip" role="group" :aria-label="uploadKind === 'artwork' ? 'Queued artworks' : 'Queued cuts'">
+            <div class="up-strip" role="group" :aria-label="audioOnly ? 'Queued audio' : uploadKind === 'artwork' ? 'Queued artworks' : 'Queued cuts'">
               <div
                 v-for="item in queue"
                 :key="item.id"
@@ -370,12 +391,20 @@ const nounFor = (kind: ImageKind, count: number) =>
     : count === 1 ? 'cut' : 'cuts'
 const itemNoun = (count: number) => nounFor(uploadKind.value, count)
 const successKind = ref<ImageKind>('screenshot')
+const audioOnly = ref(false)
 const setUploadKind = (kind: ImageKind) => {
   uploadKind.value = kind
+  if (kind === 'artwork') audioOnly.value = false
   for (const item of queue.value) {
     if (item.status === 'queued' && item.file.type.startsWith('image/')) item.metadata.kind = kind
   }
   if (kind === 'artwork') episodeTitleAutofill.reset()
+}
+// Episode clips (images + video) and Episode audio share the screenshot
+// kind backend-side; the segment only gates which files are accepted.
+const selectSegment = (segment: 'clips' | 'audio') => {
+  audioOnly.value = segment === 'audio'
+  setUploadKind('screenshot')
 }
 const queryClient = useQueryClient()
 const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
@@ -646,8 +675,13 @@ const addFiles = (files: File[]) => {
   const accepted: File[] = []
   for (const file of files) {
     const isImage = file.type.startsWith('image/')
-    const isMedia = file.type.startsWith('video/') || file.type.startsWith('audio/')
-    if (!isImage && !isMedia) {
+    const isAudio = file.type.startsWith('audio/')
+    const isMedia = file.type.startsWith('video/') || isAudio
+    if (isAudio && !audioOnly.value) {
+      rejected.push(`${file.name}: switch to Episode audio for audio files`)
+    } else if (!isAudio && audioOnly.value) {
+      rejected.push(`${file.name}: switch to Episode clips for images and video`)
+    } else if (!isImage && !isMedia) {
       rejected.push(`${file.name}: not an image, video or audio`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
@@ -857,6 +891,11 @@ const UPLOAD_CONCURRENCY = 3
 const uploadOne = async (item: UploadItem) => {
   item.status = 'uploading'
   try {
+    const audioTag = item.metadata.audioType?.trim().toLowerCase()
+    if (audioTag && item.file.type.startsWith('audio/')) {
+      const tags = Array.isArray(item.metadata.tags) ? item.metadata.tags : []
+      if (!tags.includes(audioTag)) item.metadata.tags = [...tags, audioTag]
+    }
     if (item.file.type.startsWith('video/') || item.file.type.startsWith('audio/')) {
       // Encode in the browser first (the server cannot transcode media);
       // the progress bar shows encode progress, then upload progress.
