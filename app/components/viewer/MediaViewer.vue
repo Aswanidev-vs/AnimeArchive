@@ -24,24 +24,8 @@
       <button type="button" class="btn btn--sm" @click="load">Try again</button>
     </div>
     <div v-else ref="hostEl" class="mediaviewer__host" :class="{ 'mediaviewer__host--audio': !isVideo }">
-      <div
-        v-if="!isVideo"
-        class="mediaviewer__cover"
-        :class="{ 'is-playing': playing }"
-        role="button"
-        tabindex="0"
-        :aria-label="playing ? 'Pause audio' : 'Play audio'"
-        @click="togglePlay"
-        @keydown.enter.prevent="togglePlay"
-        @keydown.space.prevent="togglePlay"
-      >
-        <img v-if="coverSrc" :src="coverSrc" alt="" class="mediaviewer__cover-img" />
-        <div v-else class="mediaviewer__cover-fallback" aria-hidden="true"><Music :size="44" /></div>
-        <span class="mediaviewer__eq" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-        <span class="mediaviewer__cover-play" aria-hidden="true">
-          <Pause v-if="playing" :size="22" />
-          <Play v-else :size="22" />
-        </span>
+      <div v-if="!isVideo" class="mediaviewer__vinyl-wrap">
+        <VinylSleeve :item="props.item" :playing="playing" :progress="progress" @toggle-play="togglePlay" />
       </div>
       <video class="video-js mediaviewer__player" playsinline />
     </div>
@@ -50,8 +34,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { Music, Pause, Play } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
+import VinylSleeve from '~/components/viewer/VinylSleeve.vue'
 
 const props = defineProps<{ item: Screenshot }>()
 
@@ -62,7 +46,7 @@ const failed = ref(false)
 const pct = ref<number | null>(0)
 const hostEl = ref<HTMLDivElement | null>(null)
 const playing = ref(false)
-const coverSrc = computed(() => props.item.thumbUrl || '')
+const progress = ref(0)
 const togglePlay = () => {
   if (!player) return
   if (player.paused()) void player.play()
@@ -75,12 +59,16 @@ let player: {
   paused: () => boolean
   play: () => void
   pause: () => void
+  playbackRate: () => number | undefined
+  currentTime: () => number | undefined
+  duration: () => number | undefined
 } | null = null
 let objectUrl = ''
 let loadSeq = 0
 
 function disposePlayer() {
   playing.value = false
+  progress.value = 0
   if (player) {
     player.dispose()
     player = null
@@ -149,9 +137,14 @@ async function load() {
         },
       ],
     })
-    player.on('play', () => (playing.value = true))
-    player.on('pause', () => (playing.value = false))
-    player.on('ended', () => (playing.value = false))
+    player?.on('play', () => (playing.value = true))
+    player?.on('pause', () => (playing.value = false))
+    player?.on('ended', () => (playing.value = false))
+    player?.on('timeupdate', () => {
+      const duration = player?.duration() || 0
+      const current = player?.currentTime() || 0
+      progress.value = duration > 0 ? Math.min(1, Math.max(0, current / duration)) : 0
+    })
   } catch {
     if (seq !== loadSeq) return
     fetching.value = false
@@ -222,9 +215,8 @@ onBeforeUnmount(() => {
   position: relative;
   width: min(1100px, 100%);
 }
-/* Audio skin: the cover artwork replaces the black video area; Video.js
-   keeps only its themed control bar below it. */
-.mediaviewer__host--audio :deep(.vjs-tech) {
+.mediaviewer__host--audio :deep(.vjs-tech),
+.mediaviewer__host--audio :deep(.vjs-poster) {
   opacity: 0;
 }
 .mediaviewer__host--audio :deep(.vjs-poster) {
@@ -236,110 +228,12 @@ onBeforeUnmount(() => {
 .mediaviewer__host--audio :deep(.vjs-big-play-button) {
   display: none;
 }
-.mediaviewer__cover {
+.mediaviewer__vinyl-wrap {
   position: absolute;
-  z-index: 2;
   inset: 0 0 3em 0;
-  display: grid;
-  place-items: center;
-  border-radius: var(--radius-plate) var(--radius-plate) 0 0;
+  z-index: 2;
   overflow: hidden;
-  background: var(--booth);
-  cursor: pointer;
-}
-.mediaviewer__cover:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.mediaviewer__cover-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.mediaviewer__cover.is-playing .mediaviewer__cover-img {
-  animation: mediaviewer-cover-pulse 3.2s ease-in-out infinite alternate;
-}
-@keyframes mediaviewer-cover-pulse {
-  from {
-    transform: scale(1);
-  }
-  to {
-    transform: scale(1.05);
-  }
-}
-.mediaviewer__cover-fallback {
-  display: grid;
-  place-items: center;
-  width: 100%;
-  height: 100%;
-  color: var(--booth-muted);
-}
-.mediaviewer__eq {
-  position: absolute;
-  left: 14px;
-  bottom: 14px;
-  display: flex;
-  align-items: flex-end;
-  gap: 3px;
-  height: 22px;
-  padding: 6px 8px;
-  border-radius: var(--r-pill);
-  background: rgba(8, 8, 14, 0.55);
-}
-.mediaviewer__eq i {
-  display: block;
-  width: 3px;
-  height: 6px;
-  border-radius: 2px;
-  background: var(--gate-accent);
-  transform-origin: bottom;
-}
-.mediaviewer__cover.is-playing .mediaviewer__eq i {
-  animation: mediaviewer-eq 0.9s ease-in-out infinite alternate;
-}
-.mediaviewer__cover.is-playing .mediaviewer__eq i:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.mediaviewer__cover.is-playing .mediaviewer__eq i:nth-child(3) {
-  animation-delay: 0.3s;
-}
-.mediaviewer__cover.is-playing .mediaviewer__eq i:nth-child(4) {
-  animation-delay: 0.45s;
-}
-.mediaviewer__cover.is-playing .mediaviewer__eq i:nth-child(5) {
-  animation-delay: 0.6s;
-}
-@keyframes mediaviewer-eq {
-  from {
-    transform: scaleY(0.4);
-  }
-  to {
-    transform: scaleY(1.6);
-  }
-}
-.mediaviewer__cover-play {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border: 1px solid var(--gate-line);
-  border-radius: var(--r-pill);
-  background: var(--gate-bg);
-  color: var(--gate-accent);
-  opacity: 1;
-  transition: opacity var(--dur-1) var(--ease);
-}
-.mediaviewer__cover.is-playing .mediaviewer__cover-play {
-  opacity: 0;
-}
-.mediaviewer__cover.is-playing:hover .mediaviewer__cover-play {
-  opacity: 1;
+  border-radius: var(--radius-plate) var(--radius-plate) 0 0;
 }
 .mediaviewer__host :deep(.video-js) {
   font-family: inherit;
@@ -370,10 +264,6 @@ onBeforeUnmount(() => {
     transition: none;
   }
   .mediaviewer__track.is-indeterminate .mediaviewer__fill {
-    animation: none !important;
-  }
-  .mediaviewer__cover.is-playing .mediaviewer__cover-img,
-  .mediaviewer__cover.is-playing .mediaviewer__eq i {
     animation: none !important;
   }
 }
