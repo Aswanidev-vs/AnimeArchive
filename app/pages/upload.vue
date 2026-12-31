@@ -359,6 +359,7 @@ import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
+import { useRoute } from 'vue-router'
 import { transcodeMedia } from '~/services/media/transcode'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { ImageKind, MediaType, UploadItem } from '~/services/api/types'
@@ -406,6 +407,10 @@ const selectSegment = (segment: 'clips' | 'audio') => {
   audioOnly.value = segment === 'audio'
   setUploadKind('screenshot')
 }
+// Deep links from the Multimedia page preselect the matching segment
+// (/upload?segment=audio); anything else defaults to Episode clips.
+const route = useRoute()
+if (route.query.segment === 'audio') selectSegment('audio')
 const queryClient = useQueryClient()
 const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])

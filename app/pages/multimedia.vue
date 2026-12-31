@@ -4,7 +4,14 @@
       kicker="Archive / Multimedia"
       title="Multimedia"
       :description="description"
-    />
+    >
+      <template v-if="isSignedIn" #actions>
+        <NuxtLink :to="`/upload?segment=${tab}`" class="btn btn--primary btn--sm">
+          <Plus :size="15" />
+          {{ tab === 'video' ? 'Upload video' : 'Upload audio' }}
+        </NuxtLink>
+      </template>
+    </PageHeader>
 
     <div class="media-tabs" role="group" aria-label="Media type">
       <button
@@ -71,7 +78,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { RefreshCw, Film, Music } from '@lucide/vue'
+import { RefreshCw, Film, Music, Plus } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { queryKeys, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot } from '~/services/api/types'
