@@ -213,6 +213,7 @@
               <span class="backfill-progress__label">
                 {{ backfillProgress }} / {{ backfillTotal }} — {{ backfillMessage }}
               </span>
+              <span class="sr-only" role="status" aria-live="polite">{{ backfillTotal === 0 ? backfillMessage : '' }}</span>
             </div>
             <span v-if="!ownDriveConnected" class="card__note">
               Connect your Google Drive in Settings to run a sync.
