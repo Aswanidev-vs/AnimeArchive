@@ -213,6 +213,7 @@
               <span class="backfill-progress__label">
                 {{ backfillProgress }} / {{ backfillTotal }} — {{ backfillMessage }}
               </span>
+              <span class="sr-only" role="status" aria-live="polite">{{ backfillTotal === 0 ? backfillMessage : '' }}</span>
             </div>
             <span v-if="!ownDriveConnected" class="card__note">
               Connect your Google Drive in Settings to run a sync.
@@ -568,7 +569,7 @@ const runBackfillThumbnails = async () => {
   backfilling.value = true
   backfillProgress.value = 0
   backfillTotal.value = 0
-  backfillMessage.value = ''
+  backfillMessage.value = 'Scanning archive…'
   backfillNotice.value = ''
   backfillError.value = ''
   try {

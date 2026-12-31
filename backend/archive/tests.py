@@ -3149,15 +3149,70 @@ class AdminConsoleTests(ArchiveBase):
             res = self.client.post('/api/admin/thumbnails/backfill/')
             body = b''.join(res.streaming_content)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.get('Cache-Control'), 'no-cache')
+        self.assertEqual(res.get('X-Accel-Buffering'), 'no')
         lines = [
             json.loads(line)
             for line in body.decode().splitlines()
             if line.strip()
         ]
-        self.assertEqual(lines[0]['total'], 1)
+        self.assertEqual(lines[0]['total'], 0)
+        self.assertIn('Scanning', lines[0]['message'])
+        self.assertEqual(lines[1]['total'], 1)
         self.assertEqual(lines[-1]['status'], 'done')
         self.assertEqual(lines[-1]['updated'], 1)
         self.assertEqual(lines[-1]['failed'], 0)
+
+    def test_backfill_thumbnails_skips_avif_originals(self):
+        from unittest import mock
+
+        from gdrive.models import GoogleDriveConnection, Screenshot as DriveScreenshot
+        from gdrive.tests.fakes import make_png_bytes
+
+        drive_account = StorageAccount.objects.create(
+            owner=self.owner, provider=StorageAccount.GDRIVE,
+            account_label='owner@example.com',
+            connection_status=StorageAccount.CONNECTED,
+        )
+        connection = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-backfill-avif',
+            google_email='owner@example.com', is_connected=True,
+        )
+        for n, file_id in enumerate(('drive-backfill-png', 'drive-backfill-avif')):
+            image = Image.objects.create(
+                anime=self.edo, title=f'Legacy Drive cut {n}', uploaded_by=self.owner,
+                width=64, height=48, mime_type='image/png', file_size=64,
+            )
+            ImageLocation.objects.create(
+                image=image, storage_account=drive_account,
+                object_key=file_id, location_type=ImageLocation.ORIGINAL,
+                size_bytes=64,
+            )
+            DriveScreenshot.objects.create(
+                connection=connection, uploaded_by=self.owner,
+                google_file_id=file_id, filename='frame.bin',
+                mime_type='image/png', file_size=64, status='available',
+            )
+
+        avif_bytes = b'\x00\x00\x00\x18ftypavif' + b'\x00' * 32
+        self._staff()
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            side_effect=[iter([make_png_bytes()]), iter([avif_bytes])],
+        ):
+            res = self.client.post('/api/admin/thumbnails/backfill/')
+            body = b''.join(res.streaming_content)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        lines = [
+            json.loads(line)
+            for line in body.decode().splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(lines[-1]['status'], 'done')
+        self.assertEqual(lines[-1]['updated'], 1)
+        self.assertEqual(lines[-1]['skipped'], 1)
+        self.assertEqual(lines[-1]['failed'], 0)
+        self.assertTrue(any('AVIF' in line['message'] for line in lines))
 
 
 class ArchiveImportTests(ArchiveBase):
