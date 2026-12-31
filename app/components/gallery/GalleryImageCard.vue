@@ -118,17 +118,20 @@ const fallbackCover = ref('')
 let coverReqId = 0
 
 const loadFallbackCover = async () => {
+  const current = ++coverReqId
   if (props.item.thumbGridUrl || props.item.thumbUrl) {
     fallbackCover.value = ''
     return
   }
   const series = findAnime(props.item.animeId)
-  if (!series) return
+  if (!series) {
+    fallbackCover.value = ''
+    return
+  }
   if (series.coverUrl) {
     fallbackCover.value = series.coverUrl
     return
   }
-  const current = ++coverReqId
   const url = await resolveAnimeCover(series.title, series.altTitle)
   if (current === coverReqId) fallbackCover.value = url
 }

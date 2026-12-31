@@ -168,7 +168,6 @@ type VinylStyle = (typeof styles)[number]['value']
 
 const style = ref<VinylStyle>('classic')
 const calmMotion = ref(false)
-const sleeveTucked = ref(false)
 const angle = ref(0)
 const tonearmAngle = ref(-28)
 
@@ -177,17 +176,20 @@ const fallbackCover = ref('')
 let coverReqId = 0
 
 const loadFallbackCover = async () => {
+  const current = ++coverReqId
   if (props.item.thumbUrl) {
     fallbackCover.value = ''
     return
   }
   const series = findAnime(props.item.animeId)
-  if (!series) return
+  if (!series) {
+    fallbackCover.value = ''
+    return
+  }
   if (series.coverUrl) {
     fallbackCover.value = series.coverUrl
     return
   }
-  const current = ++coverReqId
   const url = await resolveAnimeCover(series.title, series.altTitle)
   if (current === coverReqId) fallbackCover.value = url
 }
@@ -202,57 +204,79 @@ const coverSrc = computed(() => props.item.thumbUrl || fallbackCover.value || ''
 const backdropStyle = computed(() =>
   coverSrc.value ? { backgroundImage: `url(${coverSrc.value})` } : {},
 )
-const isOpen = computed(() => props.playing && !sleeveTucked.value)
-
-watch(
-  () => props.playing,
-  (isPlaying) => {
-    if (isPlaying) sleeveTucked.value = false
-    lastTs = 0
-  },
-)
+const isOpen = computed(() => props.playing)
 
 const togglePlay = () => {
-  if (props.playing) sleeveTucked.value = !sleeveTucked.value
   emit('togglePlay')
 }
 
 let raf = 0
 let lastTs = 0
+let currentAngle = 0
 let velocity = 0
 let currentArm = -28
 
+function prefersReducedMotion() {
+  return import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
 function frame(ts: number) {
+  raf = 0
   if (!lastTs) lastTs = ts
   const dt = Math.min(0.05, (ts - lastTs) / 1000)
   lastTs = ts
 
-  const reduce =
-    calmMotion.value ||
-    (import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const reduce = calmMotion.value || prefersReducedMotion()
   const rate = props.playbackRate ?? 1
   const targetVelocity = props.playing && !reduce ? 58 * rate : 0
   const inertia = props.playing ? 3.2 : 1.9
   velocity += (targetVelocity - velocity) * Math.min(1, dt * inertia)
+  if (Math.abs(targetVelocity - velocity) < 0.05 && targetVelocity === 0) {
+    velocity = 0
+  }
   if (Math.abs(velocity) > 0.05) {
-    angle.value = (angle.value + velocity * dt) % 360
+    currentAngle = (currentAngle + velocity * dt) % 360
+    const nextAngle = Math.round(currentAngle * 100) / 100
+    if (nextAngle !== angle.value) angle.value = nextAngle
   }
 
   const prog = Math.min(1, Math.max(0, props.progress ?? 0))
   const armTarget = props.playing ? 2 + prog * 18 : -28
   currentArm += (armTarget - currentArm) * Math.min(1, dt * 4.5)
-  tonearmAngle.value = currentArm
+  if (Math.abs(armTarget - currentArm) < 0.05) {
+    currentArm = armTarget
+  }
+  const nextArm = Math.round(currentArm * 100) / 100
+  if (nextArm !== tonearmAngle.value) tonearmAngle.value = nextArm
 
+  const stillSpinning = targetVelocity !== 0 || velocity !== 0
+  const armMoving = currentArm !== armTarget
+  if (stillSpinning || armMoving) {
+    raf = requestAnimationFrame(frame)
+  } else {
+    lastTs = 0
+  }
+}
+
+function ensureLoop() {
+  if (!import.meta.client || raf) return
+  lastTs = 0
   raf = requestAnimationFrame(frame)
 }
+
+watch(
+  [() => props.playing, () => props.progress, () => props.playbackRate, calmMotion],
+  ensureLoop,
+)
 
 onBeforeUnmount(() => {
-  if (raf) cancelAnimationFrame(raf)
+  if (raf) {
+    cancelAnimationFrame(raf)
+    raf = 0
+  }
 })
 
-if (import.meta.client) {
-  raf = requestAnimationFrame(frame)
-}
+ensureLoop()
 </script>
 
 <style scoped>
@@ -392,7 +416,6 @@ if (import.meta.client) {
   aspect-ratio: 1;
   transform: translate(0, -50%);
   transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: transform;
   z-index: 2;
 }
 .vinyl-assembly.is-open .vinyl-disc-slot {
@@ -528,14 +551,21 @@ if (import.meta.client) {
   bottom: 12px;
   left: 50%;
   transform: translateX(-50%);
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
+  width: max-content;
+  max-width: calc(100% - 24px);
   z-index: 5;
 }
 .vinyl-style-pills {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 2px;
+  max-width: 100%;
   padding: 3px;
   border: 1px solid var(--booth-line);
   border-radius: var(--r-pill);
@@ -576,10 +606,21 @@ if (import.meta.client) {
   }
 }
 @media (max-width: 640px) {
+  .vinyl-stage__scene {
+    padding-bottom: 84px;
+  }
   .vinyl-assembly {
     height: min(56%, 260px);
   }
-  .vinyl-style-pills__btn {
+  .vinyl-controls {
+    bottom: 8px;
+    max-width: calc(100% - 16px);
+  }
+  .vinyl-style-pills {
+    border-radius: 14px;
+  }
+  .vinyl-style-pills__btn,
+  .vinyl-calm-btn {
     padding: 4px 8px;
     font-size: 10px;
   }
