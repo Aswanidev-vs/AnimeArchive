@@ -100,6 +100,7 @@
       :key="viewerStart"
       :items="viewerOverride ?? items"
       :start-id="viewerStart"
+      :has-more="!viewerOverride && hasNextPage"
       @close="closeViewer"
       @deleted="onDeleted"
       @near-end="loadMore"
@@ -224,11 +225,13 @@ const tags = computed(() => Array.from(new Set(items.value.flatMap((s) => s.tags
 // Infinite scroll: fetch the next page shortly before the sentinel enters
 // the viewport; the viewer emits `near-end` for the same prefetch.
 const sentinel = ref<HTMLElement | null>(null)
+const sentinelVisible = ref(false)
 let sentinelObserver: IntersectionObserver | null = null
 onMounted(() => {
   sentinelObserver = new IntersectionObserver(
     (entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) loadMore()
+      sentinelVisible.value = entries.some((entry) => entry.isIntersecting)
+      if (sentinelVisible.value) loadMore()
     },
     { rootMargin: '600px' },
   )
@@ -236,6 +239,12 @@ onMounted(() => {
 })
 watch(sentinel, (el) => {
   if (el) sentinelObserver?.observe(el)
+})
+// The observer only fires on crossing changes: if a short page leaves the
+// sentinel still intersecting when its fetch finishes, keep loading instead
+// of stalling until the next scroll or resize.
+watch(isFetchingNextPage, (fetching, wasFetching) => {
+  if (wasFetching && !fetching && sentinelVisible.value) loadMore()
 })
 onBeforeUnmount(() => sentinelObserver?.disconnect())
 const viewerOpen = ref(false)

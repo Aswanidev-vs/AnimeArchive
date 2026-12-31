@@ -18,7 +18,7 @@ export function useGallery() {
   // cuts regardless of archive size; further pages load on demand. Other
   // surfaces keep using the plain-array `useScreenshotsQuery`.
   const query = useInfiniteQuery({
-    queryKey: computed(() => queryKeys.screenshotsList(filters.value)),
+    queryKey: computed(() => queryKeys.screenshotsInfiniteList(filters.value)),
     queryFn: ({ pageParam }) =>
       api.listScreenshotsPage(filters.value, pageParam, GALLERY_PAGE_SIZE),
     initialPageParam: 1,
