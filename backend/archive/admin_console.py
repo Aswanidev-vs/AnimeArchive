@@ -189,6 +189,8 @@ class AdminBackfillThumbnailsView(APIView):
         NL = chr(10)
 
         def stream():
+            yield json.dumps({'done': 0, 'total': 0,
+                              'message': 'Scanning archive for missing thumbnails...'}) + NL
             from archive.ingest import build_grid_thumbnail, build_thumbnail, local_account
             from archive.models import Image
             from storage.models import ImageLocation
@@ -298,4 +300,5 @@ class AdminBackfillThumbnailsView(APIView):
                              'updated': updated, 'skipped': skipped, 'failed': failed,
                              'message': 'Backfilled %d thumbnail(s); skipped %d; failed %d.' % (updated, skipped, failed)}) + NL
 
-        return StreamingHttpResponse(stream(), content_type='application/x-ndjson', status=200)
+        return StreamingHttpResponse(stream(), content_type='application/x-ndjson', status=200,
+                                     headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})

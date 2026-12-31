@@ -568,7 +568,7 @@ const runBackfillThumbnails = async () => {
   backfilling.value = true
   backfillProgress.value = 0
   backfillTotal.value = 0
-  backfillMessage.value = ''
+  backfillMessage.value = 'Scanning archive…'
   backfillNotice.value = ''
   backfillError.value = ''
   try {

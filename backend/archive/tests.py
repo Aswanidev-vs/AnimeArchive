@@ -3149,12 +3149,16 @@ class AdminConsoleTests(ArchiveBase):
             res = self.client.post('/api/admin/thumbnails/backfill/')
             body = b''.join(res.streaming_content)
         self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.get('Cache-Control'), 'no-cache')
+        self.assertEqual(res.get('X-Accel-Buffering'), 'no')
         lines = [
             json.loads(line)
             for line in body.decode().splitlines()
             if line.strip()
         ]
-        self.assertEqual(lines[0]['total'], 1)
+        self.assertEqual(lines[0]['total'], 0)
+        self.assertIn('Scanning', lines[0]['message'])
+        self.assertEqual(lines[1]['total'], 1)
         self.assertEqual(lines[-1]['status'], 'done')
         self.assertEqual(lines[-1]['updated'], 1)
         self.assertEqual(lines[-1]['failed'], 0)
