@@ -677,12 +677,12 @@ const addFiles = (files: File[]) => {
     const isImage = file.type.startsWith('image/')
     const isAudio = file.type.startsWith('audio/')
     const isMedia = file.type.startsWith('video/') || isAudio
-    if (isAudio && !audioOnly.value) {
+    if (!isImage && !isMedia) {
+      rejected.push(`${file.name}: not an image, video or audio`)
+    } else if (isAudio && !audioOnly.value) {
       rejected.push(`${file.name}: switch to Episode audio for audio files`)
     } else if (!isAudio && audioOnly.value) {
       rejected.push(`${file.name}: switch to Episode clips for images and video`)
-    } else if (!isImage && !isMedia) {
-      rejected.push(`${file.name}: not an image, video or audio`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
     } else {
@@ -879,6 +879,7 @@ const clearAll = () => {
   episodeTitleSnapshots.value = {}
   episodeTitleAutofill.reset()
   uploadKind.value = 'screenshot'
+  audioOnly.value = false
   activeId.value = ''
   modalOpen.value = false
 }

@@ -6,6 +6,9 @@ The bytes land on the configured storage; the database records the location as a
 
 import hashlib
 import io
+import ipaddress
+import socket
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -167,6 +170,44 @@ def _placeholder_thumbnail() -> ContentFile:
     return ContentFile(buffer.getvalue())
 
 
+_COVER_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _validate_cover_url(url: str) -> None:
+    """Reject cover URLs that are not public http(s) image endpoints.
+
+    ``cover_url`` is user-supplied (upload form), so fetching it blindly
+    would be an SSRF hole: only globally routable addresses on standard
+    ports pass, and redirect hops are re-validated the same way.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+        raise ValueError('unsupported cover URL')
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError('unsupported cover port') from exc
+    if port not in (None, 80, 443):
+        raise ValueError('unsupported cover port')
+    hostname = parsed.hostname
+    if hostname.lower() == 'localhost':
+        raise ValueError('non-public cover host')
+    resolved_port = port or (443 if parsed.scheme == 'https' else 80)
+    try:
+        infos = socket.getaddrinfo(hostname, resolved_port, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError) as exc:
+        raise ValueError('unresolvable cover host') from exc
+    for info in infos:
+        if not ipaddress.ip_address(info[4][0]).is_global:
+            raise ValueError('non-public cover host')
+
+
+class _CoverRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_cover_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _series_cover_bytes(anime) -> bytes | None:
     """Fetch the series cover image bytes, or None when unavailable.
 
@@ -178,10 +219,16 @@ def _series_cover_bytes(anime) -> bytes | None:
     if not url.startswith(('http://', 'https://')):
         return None
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
-            return response.read()
+        _validate_cover_url(url)
+        opener = urllib.request.build_opener(_CoverRedirectHandler())
+        with opener.open(url, timeout=5) as response:
+            content_type = (response.headers.get('Content-Type') or '').lower()
+            if content_type and not content_type.startswith('image/'):
+                return None
+            payload = response.read(_COVER_MAX_BYTES + 1)
     except Exception:  # noqa: BLE001 - cover is best-effort artwork
         return None
+    return payload if len(payload) <= _COVER_MAX_BYTES else None
 
 
 def _prepare_media(upload, content_type, *, poster, duration_seconds, width, height, anime=None):

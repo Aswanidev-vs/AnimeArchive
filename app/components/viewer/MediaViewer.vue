@@ -230,14 +230,21 @@ onBeforeUnmount(() => {
 .mediaviewer__host--audio :deep(.vjs-poster) {
   display: none;
 }
+.mediaviewer__host--audio :deep(.video-js) {
+  background: transparent;
+}
+.mediaviewer__host--audio :deep(.vjs-big-play-button) {
+  display: none;
+}
 .mediaviewer__cover {
   position: absolute;
+  z-index: 2;
   inset: 0 0 3em 0;
   display: grid;
   place-items: center;
   border-radius: var(--radius-plate) var(--radius-plate) 0 0;
   overflow: hidden;
-  background: var(--elevated);
+  background: var(--booth);
   cursor: pointer;
 }
 .mediaviewer__cover:focus-visible {
@@ -286,7 +293,7 @@ onBeforeUnmount(() => {
   width: 3px;
   height: 6px;
   border-radius: 2px;
-  background: var(--accent);
+  background: var(--gate-accent);
   transform-origin: bottom;
 }
 .mediaviewer__cover.is-playing .mediaviewer__eq i {
@@ -323,8 +330,8 @@ onBeforeUnmount(() => {
   height: 56px;
   border: 1px solid var(--gate-line);
   border-radius: var(--r-pill);
-  background: rgba(8, 8, 14, 0.62);
-  color: var(--accent);
+  background: var(--gate-bg);
+  color: var(--gate-accent);
   opacity: 1;
   transition: opacity var(--dur-1) var(--ease);
 }
