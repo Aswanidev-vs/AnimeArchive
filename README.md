@@ -371,13 +371,25 @@ before they can be previewed or deleted again.
 - **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
 - **Settings** — app account sign-in, Google Drive connection status/quota,
   storage usage, dark/light theme (Night Desk UI), API & MCP token management
-  with copyable client config, plus Data management: archive JSON export,
-  metadata-only import, bulk delete and confirmed wipe-all tools.
+  with copyable client config, Active sessions (per-device list with sign out
+  for one session or all other sessions), plus Data management: archive JSON
+  export, metadata-only import, bulk delete and confirmed wipe-all tools.
 
 ### Security / privacy notes
 
 - OAuth access/refresh tokens are Fernet-encrypted at rest and never returned
   by serializers.
+- Session hygiene: pasting a session cookie into another browser is not enough
+  to appear in Settings — Active sessions only lists rows whose auth hash still
+  matches the account (a password change removes every other session, and their
+  rows are deleted, not left listed until expiry). Members can sign out one
+  session or all other sessions; expired rows are pruned on sign-in and on every
+  list. On Wasmer the web and API apps live on separate `*.wasmer.app`
+  subdomains, which browsers treat as cross-site, so `backend/app.yaml` sets
+  `SESSION_COOKIE_SAMESITE=None` + `SESSION_COOKIE_SECURE=true`; Safari/iOS ITP
+  and third-party-cookie blocking can still drop that cookie, which makes Safari
+  users sign in again more often (each lost cookie leaves an orphan row that
+  Active sessions can now revoke, or that expires).
 - The archive API is **public read-only by default**: anyone can browse cuts,
   series, shared collections, search and signed media URLs, while every write
   (upload, metadata edit, favourite, bulk actions, collection/series/episode

@@ -283,11 +283,40 @@
                   </span>
                 </div>
               </div>
+              <button
+                v-if="!session.current"
+                type="button"
+                class="btn btn--sm btn--ghost btn--danger session-row__signout"
+                :disabled="revokingSessionId === session.id || revokingOthers"
+                :aria-label="`Sign out ${sessionDeviceLabel(session.device)} session`"
+                @click="revokeSession(session)"
+              >
+                <Trash2 :size="14" aria-hidden="true" />
+                {{ revokingSessionId === session.id ? 'Signing out…' : 'Sign out' }}
+              </button>
             </li>
           </ul>
 
+          <p v-if="sessionActionNotice" class="card__note" role="status">{{ sessionActionNotice }}</p>
+          <p v-if="sessionActionError" class="form-error" role="alert">{{ sessionActionError }}</p>
+
+          <div v-if="otherSessions.length" class="session-list__actions">
+            <button
+              type="button"
+              class="btn btn--sm btn--ghost btn--danger"
+              :disabled="revokingOthers || Boolean(revokingSessionId)"
+              :aria-busy="revokingOthers"
+              :aria-label="`Sign out ${otherSessions.length} other ${otherSessions.length === 1 ? 'session' : 'sessions'}`"
+              @click="revokeOtherSessions"
+            >
+              <LogOut :size="14" aria-hidden="true" />
+              {{ revokingOthers ? 'Signing out…' : 'Sign out other sessions' }}
+            </button>
+          </div>
+
           <p class="card__note">
             Each browser you sign in with appears here until you sign out or its session expires.
+            Sessions that can no longer authenticate are removed automatically.
             Use Sign out in the Account card to end this session.
           </p>
         </template>
@@ -643,6 +672,7 @@ import type {
   ApiTokenCreated,
   ImportResult,
   MemberProfile,
+  SessionRevokeResult,
   UserSession,
 } from '~/services/api/types'
 import {
@@ -779,6 +809,50 @@ const formatSessionTime = (iso: string) => {
         hour: '2-digit',
         minute: '2-digit',
       })
+}
+
+const otherSessions = computed(() => sessions.value.filter((session) => !session.current))
+const revokingSessionId = ref<string | null>(null)
+const revokingOthers = ref(false)
+const sessionActionNotice = ref('')
+const sessionActionError = ref('')
+const applySessionResult = (result: SessionRevokeResult) => {
+  queryClient.setQueryData(queryKeys.appSessions, result.sessions)
+}
+const revokeOtherSessions = async () => {
+  if (revokingOthers.value || revokingSessionId.value) return
+  sessionActionError.value = ''
+  sessionActionNotice.value = ''
+  revokingOthers.value = true
+  try {
+    const result = await api.revokeOtherSessions()
+    applySessionResult(result)
+    const count = result.revoked
+    sessionActionNotice.value = count
+      ? `Signed out ${count} other ${count === 1 ? 'session' : 'sessions'}.`
+      : 'No other sessions to sign out.'
+  } catch (error) {
+    sessionActionError.value = errorMessage(error, 'Could not sign out the other sessions.')
+  } finally {
+    revokingOthers.value = false
+  }
+}
+const revokeSession = async (session: UserSession) => {
+  if (session.current || revokingSessionId.value || revokingOthers.value) return
+  sessionActionError.value = ''
+  sessionActionNotice.value = ''
+  revokingSessionId.value = session.id
+  try {
+    const result = await api.revokeAppSession(session.id)
+    applySessionResult(result)
+    sessionActionNotice.value = `${sessionDeviceLabel(session.device)} session signed out.`
+  } catch (error) {
+    sessionActionError.value = errorMessage(error, 'Could not sign out that session.')
+    // A 404 means the row was already gone: refresh so the stale entry leaves.
+    void refetchSessions()
+  } finally {
+    revokingSessionId.value = null
+  }
 }
 
 const currentPassword = ref('')
@@ -1918,6 +1992,15 @@ const disconnectGoogle = async () => {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+.session-row__signout {
+  flex-shrink: 0;
+  align-self: center;
+}
+.session-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 @media (max-width: 599px) {
   .api-endpoint-row {

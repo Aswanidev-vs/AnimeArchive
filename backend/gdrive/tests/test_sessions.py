@@ -161,3 +161,144 @@ class AppSessionsTests(GDriveTestCase):
         sessions, _ = self.list_sessions()
         self.assertEqual(len(sessions), 1)
         self.assertEqual(sessions[0]['device'], 'desktop')
+
+    def test_stale_auth_hash_session_is_hidden_and_pruned(self):
+        # Another browser's session still carries the hash from before a
+        # password change, so Django's auth would reject it. It must neither be
+        # listed nor stay in the table.
+        stale = SessionStore()
+        stale['_auth_user_id'] = str(self.member.pk)
+        stale['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
+        stale['_auth_user_hash'] = 'stale-hash-from-old-password'
+        stale['aa_device'] = 'mobile'
+        stale['aa_started_at'] = 1_700_000_000
+        stale['aa_last_seen_at'] = 1_700_000_000
+        stale.save()
+        stale_key = stale.session_key
+
+        self.login()
+        sessions, _ = self.list_sessions()
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue(sessions[0]['current'])
+        self.assertFalse(Session.objects.filter(session_key=stale_key).exists())
+
+    def test_password_change_removes_other_sessions(self):
+        phone = self.login(client=self.client_class(), agent=MOBILE_UA)
+        desktop = self.login(client=self.client_class(), agent=DESKTOP_UA)
+
+        new_password = 'brand-new-pw-987'
+        response = desktop.post(
+            '/api/auth/app-change-password/',
+            {
+                'currentPassword': 'pw-test-123',
+                'newPassword': new_password,
+                'confirmPassword': new_password,
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+
+        sessions, _ = self.list_sessions(desktop)
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue(sessions[0]['current'])
+        # The phone's row is gone from the table and its cookie authenticates
+        # nothing any more.
+        self.assertEqual(Session.objects.count(), 1)
+        self.assertEqual(phone.get(SESSIONS_URL).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(desktop.get(SESSIONS_URL).status_code, status.HTTP_200_OK)
+
+    def test_revoke_all_other_sessions(self):
+        phone = self.login(client=self.client_class(), agent=MOBILE_UA)
+        tablet = self.login(client=self.client_class(), agent=MOBILE_UA)
+        desktop = self.login(client=self.client_class(), agent=DESKTOP_UA)
+
+        response = desktop.delete(SESSIONS_URL)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        payload = response.json()
+        self.assertEqual(payload['revoked'], 2)
+        self.assertEqual(len(payload['sessions']), 1)
+        self.assertTrue(payload['sessions'][0]['current'])
+
+        self.assertEqual(phone.get(SESSIONS_URL).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(tablet.get(SESSIONS_URL).status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(desktop.get(SESSIONS_URL).status_code, status.HTTP_200_OK)
+        # Nothing left to revoke is a clean no-op.
+        again = desktop.delete(SESSIONS_URL)
+        self.assertEqual(again.status_code, status.HTTP_200_OK)
+        self.assertEqual(again.json()['revoked'], 0)
+
+    def test_revoke_single_session_and_guards(self):
+        phone = self.login(client=self.client_class(), agent=MOBILE_UA)
+        desktop = self.login(client=self.client_class(), agent=DESKTOP_UA)
+        sessions, _ = self.list_sessions(desktop)
+        phone_row = next(row for row in sessions if not row['current'])
+        current_row = next(row for row in sessions if row['current'])
+
+        response = desktop.delete(f'{SESSIONS_URL}{phone_row["id"]}/')
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        payload = response.json()
+        self.assertEqual(payload['revoked'], 1)
+        self.assertEqual(len(payload['sessions']), 1)
+        self.assertEqual(phone.get(SESSIONS_URL).status_code, status.HTTP_403_FORBIDDEN)
+
+        # Already-revoked id is a 404; the caller's own id is rejected, not
+        # revoked; another member's session id is not touchable.
+        self.assertEqual(
+            desktop.delete(f'{SESSIONS_URL}{phone_row["id"]}/').status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+        own = desktop.delete(f'{SESSIONS_URL}{current_row["id"]}/')
+        self.assertEqual(own.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(own.json()['code'], 'CURRENT_SESSION')
+        self.assertEqual(desktop.get(SESSIONS_URL).status_code, status.HTTP_200_OK)
+
+        other = User.objects.get(username='miyu')
+        other.set_password('pw-other-456')
+        other.save(update_fields=['password'])
+        other_client = self.login(
+            username='miyu', password='pw-other-456', client=self.client_class()
+        )
+        other_sessions, _ = self.list_sessions(other_client)
+        self.assertEqual(len(other_sessions), 1)
+        foreign = desktop.delete(f'{SESSIONS_URL}{other_sessions[0]["id"]}/')
+        self.assertEqual(foreign.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(other_client.get(SESSIONS_URL).status_code, status.HTTP_200_OK)
+
+    def test_expired_sessions_are_pruned(self):
+        self.login()
+        expired = SessionStore()
+        expired['_auth_user_id'] = str(self.member.pk)
+        expired['_auth_user_backend'] = 'django.contrib.auth.backends.ModelBackend'
+        expired['_auth_user_hash'] = self.member.get_session_auth_hash()
+        expired['aa_device'] = 'mobile'
+        expired['aa_last_seen_at'] = 1_700_000_000
+        expired.save()
+        Session.objects.filter(session_key=expired.session_key).update(
+            expire_date=timezone.now() - timedelta(days=1)
+        )
+
+        sessions, _ = self.list_sessions()
+        self.assertEqual(len(sessions), 1)
+        self.assertFalse(
+            Session.objects.filter(expire_date__lte=timezone.now()).exists()
+        )
+
+    def test_cookie_loss_orphans_are_listed_and_revocable(self):
+        # Same browser signing in again after its cookie was dropped: each
+        # sign-in adds a row that never gets refreshed again.
+        phone = self.login(client=self.client_class(), agent=MOBILE_UA)
+        desk_a = self.login(client=self.client_class(), agent=DESKTOP_UA)
+        desk_b = self.login(client=self.client_class(), agent=DESKTOP_UA)
+
+        sessions, _ = self.list_sessions(desk_b)
+        self.assertEqual(len(sessions), 3)
+        self.assertEqual(sum(1 for row in sessions if row['current']), 1)
+
+        revoked = desk_b.delete(SESSIONS_URL)
+        self.assertEqual(revoked.status_code, status.HTTP_200_OK)
+        self.assertEqual(revoked.json()['revoked'], 2)
+        self.assertEqual(len(revoked.json()['sessions']), 1)
+        self.assertEqual(Session.objects.count(), 1)
+        for stale in (phone, desk_a):
+            self.assertEqual(stale.get(SESSIONS_URL).status_code, status.HTTP_403_FORBIDDEN)
+

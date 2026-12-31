@@ -217,6 +217,11 @@ export interface UserSession {
   lastSeenAt: string | null
 }
 
+export interface SessionRevokeResult {
+  revoked: number
+  sessions: UserSession[]
+}
+
 export interface GoogleStatus {
   connected: boolean
   googleAccountId: string | null

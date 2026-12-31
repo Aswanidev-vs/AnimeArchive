@@ -41,7 +41,15 @@ from api_access.origin import (
     origin_is_trusted as _origin_is_trusted,
     trusted_origins as _trusted_login_origins,
 )
-from api_access.sessions import list_active_sessions, remember_session_metadata
+from api_access.sessions import (
+    SESSION_IS_CURRENT,
+    SESSION_REVOKED,
+    list_active_sessions,
+    prune_expired_sessions,
+    remember_session_metadata,
+    revoke_other_sessions,
+    revoke_session,
+)
 from gdrive import services
 from gdrive.exceptions import (
     FileTooLarge,
@@ -286,6 +294,9 @@ class AppLoginView(APIView):
             )
         login(request, user)
         remember_session_metadata(request, force=True)
+        # Each sign-in adds a session row; drop the ones that already expired
+        # so a browser that lost its cookie cannot grow the table forever.
+        prune_expired_sessions()
         # login() rotates the CSRF token; hand the SPA the fresh value in
         # the body for the same cross-subdomain reason as AppSessionView.
         return Response({
@@ -297,17 +308,55 @@ class AppLoginView(APIView):
 
 
 class AppSessionsView(APIView):
-    """`GET auth/app-sessions/` — the signed-in user's active sessions.
+    """`GET/DELETE auth/app-sessions/`.
 
-    Read-only list for Settings: device category (phone/mobile or desktop),
-    a current-session marker and activity timestamps. Session keys, payloads
-    and raw User-Agent strings never leave the server.
+    GET lists the signed-in user's usable sessions for Settings: device
+    category (phone/mobile or desktop), a current-session marker and activity
+    timestamps. Rows that can no longer authenticate and expired rows are
+    pruned on the way. DELETE signs out every other session of the member and
+    answers with the remaining list. Session keys, payloads and raw User-Agent
+    strings never leave the server.
     """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return Response(list_active_sessions(request))
+
+    def delete(self, request):
+        revoked = revoke_other_sessions(request)
+        return Response({'revoked': revoked, 'sessions': list_active_sessions(request)})
+
+
+class AppSessionRevokeView(APIView):
+    """`DELETE auth/app-sessions/<id>/` — sign out one other session.
+
+    The id is the opaque hash from the session list, never the real session
+    key. The caller's own session is rejected (sign out ends it) and unknown
+    ids, including another member's, answer 404.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, session_id):
+        outcome = revoke_session(request, session_id)
+        if outcome == SESSION_IS_CURRENT:
+            return Response(
+                {
+                    'code': 'CURRENT_SESSION',
+                    'message': 'That is this session — use Sign out to end it.',
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if outcome != SESSION_REVOKED:
+            return Response(
+                {
+                    'code': 'SESSION_NOT_FOUND',
+                    'message': 'That session is no longer active.',
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response({'revoked': 1, 'sessions': list_active_sessions(request)})
 
 
 class AppLogoutView(APIView):
@@ -387,6 +436,10 @@ class AppChangePasswordView(APIView):
 
         user = form.save()
         update_session_auth_hash(request, user)
+        # Other browsers still hold sessions signed with the old password; the
+        # new auth hash already makes them unusable, so delete the rows rather
+        # than leave them listed until expiry.
+        revoke_other_sessions(request)
         return Response({'ok': True})
 
 
