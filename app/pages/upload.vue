@@ -24,8 +24,42 @@
     >
       <input ref="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
-      <p class="dropzone__title">Drop images here or browse</p>
-      <p class="dropzone__hint">Images, video and audio up to {{ MAX_UPLOAD_SIZE_MB }} MB each</p>
+      <p class="dropzone__title">
+        {{ audioOnly ? 'Drop audio here or browse' : 'Drop images and video here or browse' }}
+      </p>
+      <p class="dropzone__hint">
+        {{ audioOnly ? 'Audio up to' : 'Images, video and audio up to' }} {{ MAX_UPLOAD_SIZE_MB }} MB each
+      </p>
+    </div>
+
+    <div class="up-segment" role="group" aria-label="Upload type">
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': !audioOnly }"
+        :aria-pressed="!audioOnly"
+        @click="selectSegment('clips')"
+      >
+        Episode clips
+      </button>
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': audioOnly }"
+        :aria-pressed="audioOnly"
+        @click="selectSegment('audio')"
+      >
+        Episode audio
+      </button>
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': uploadKind === 'artwork' }"
+        :aria-pressed="uploadKind === 'artwork'"
+        @click="setUploadKind('artwork')"
+      >
+        Artwork
+      </button>
     </div>
 
     <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
@@ -1021,6 +1055,42 @@ const startUpload = async () => {
   line-height: 26px;
   font-weight: 600;
   color: var(--text);
+}
+
+.up-segment {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+}
+.up-segment__btn {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+.up-segment__btn:hover {
+  color: var(--text-2);
+}
+.up-segment__btn.is-active {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+@media (hover: none) {
+  .up-segment__btn {
+    min-height: 44px;
+  }
 }
 .dropzone__hint {
   font-size: 11px;
