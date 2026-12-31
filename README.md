@@ -338,6 +338,12 @@ before they can be previewed or deleted again.
   chrome) without triggering browser/OS fullscreen; Esc or the exit button
   returns to the normal viewer. Moving a cut to a new series/episode prunes
   empty parents and creates/updates the series with its media type and cover art.
+  Infinite-scroll pagination (60 cuts/page, opt-in `?page=` envelope; the plain
+  array contract is unchanged for other surfaces) keeps the first paint light
+  regardless of archive size, with sentinel prefetch and viewer page-boundary
+  loading. Ambient glow mode (default on, persisted) paints a layered
+  8×8/16×16 CPU-downsampled colour gradient behind the viewer with a
+  contrast scrim and 400–600ms cross-fade.
 - **Anime library** — series detail page with episode reels, per-series counts
   and in-app series/episode management: create a series by hand, edit its
   title/alt title/type/description/cover/favourite, delete it (with its cuts
@@ -352,7 +358,15 @@ before they can be previewed or deleted again.
   upload/replace/remove
   (stored in the uploader's Drive when connected, local disk fallback),
   detail page with gallery and viewer, add from viewer, bulk remove from shelf.
-- **Favourites** and **Recently added** views.
+- **Multimedia** — dedicated Multimedia tab (header + sidebar + mobile nav)
+  with Videos / Audio tabs filtering the gallery by media type. Audio cards
+  and the viewer use the series cover (AniList) as artwork, with a vinyl
+  sleeve visualizer (4 styles, rAF rotation with inertia, pivoted tonearm,
+  style pills) and a Video.js player with a determinate Drive-fetch progress
+  bar and themed control bar.
+- **Themes** — dark/light/system/custom modes; custom mode stores an accent
+  and base colour (`aa-theme-custom`); resolved value in `data-theme`; inline
+  pre-paint script resolves all modes before first paint.
 - **Upload** — drag-and-drop, modal queue with preview/thumbnail strip,
   per-file progress, Title, Series combobox, Type, Season, Episode, optional
   Episode title, tag capsules, optional Timestamp, optional Characters
@@ -360,7 +374,12 @@ before they can be previewed or deleted again.
   images without closing the modal. New series are created on first
   upload and reused by name. Queued thumbnails can be dragged to reorder the
   upload (or removed individually with their x button). Signing in is required
-  to open the uploader.
+  to open the uploader. Video and audio are also accepted: clips and tracks are
+  transcoded in the browser with Mediabunny (AV1→VP9→H.264 for video,
+  Opus→AAC for audio, lossless sources pass through) with encode progress,
+  client-extracted poster frames, duration caps, and an optional audio type
+  (OP/ED/Theme/OST) stored as a tag. Artwork uploads live behind an
+  Episode clips / Episode audio / Artwork segment switcher.
 - **Fast Drive delivery** — derived local thumbnails (1200px for the viewer
   fallback, 640px for gallery cards), stable signed preview URLs, HTTP cache
   headers, bounded origin preview cache (outside `MEDIA_ROOT`), signed local
@@ -370,7 +389,7 @@ before they can be previewed or deleted again.
 - **Per-member Drive quota** endpoint; upload quota pre-checks and 507 handling.
 - **Global search** (Ctrl/Cmd+K) across cuts, series and collections.
 - **Settings** — app account sign-in, Google Drive connection status/quota,
-  storage usage, dark/light theme (Night Desk UI), API & MCP token management
+  storage usage, dark/light/system/custom theme modes (Night Desk UI), API & MCP token management
   with copyable client config, Active sessions (per-device list with sign out
   for one session or all other sessions), plus Data management: archive JSON
   export, metadata-only import, bulk delete and confirmed wipe-all tools.
@@ -453,6 +472,9 @@ cd backend && uv run python manage.py backfill_drive_thumbnails
   volume) — so cached Drive bytes are never served by the `/media/` route.
   Delete a cut to purge its cached copy; cache entries also expire per TTL and
   are evicted oldest-first over the size cap.
+- Media cuts (video/audio) are skipped by `backfill_drive_thumbnails` — their
+  poster frames are generated client-side at upload time and stored as the
+  1200px/640px thumbnail pair, so there is nothing to regenerate server-side.
 - Metadata is shared through Neon while `MEDIA_ROOT` is local to each app
   instance. If a derived thumbnail file is missing on the instance serving the
   request, the serializer omits the missing local URL and falls back to the
