@@ -64,7 +64,7 @@
           class="viewer__nav viewer__nav--next"
           type="button"
           aria-label="Next cut"
-          :disabled="confirmingDelete || deleting || index >= visibleItems.length - 1"
+          :disabled="confirmingDelete || deleting || (index >= visibleItems.length - 1 && !hasMore)"
           @click="next"
         >
           <ChevronRight :size="20" />
@@ -401,8 +401,8 @@ import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 import { useAuth } from '~/composables/useAuth'
 
-const props = defineProps<{ items: Screenshot[]; startId: string }>()
-const emit = defineEmits<{ close: []; deleted: [id: string] }>()
+const props = defineProps<{ items: Screenshot[]; startId: string; hasMore?: boolean }>()
+const emit = defineEmits<{ close: []; deleted: [id: string]; 'near-end': [] }>()
 
 // Anonymous visitors get a read-only booth: zoom, navigate and expand stay,
 // every mutation (favourite, edit, collection, delete) is hidden and guarded.
@@ -860,7 +860,9 @@ const filteredCollections = computed(() => {
 })
 const collectionName = (id: string) => collections.value.find((c) => c.id === id)?.name ?? ''
 
+const pendingAdvance = ref(false)
 const prev = () => {
+  pendingAdvance.value = false
   if (index.value > 0) {
     index.value--
     zoom.value = 1
@@ -870,8 +872,25 @@ const next = () => {
   if (index.value < visibleItems.value.length - 1) {
     index.value++
     zoom.value = 1
+  } else {
+    // At the last loaded cut: ask the parent to load the next page and
+    // remember the intent, so this press advances once the page arrives.
+    pendingAdvance.value = true
+    emit('near-end')
   }
 }
+
+// Prefetch ahead: signal before the boundary so the next page is usually
+// loaded by the time the member reaches it. A remembered boundary press
+// advances into the newly loaded page instead of being lost.
+watch([index, visibleItems], ([i, list]) => {
+  if (list.length && i >= list.length - 4) emit('near-end')
+  if (pendingAdvance.value && i < list.length - 1) {
+    pendingAdvance.value = false
+    index.value++
+    zoom.value = 1
+  }
+})
 const zoomIn = () => {
   zoom.value = Math.min(3, zoom.value + 0.25)
 }

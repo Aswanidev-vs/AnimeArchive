@@ -17,6 +17,10 @@ export const queryKeys = {
   screenshots: ['screenshots'] as const,
   screenshotsList: (filters: ScreenshotFilters = {}) =>
     ['screenshots', 'list', normalizeFilters(filters)] as const,
+  // Infinite (paginated) variant must not share the plain-array cache entry:
+  // TanStack stores one shape per key, so InfiniteData vs Screenshot[] collide.
+  screenshotsInfiniteList: (filters: ScreenshotFilters = {}) =>
+    ['screenshots', 'infinite', normalizeFilters(filters)] as const,
   anime: ['anime'] as const,
   animeDetail: (id: string) => ['anime', 'detail', id] as const,
   episodes: (animeId: string) => ['anime', 'detail', animeId, 'episodes'] as const,

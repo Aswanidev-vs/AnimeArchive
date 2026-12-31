@@ -36,6 +36,7 @@ import type {
   MemberProfile,
   Screenshot,
   ScreenshotFilters,
+  ScreenshotPage,
   ScreenshotUpdate,
   SearchResult,
   StorageInfo,
@@ -47,6 +48,7 @@ import type {
 
 export interface ApiClient {
   listScreenshots(filters?: ScreenshotFilters): Promise<Screenshot[]>
+  listScreenshotsPage(filters?: ScreenshotFilters, page?: number, pageSize?: number): Promise<ScreenshotPage>
   getScreenshot(id: string): Promise<Screenshot | null>
   updateScreenshot(id: string, patch: ScreenshotUpdate): Promise<Screenshot | null>
   deleteScreenshot(id: string): Promise<void>
@@ -164,6 +166,12 @@ async function uploadWithProgress(item: UploadItem, form: FormData): Promise<Scr
 export const api: ApiClient = {
   async listScreenshots(filters = {}) {
     return await request<Screenshot[]>('/screenshots/', { query: toQuery(filters) })
+  },
+
+  async listScreenshotsPage(filters = {}, page = 1, pageSize = 60) {
+    return await request<ScreenshotPage>('/screenshots/', {
+      query: toQuery({ ...filters, page, pageSize }),
+    })
   },
 
   async getScreenshot(id) {

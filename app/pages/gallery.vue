@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Gallery"
       title="Gallery"
-      :description="`${items.length} cuts in the vault`"
+      :description="`${total || items.length} cuts in the vault`"
     >
       <template v-if="isSignedIn && (selected.size || items.length)" #actions>
         <div class="selection">
@@ -89,13 +89,21 @@
       @open="openViewer"
     />
 
+    <div v-if="!failed" ref="sentinel" class="gallery__sentinel" aria-hidden="true" />
+    <p v-if="isFetchingNextPage" class="gallery__more-note" role="status">Loading more cuts…</p>
+    <p v-else-if="!failed && items.length && !hasNextPage" class="gallery__more-note">
+      End of the vault — {{ items.length }} cuts
+    </p>
+
     <ImageViewer
       v-if="viewerOpen"
       :key="viewerStart"
       :items="viewerOverride ?? items"
       :start-id="viewerStart"
+      :has-more="!viewerOverride && hasNextPage"
       @close="closeViewer"
       @deleted="onDeleted"
+      @near-end="loadMore"
     />
 
     <ConfirmationDialog
@@ -178,7 +186,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw, SquareCheck, Star, Tag, Trash2 } from '@lucide/vue'
 import { useQueryClient } from '@tanstack/vue-query'
@@ -194,6 +202,10 @@ import EmptyState from '~/components/gallery/EmptyState.vue'
 
 const {
   items,
+  total,
+  hasNextPage,
+  isFetchingNextPage,
+  loadMore,
   loading,
   isError: failed,
   refetch,
@@ -209,6 +221,32 @@ const { isSignedIn } = useAuth()
 const { data: animeData } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
 const tags = computed(() => Array.from(new Set(items.value.flatMap((s) => s.tags))))
+
+// Infinite scroll: fetch the next page shortly before the sentinel enters
+// the viewport; the viewer emits `near-end` for the same prefetch.
+const sentinel = ref<HTMLElement | null>(null)
+const sentinelVisible = ref(false)
+let sentinelObserver: IntersectionObserver | null = null
+onMounted(() => {
+  sentinelObserver = new IntersectionObserver(
+    (entries) => {
+      sentinelVisible.value = entries.some((entry) => entry.isIntersecting)
+      if (sentinelVisible.value) loadMore()
+    },
+    { rootMargin: '600px' },
+  )
+  if (sentinel.value) sentinelObserver.observe(sentinel.value)
+})
+watch(sentinel, (el) => {
+  if (el) sentinelObserver?.observe(el)
+})
+// The observer only fires on crossing changes: if a short page leaves the
+// sentinel still intersecting when its fetch finishes, keep loading instead
+// of stalling until the next scroll or resize.
+watch(isFetchingNextPage, (fetching, wasFetching) => {
+  if (wasFetching && !fetching && sentinelVisible.value) loadMore()
+})
+onBeforeUnmount(() => sentinelObserver?.disconnect())
 const viewerOpen = ref(false)
 const viewerStart = ref('')
 const confirmBulkDelete = ref(false)
@@ -420,6 +458,15 @@ const runBulkTag = async () => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.gallery__sentinel {
+  height: 1px;
+}
+.gallery__more-note {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-2, #9aa4b2);
 }
 .selection {
   display: flex;
