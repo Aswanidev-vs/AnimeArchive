@@ -216,7 +216,8 @@ const openSearch = () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  /* No margin-left:auto here: the topnav's margin-inline:auto already splits
+     the free space, and a third auto margin would push it right of center. */
   /* The search field absorbs every squeeze; the controls never compress. */
   flex-shrink: 0;
 }
@@ -266,6 +267,9 @@ const openSearch = () => {
     min-height: 44px;
   }
   .search-trigger {
+    min-height: 44px;
+  }
+  .topnav__link {
     min-height: 44px;
   }
 }

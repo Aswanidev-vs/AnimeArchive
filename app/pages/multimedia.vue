@@ -3,16 +3,15 @@
     <PageHeader
       kicker="Archive / Multimedia"
       title="Multimedia"
-      :description="`${items.length} ${tab === 'video' ? 'videos' : 'audio clips'} in the vault`"
+      :description="description"
     />
 
-    <div class="media-tabs" role="tablist" aria-label="Media type">
+    <div class="media-tabs" role="group" aria-label="Media type">
       <button
         type="button"
-        role="tab"
         class="media-tab"
         :class="{ 'is-active': tab === 'video' }"
-        :aria-selected="tab === 'video'"
+        :aria-pressed="tab === 'video'"
         @click="tab = 'video'"
       >
         <Film :size="15" />
@@ -20,10 +19,9 @@
       </button>
       <button
         type="button"
-        role="tab"
         class="media-tab"
         :class="{ 'is-active': tab === 'audio' }"
-        :aria-selected="tab === 'audio'"
+        :aria-pressed="tab === 'audio'"
         @click="tab = 'audio'"
       >
         <Music :size="15" />
@@ -89,6 +87,19 @@ const loading = isPending
 const failed = isError
 const emptySelection = new Set<string>()
 const items = computed<Screenshot[]>(() => data.value ?? [])
+const description = computed(() => {
+  if (isPending.value) return 'Loading the vault…'
+  if (isError.value) return ''
+  const noun =
+    tab.value === 'video'
+      ? items.value.length === 1
+        ? 'video'
+        : 'videos'
+      : items.value.length === 1
+        ? 'audio clip'
+        : 'audio clips'
+  return `${items.value.length} ${noun} in the vault`
+})
 const emptyTitle = computed(() => (tab.value === 'video' ? 'No videos yet' : 'No audio yet'))
 const emptyDescription = computed(() =>
   tab.value === 'video'
