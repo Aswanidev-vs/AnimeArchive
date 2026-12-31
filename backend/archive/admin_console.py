@@ -199,6 +199,7 @@ class AdminBackfillThumbnailsView(APIView):
             from gdrive import services as drive_services
             from gdrive.models import Screenshot as DriveScreenshot
             from io import BytesIO
+            from PIL import UnidentifiedImageError
             from storage.models import StorageAccount
 
             local_thumbnail_locations = ImageLocation.objects.filter(
@@ -224,6 +225,7 @@ class AdminBackfillThumbnailsView(APIView):
 
             for index, image in enumerate(images, start=1):
                 message = 'Image %s' % image.pk
+                payload = None
                 try:
                     location = (
                         image.locations.filter(
@@ -289,6 +291,18 @@ class AdminBackfillThumbnailsView(APIView):
                             ).exclude(object_key=image.thumbnail.name).delete()
                         updated += 1
                         message = 'Image %s: thumbnail generated.' % image.pk
+                except UnidentifiedImageError:
+                    # Wasmer's Pillow cannot decode AVIF, so AVIF Drive originals
+                    # can never get local thumbnails here. They still display
+                    # (browsers decode AVIF; gallery falls back to the existing
+                    # thumbnail/preview), so report skipped, not failed.
+                    if payload and (b'avif' in payload[:16] or b'avis' in payload[:16]):
+                        skipped += 1
+                        message = 'Image %s: AVIF original; grid variant unavailable on this host; skipped.' % image.pk
+                    else:
+                        failed += 1
+                        logger.exception('Thumbnail backfill failed for image %s.', image.pk)
+                        message = 'Image %s: failed.' % image.pk
                 except Exception:  # noqa: BLE001
                     failed += 1
                     logger.exception('Thumbnail backfill failed for image %s.', image.pk)
