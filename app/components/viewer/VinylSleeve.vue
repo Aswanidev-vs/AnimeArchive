@@ -4,36 +4,7 @@
     <div class="vinyl-vignette" aria-hidden="true" />
 
     <div class="vinyl-stage__scene">
-      <!-- Sleeve (cover art) -->
-      <div
-        class="vinyl-sleeve"
-        :class="{ 'is-open': playing }"
-        role="button"
-        tabindex="0"
-        :aria-label="playing ? 'Pause audio' : 'Play audio'"
-        @click="togglePlay"
-        @keydown.enter.prevent="togglePlay"
-        @keydown.space.prevent="togglePlay"
-      >
-        <span class="vinyl-sleeve__spine" aria-hidden="true" />
-        <span class="vinyl-sleeve__sheen" aria-hidden="true" />
-        <img
-          v-if="coverSrc"
-          :src="coverSrc"
-          alt=""
-          class="vinyl-sleeve__art"
-          draggable="false"
-        />
-        <div v-else class="vinyl-sleeve__art vinyl-sleeve__art--fallback" aria-hidden="true">
-          <Music :size="52" />
-        </div>
-        <div class="vinyl-sleeve__label">
-          <span class="vinyl-sleeve__label-title">{{ title }}</span>
-          <span class="vinyl-sleeve__label-sub">{{ subtitle }}</span>
-        </div>
-      </div>
-
-      <!-- Platter + tonearm (turntable deck wraps these in a plinth) -->
+      <!-- Platter + tonearm, layered behind the sleeve. -->
       <div class="vinyl-deck">
         <div class="vinyl-platter-wrap">
           <div
@@ -60,7 +31,8 @@
 
         <svg
           class="vinyl-tonearm"
-          viewBox="0 0 200 220"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="xMidYMid meet"
           aria-hidden="true"
           :style="{ transform: `rotate(${tonearmAngle.toFixed(2)}deg)` }"
         >
@@ -70,12 +42,42 @@
               <stop offset="100%" stop-color="#6b7080" />
             </linearGradient>
           </defs>
-          <g transform="translate(168, 18)">
-            <rect x="-3" y="0" width="6" height="96" rx="3" fill="url(#tonearmGrad)" />
+          <g transform="translate(84, 18)">
+            <rect x="-3" y="0" width="6" height="58" rx="3" fill="url(#tonearmGrad)" />
             <circle cx="0" cy="0" r="9" fill="#2a2d3a" stroke="#8a8fa0" stroke-width="1.5" />
-            <rect x="-5" y="92" width="10" height="18" rx="2" fill="#1a1c28" />
+            <rect x="-5" y="54" width="10" height="12" rx="2" fill="#1a1c28" />
           </g>
         </svg>
+      </div>
+
+      <!-- Sleeve (cover art) — overlaps the deck; slides left on play to
+           reveal the disc spinning behind its right edge. -->
+      <div
+        class="vinyl-sleeve"
+        :class="{ 'is-open': playing }"
+        role="button"
+        tabindex="0"
+        :aria-label="playing ? 'Pause audio' : 'Play audio'"
+        @click="togglePlay"
+        @keydown.enter.prevent="togglePlay"
+        @keydown.space.prevent="togglePlay"
+      >
+        <span class="vinyl-sleeve__spine" aria-hidden="true" />
+        <span class="vinyl-sleeve__sheen" aria-hidden="true" />
+        <img
+          v-if="coverSrc"
+          :src="coverSrc"
+          alt=""
+          class="vinyl-sleeve__art"
+          draggable="false"
+        />
+        <div v-else class="vinyl-sleeve__art vinyl-sleeve__art--fallback" aria-hidden="true">
+          <Music :size="52" />
+        </div>
+        <div class="vinyl-sleeve__label">
+          <span class="vinyl-sleeve__label-title">{{ title }}</span>
+          <span class="vinyl-sleeve__label-sub">{{ subtitle }}</span>
+        </div>
       </div>
 
       <div class="vinyl-style-pills" role="group" aria-label="Vinyl style">
@@ -119,12 +121,12 @@ const title = computed(() => props.item.title || props.item.sceneTitle || 'Untit
 const subtitle = computed(() => props.item.uploadedByName || '')
 const backdropStyle = computed(() => (coverSrc.value ? { backgroundImage: `url(${coverSrc.value})` } : {}))
 
+const calmMotion = ref(false)
 let raf = 0
 let lastTs = 0
 let velocity = 0
 let tonearmProgress = 0
 let tonearmTarget = 0
-let currentProgress = 0
 
 const togglePlay = () => emit('togglePlay')
 
@@ -133,15 +135,15 @@ function frame(ts: number) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000)
   lastTs = ts
 
+  const reduce =
+    calmMotion.value ||
+    (import.meta.client && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const rate = props.playbackRate ?? 1
-  const targetVelocity = props.playing ? 58 * rate : 0
+  const targetVelocity = props.playing && !reduce ? 58 * rate : 0
   const inertia = 2.4
   velocity += (targetVelocity - velocity) * Math.min(1, dt * inertia)
   angle.value = (angle.value + velocity * dt) % 360
 
-  // Tonearm: rests off the disc when paused, swings onto it when playing
-  // and tracks inward as playback progresses. Progress comes from the
-  // parent player via the item's duration; currentTime is polled below.
   tonearmTarget = props.playing ? -18 + (props.progress ?? 0) * 14 : -42
   tonearmProgress += (tonearmTarget - tonearmProgress) * Math.min(1, dt * 4)
   tonearmAngle.value += (tonearmProgress - tonearmAngle.value) * Math.min(1, dt * 4)
@@ -195,15 +197,27 @@ if (import.meta.client) {
   position: relative;
   z-index: 2;
   height: 100%;
+  padding: 24px 24px 60px;
   display: grid;
-  grid-template-rows: 1fr auto;
   place-items: center;
-  gap: 12px;
-  padding: 24px;
+}
+.vinyl-deck {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(34vh, 40%);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  z-index: 2;
 }
 .vinyl-sleeve {
-  position: relative;
-  width: min(36vh, 42%);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(34vh, 40%);
   aspect-ratio: 1;
   border-radius: 14px;
   overflow: hidden;
@@ -215,9 +229,10 @@ if (import.meta.client) {
   cursor: pointer;
   transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform;
+  z-index: 4;
 }
 .vinyl-sleeve.is-open {
-  transform: translateX(-6%);
+  transform: translate(-56%, -50%);
 }
 .vinyl-sleeve__spine {
   position: absolute;
@@ -278,13 +293,6 @@ if (import.meta.client) {
   text-overflow: ellipsis;
 }
 
-.vinyl-deck {
-  position: relative;
-  width: min(36vh, 42%);
-  aspect-ratio: 1;
-  display: grid;
-  place-items: center;
-}
 .vinyl-disc {
   width: 88%;
   aspect-ratio: 1;
@@ -376,12 +384,16 @@ if (import.meta.client) {
   right: -6%;
   width: 40%;
   height: 100%;
-  transform-origin: 84% 9%;
+  transform-origin: 84% 18%;
   transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
   z-index: 3;
 }
 .vinyl-style-pills {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
   display: inline-flex;
   gap: 4px;
   padding: 4px;
@@ -389,6 +401,7 @@ if (import.meta.client) {
   border-radius: var(--r-pill);
   background: rgba(8, 8, 14, 0.6);
   backdrop-filter: blur(8px);
+  z-index: 5;
 }
 .vinyl-style-pills__btn {
   padding: 5px 12px;
@@ -410,6 +423,9 @@ if (import.meta.client) {
   .vinyl-sleeve,
   .vinyl-tonearm {
     transition: none;
+  }
+  .vinyl-disc {
+    animation: none;
   }
 }
 </style>
