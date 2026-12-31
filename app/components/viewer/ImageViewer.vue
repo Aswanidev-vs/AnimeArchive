@@ -42,8 +42,9 @@
         >
           <ChevronLeft :size="20" />
         </button>
+        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" />
         <img
-          v-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
+          v-else-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
           :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
           ref="imageEl"
           :src="displaySrc"
@@ -576,6 +577,12 @@ const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
 const removed = ref<Set<string>>(new Set())
 const visibleItems = computed(() => props.items.filter((s) => !removed.value.has(s.id)))
 const current = computed(() => visibleItems.value[index.value] as Screenshot)
+const isMediaCurrent = computed(() =>
+  Boolean(
+    current.value?.mimeType?.startsWith('video/') ||
+      current.value?.mimeType?.startsWith('audio/'),
+  ),
+)
 const dims = computed(() => dimensions(current.value.width, current.value.height))
 
 watch(visibleItems, (list) => {

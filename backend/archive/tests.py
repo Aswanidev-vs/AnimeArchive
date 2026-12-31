@@ -1913,6 +1913,75 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
 
 
+class MediaUploadTests(ArchiveBase):
+    """Browser-transcoded video/audio uploads (issue #147)."""
+
+    def _post_media(self, **extra):
+        data = {
+            'animeId': str(self.edo.pk),
+            'episodeNumber': 2,
+            'title': 'Opening Clip',
+        }
+        data.update(extra)
+        return self.client.post('/api/screenshots/', data, format='multipart')
+
+    def test_video_upload_stores_rendition_poster_and_duration(self):
+        res = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            poster=make_png('poster.jpg'),
+            durationSeconds='12.5',
+            width='640',
+            height='360',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        self.assertEqual(payload['mimeType'], 'video/webm')
+        self.assertEqual(payload['durationSeconds'], 12.5)
+        self.assertEqual((payload['width'], payload['height']), (640, 360))
+        image = Image.objects.get(pk=payload['id'])
+        self.assertEqual(image.file_size, len(b'fake-webm-bytes'))
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+        self.assertTrue(image.thumbnail_grid.storage.exists(image.thumbnail_grid.name))
+        titles = [f['title'] for f in self.get_list('/api/screenshots/?media=video')]
+        self.assertEqual(titles, ['Opening Clip'])
+
+    def test_audio_upload_without_poster_gets_placeholder_thumbnail(self):
+        res = self._post_media(
+            title='Theme Track',
+            original=SimpleUploadedFile(
+                'theme.ogg', b'fake-ogg-bytes', content_type='audio/ogg'
+            ),
+            durationSeconds='30',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        self.assertEqual(payload['mimeType'], 'audio/ogg')
+        self.assertEqual(payload['durationSeconds'], 30.0)
+        image = Image.objects.get(pk=payload['id'])
+        self.assertTrue(image.thumbnail)
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+
+    def test_media_upload_rejects_overlong_and_unsupported(self):
+        overlong = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            durationSeconds='999',
+        )
+        self.assertEqual(overlong.status_code, status.HTTP_400_BAD_REQUEST, overlong.content)
+        unsupported = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.mov', b'fake-mov-bytes', content_type='video/quicktime'
+            ),
+            durationSeconds='5',
+        )
+        self.assertEqual(
+            unsupported.status_code, status.HTTP_400_BAD_REQUEST, unsupported.content
+        )
+
+
 class DriveBackedUploadTests(ArchiveBase):
     """Uploads by a Drive-connected member land in their own Drive."""
 

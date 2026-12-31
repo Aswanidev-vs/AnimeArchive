@@ -249,6 +249,10 @@ export const api: ApiClient = {
     }
     appendList(form, 'characters', metadata.characters)
     appendList(form, 'tags', metadata.tags)
+    if (item.poster) form.append('poster', item.poster, 'poster.jpg')
+    if (item.durationSeconds != null) form.append('durationSeconds', String(item.durationSeconds))
+    if (item.width) form.append('width', String(item.width))
+    if (item.height) form.append('height', String(item.height))
 
     return await uploadWithProgress(item, form)
   },

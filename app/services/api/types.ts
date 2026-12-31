@@ -97,6 +97,7 @@ export interface Screenshot {
   height?: number
   mimeType?: string
   fileSize?: number | null
+  durationSeconds?: number | null
 }
 
 export interface ScreenshotUpdate {
@@ -194,6 +195,12 @@ export interface UploadItem {
   status: 'queued' | 'uploading' | 'done' | 'error'
   error?: string
   metadata: UploadMetadata
+  // Media uploads: filled by the browser transcode step before sending.
+  poster?: Blob
+  durationSeconds?: number
+  width?: number
+  height?: number
+  transcoding?: boolean
 }
 
 export interface AppUser {

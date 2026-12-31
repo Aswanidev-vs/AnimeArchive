@@ -28,6 +28,24 @@ GRID_THUMBNAIL_MAX_EDGE = 640
 GRID_THUMBNAIL_QUALITY = 78
 ALLOWED_MIME_PREFIX = 'image/'
 
+# Browser-transcoded media (see issue #147): the client encodes with
+# Mediabunny and the server only stores the rendition. Caps live here so a
+# hand-rolled request cannot bypass the upload form's checks.
+MEDIA_MIME_PREFIXES = ('video/', 'audio/')
+MEDIA_MAX_DURATION_SECONDS = {'video': 180, 'audio': 3600}
+MEDIA_EXTENSIONS = {
+    'video/webm': '.webm',
+    'video/mp4': '.mp4',
+    'audio/webm': '.webm',
+    'audio/mp4': '.m4a',
+    'audio/ogg': '.ogg',
+    'audio/flac': '.flac',
+    'audio/x-flac': '.flac',
+    'audio/wav': '.wav',
+    'audio/wave': '.wav',
+    'audio/x-wav': '.wav',
+}
+
 AVIF_QUALITY = 55
 WEBP_QUALITY = 82
 
@@ -137,6 +155,47 @@ def build_grid_thumbnail(upload) -> ContentFile:
         frame.save(buffer, format='JPEG', quality=GRID_THUMBNAIL_QUALITY, optimize=True)
     upload.seek(0)
     return ContentFile(buffer.getvalue())
+
+
+def _placeholder_thumbnail() -> ContentFile:
+    """Solid stand-in when a media upload carries no poster frame."""
+    buffer = io.BytesIO()
+    PILImage.new('RGB', (640, 640), (26, 27, 38)).save(
+        buffer, format='JPEG', quality=THUMBNAIL_QUALITY
+    )
+    return ContentFile(buffer.getvalue())
+
+
+def _prepare_media(upload, content_type, *, poster, duration_seconds, width, height):
+    """Validate a browser-transcoded video/audio upload and derive thumbs.
+
+    Returns ``(payload, mime_type, extension, width, height, thumbnail,
+    grid_thumbnail)``. The browser did the encoding and poster extraction;
+    Wasmer/WASIX cannot decode media server-side, so nothing is transcoded
+    here — only caps are enforced and thumbnails derived from the poster.
+    """
+    kind = content_type.split('/', 1)[0].lower()
+    mime_type = content_type.lower()
+    extension = MEDIA_EXTENSIONS.get(mime_type)
+    if extension is None:
+        raise serializers.ValidationError(
+            {'original': f'This media type is not supported: {content_type}.'}
+        )
+    if duration_seconds is not None:
+        cap = MEDIA_MAX_DURATION_SECONDS[kind]
+        if duration_seconds > cap:
+            raise serializers.ValidationError(
+                {'original': f'This {kind} clip is longer than {cap // 60} minutes.'}
+            )
+    upload.seek(0)
+    payload = upload.read()
+    if poster is not None:
+        thumbnail = build_thumbnail(poster)
+        grid_thumbnail = build_grid_thumbnail(poster)
+    else:
+        thumbnail = _placeholder_thumbnail()
+        grid_thumbnail = _placeholder_thumbnail()
+    return payload, mime_type, extension, width, height, thumbnail, grid_thumbnail
 
 
 def _drive_connection_for(uploader: User | None):
@@ -357,20 +416,36 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     upload = validated_data.pop('original', None)
     tag_names = validated_data.pop('tags', []) or []
     characters = validated_data.pop('characters', []) or []
+    poster = validated_data.pop('poster', None)
+    duration_seconds = validated_data.pop('duration_seconds', None)
+    client_width = validated_data.pop('width', None) or 0
+    client_height = validated_data.pop('height', None) or 0
 
     if upload is None:
         raise serializers.ValidationError({'original': 'An image file is required.'})
 
     content_type = getattr(upload, 'content_type', '') or ''
-    if not content_type.startswith(ALLOWED_MIME_PREFIX):
+    if content_type.startswith(MEDIA_MIME_PREFIXES):
+        (
+            payload, mime_type, extension, width, height,
+            thumbnail, grid_thumbnail,
+        ) = _prepare_media(
+            upload, content_type,
+            poster=poster,
+            duration_seconds=duration_seconds,
+            width=client_width,
+            height=client_height,
+        )
+    elif content_type.startswith(ALLOWED_MIME_PREFIX):
+        payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
+        duration_seconds = None
+        thumbnail = build_thumbnail(upload)
+        grid_thumbnail = build_grid_thumbnail(upload)
+    else:
         raise serializers.ValidationError(
             {'original': f'Expected an image, received {content_type or "unknown"}.'}
         )
-
-    payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
     checksum = _checksum(payload)
-    thumbnail = build_thumbnail(upload)
-    grid_thumbnail = build_grid_thumbnail(upload)
     stored_name = f'{Path(upload.name or "frame").stem or "frame"}{extension}'
 
     connection = _drive_connection_for(uploader)
@@ -383,6 +458,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
         height=height,
         mime_type=mime_type,
         file_size=len(payload),
+        duration_seconds=duration_seconds,
         checksum_sha256=checksum,
         upload_status=Image.UPLOAD_READY,
     )
