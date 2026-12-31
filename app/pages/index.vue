@@ -38,7 +38,7 @@
       <div class="hero__top">
         <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured cut</span>
         <span class="slug">{{ cutNo(featured.id) }}</span>
-        <span class="slug">{{ episodeNo(featured.episodeId) }}</span>
+        <span class="slug">{{ frameEpisodeLabel(featured) }}</span>
       </div>
       <div class="hero__content">
         <p class="hero__series">{{ animeName(featured.animeId) }}</p>
@@ -180,7 +180,7 @@ import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart, Refre
 import { api } from '~/services/api/client'
 import { queryKeys, useAnimeQuery, useCollectionsQuery, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot, Collection } from '~/services/api/types'
-import { cutNo, episodeNo } from '~/utils/catalog'
+import { cutNo, frameEpisodeLabel } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'

@@ -233,18 +233,30 @@ export const api: ApiClient = {
     form.append('original', item.file, item.file.name || 'frame')
 
     const metadata = item.metadata ?? {}
+    const kind = metadata.kind ?? 'screenshot'
+    form.append('kind', kind)
     if (metadata.animeId) form.append('animeId', String(metadata.animeId))
     else if (metadata.seriesName) form.append('seriesName', String(metadata.seriesName))
-    if (metadata.episodeId) form.append('episodeId', String(metadata.episodeId))
-    else if (metadata.episodeNumber != null) {
-      form.append('episodeNumber', String(metadata.episodeNumber))
+    // Artworks belong to the series, not an episode reel: never send episode
+    // fields for them even if the queue was switched from screenshot mode.
+    if (kind === 'screenshot') {
+      if (metadata.episodeId) form.append('episodeId', String(metadata.episodeId))
+      else if (metadata.episodeNumber != null) {
+        form.append('episodeNumber', String(metadata.episodeNumber))
+      }
     }
     if (metadata.mediaType) form.append('mediaType', String(metadata.mediaType))
     if (metadata.coverUrl) form.append('coverUrl', String(metadata.coverUrl))
-    if (metadata.season != null) form.append('season', String(metadata.season))
-    if (metadata.episodeTitle) form.append('episodeTitle', String(metadata.episodeTitle))
-    if (metadata.timecode) form.append('timecode', String(metadata.timecode))
-    for (const key of ['title', 'episodeTitle', 'sceneTitle', 'notes', 'description'] as const) {
+    if (kind === 'screenshot' && metadata.season != null) {
+      form.append('season', String(metadata.season))
+    }
+    if (kind === 'screenshot' && metadata.episodeTitle) {
+      form.append('episodeTitle', String(metadata.episodeTitle))
+    }
+    if (kind === 'screenshot' && metadata.timecode) {
+      form.append('timecode', String(metadata.timecode))
+    }
+    for (const key of ['title', 'sceneTitle', 'notes', 'description'] as const) {
       if (metadata[key]) form.append(key, String(metadata[key]))
     }
     appendList(form, 'characters', metadata.characters)

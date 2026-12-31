@@ -69,8 +69,11 @@ export interface Tag {
   name: string
 }
 
+export type ImageKind = 'screenshot' | 'artwork'
+
 export interface Screenshot {
   id: string
+  kind: ImageKind
   animeId: string
   episodeId?: string
   season?: number | null
@@ -121,6 +124,7 @@ export interface ScreenshotUpdate {
 export interface ScreenshotFilters {
   animeId?: string
   episodeId?: string
+  kind?: ImageKind
   favourite?: boolean
   tag?: string
   collectionId?: string
@@ -410,6 +414,7 @@ export interface ExportSummary {
 }
 
 export interface UploadMetadata {
+  kind?: ImageKind
   mediaType?: MediaType
   animeId?: string
   seriesName?: string

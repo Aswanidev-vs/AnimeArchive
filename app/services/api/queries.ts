@@ -7,6 +7,7 @@ function normalizeFilters(filters: ScreenshotFilters): Record<string, string | b
   const normalized: Record<string, string | boolean> = {}
   if (filters.animeId) normalized.animeId = filters.animeId
   if (filters.episodeId) normalized.episodeId = filters.episodeId
+  if (filters.kind) normalized.kind = filters.kind
   if (filters.favourite !== undefined) normalized.favourite = filters.favourite
   if (filters.tag) normalized.tag = filters.tag
   if (filters.collectionId) normalized.collectionId = filters.collectionId

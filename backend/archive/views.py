@@ -175,6 +175,10 @@ class ImageViewSet(viewsets.ModelViewSet):
         if episode_id:
             queryset = queryset.filter(episode_id=episode_id)
 
+        kind = params.get('kind')
+        if kind in {Image.KIND_SCREENSHOT, Image.KIND_ARTWORK}:
+            queryset = queryset.filter(kind=kind)
+
         favourite = _truthy(params.get('favourite'))
         if favourite is not None:
             queryset = queryset.filter(favourite=favourite)
@@ -286,6 +290,16 @@ class ImageViewSet(viewsets.ModelViewSet):
         explicit_anime = data.pop('anime', None)
         has_episode_key = 'episode' in data
         explicit_episode = data.pop('episode', None) if has_episode_key else None
+
+        if image.kind == Image.KIND_ARTWORK and (
+            (has_episode_key and explicit_episode is not None)
+            or season_in is not None
+            or episode_number_in is not None
+            or (isinstance(episode_title_in, str) and episode_title_in.strip() != '')
+        ):
+            raise ValidationError(
+                {'episodeNumber': 'Artworks belong to the series, not an episode.'}
+            )
 
         with transaction.atomic():
             target_anime = explicit_anime or image.anime

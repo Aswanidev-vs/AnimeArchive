@@ -303,8 +303,8 @@ class ImageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Image
         fields = [
-            'id', 'animeId', 'episodeId', 'season', 'episodeNumber', 'episodeTitle', 'title',
-            'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
+            'id', 'kind', 'animeId', 'episodeId', 'season', 'episodeNumber', 'episodeTitle',
+            'title', 'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
             'storage', 'thumbUrl', 'thumbGridUrl', 'originalUrl', 'favourite', 'uploadedBy',
             'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
             'height', 'mimeType', 'fileSize',
@@ -519,6 +519,9 @@ class ImageUploadSerializer(serializers.Serializer):
     """Write side of `POST /api/screenshots/` — multipart with a file."""
 
     original = serializers.FileField(required=False)
+    kind = serializers.ChoiceField(
+        choices=Image.KIND_CHOICES, required=False, default=Image.KIND_SCREENSHOT
+    )
     animeId = serializers.PrimaryKeyRelatedField(
         source='anime', queryset=Anime.objects.all(), required=False, allow_null=True
     )
@@ -567,6 +570,16 @@ class ImageUploadSerializer(serializers.Serializer):
         episode = attrs.get('episode')
         episode_number = attrs.pop('episodeNumber', None)
         episode_title = (attrs.pop('episodeTitle', '') or '').strip()
+        kind = attrs.get('kind', Image.KIND_SCREENSHOT)
+
+        if kind == Image.KIND_ARTWORK:
+            # Artworks belong to the series, not a reel: discard any episode
+            # fields so an Episode is never created or titled for them.
+            attrs.pop('episode', None)
+            attrs['episode'] = None
+            episode = None
+            episode_number = None
+            episode_title = ''
 
         with transaction.atomic():
             if anime is None:

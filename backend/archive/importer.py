@@ -325,6 +325,12 @@ def _import_images(
                     'this series; cleared.'
                 )
 
+        raw_kind = raw.get('kind')
+        kind = raw_kind if raw_kind in dict(Image.KIND_CHOICES) else Image.KIND_SCREENSHOT
+        if kind == Image.KIND_ARTWORK:
+            # Artworks are filed under the series, never under a reel.
+            episode = None
+
         title = _clean_str(raw.get('title'), 255)
         scene_title = _clean_str(raw.get('sceneTitle'), 255)
         notes = _clean_str(raw.get('notes'))
@@ -348,6 +354,7 @@ def _import_images(
             match = {
                 'anime': anime,
                 'episode': episode,
+                'kind': kind,
                 'title': title,
                 'scene_title': scene_title,
             }
@@ -359,6 +366,7 @@ def _import_images(
             image = Image(
                 anime=anime,
                 episode=episode,
+                kind=kind,
                 title=title,
                 scene_title=scene_title,
                 notes=notes,
@@ -383,6 +391,7 @@ def _import_images(
         else:
             changed = False
             simple_fields = {
+                'kind': kind,
                 'title': title,
                 'scene_title': scene_title,
                 'notes': notes,
