@@ -72,6 +72,7 @@ let player: {
 } | null = null
 let objectUrl = ''
 let loadSeq = 0
+let fsListener: (() => void) | null = null
 
 function disposePlayer() {
   playing.value = false
@@ -79,6 +80,10 @@ function disposePlayer() {
   if (player) {
     player.dispose()
     player = null
+  }
+  if (fsListener) {
+    document.removeEventListener('fullscreenchange', fsListener)
+    fsListener = null
   }
   if (objectUrl) {
     URL.revokeObjectURL(objectUrl)
@@ -155,6 +160,54 @@ async function load() {
       const current = player?.currentTime() || 0
       progress.value = duration > 0 ? Math.min(1, Math.max(0, current / duration)) : 0
     })
+
+    // Keep the vinyl sleeve visible in fullscreen: Video.js would otherwise
+    // request fullscreen on its own (video-only) container, leaving audio
+    // playback on a black screen. Route fullscreen through the host instead.
+    if (player && hostEl.value) {
+      const host = hostEl.value
+      const originalRequest = (player as any).requestFullscreen.bind(player)
+      const originalExit = (player as any).exitFullscreen.bind(player)
+      (player as any).requestFullscreen = () => {
+        if (typeof host.requestFullscreen !== 'function') return originalRequest()
+        const result = host.requestFullscreen()
+        const done = () => { try { (player as any)?.isFullscreen(true) } catch {} }
+        if (result && typeof (result as any)?.then === 'function') {
+          return (result as Promise<void>).then(done).catch(() => originalRequest())
+        }
+        done()
+        return Promise.resolve()
+      }
+      (player as any).exitFullscreen = () => {
+        if (document.fullscreenElement === host) {
+          const result = document.exitFullscreen()
+          const done = () => { try { (player as any)?.isFullscreen(false) } catch {} }
+          if (result && typeof (result as any)?.then === 'function') {
+            return (result as Promise<void>).then(done)
+          }
+          done()
+          return Promise.resolve()
+        }
+        return originalExit()
+      }
+      const onFullscreenChange = () => {
+        try { (player as any)?.isFullscreen(document.fullscreenElement === host) } catch {}
+      }
+      document.addEventListener('fullscreenchange', onFullscreenChange)
+      fsListener = onFullscreenChange
+
+      // FullscreenToggle's click handler may run before our override is
+      // observed in some builds; intercept at the DOM level too.
+      const fsBtn = host.querySelector('.vjs-fullscreen-control')
+      if (fsBtn) {
+        fsBtn.addEventListener('click', (ev) => {
+          ev.preventDefault()
+          ev.stopImmediatePropagation()
+          if (document.fullscreenElement === host) void document.exitFullscreen()
+          else void host.requestFullscreen()
+        }, true)
+      }
+    }
   } catch {
     if (seq !== loadSeq) return
     fetching.value = false
@@ -240,7 +293,7 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__vinyl-wrap {
   position: absolute;
-  inset: 0 0 3em 0;
+  inset: 0 0 5em 0;
   z-index: 2;
   overflow: hidden;
   border-radius: var(--radius-plate) var(--radius-plate) 0 0;
@@ -254,6 +307,8 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__host :deep(.vjs-control-bar) {
   background: rgba(8, 8, 14, 0.78);
+  z-index: 4;
+  pointer-events: auto;
 }
 .mediaviewer__host :deep(.vjs-play-progress),
 .mediaviewer__host :deep(.vjs-volume-level) {
@@ -268,6 +323,17 @@ onBeforeUnmount(() => {
 .mediaviewer__host :deep(.vjs-duration),
 .mediaviewer__host :deep(.vjs-time-separator) {
   color: var(--text);
+}
+.mediaviewer__host:fullscreen,
+.mediaviewer__host:-webkit-full-screen {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  margin: 0;
+}
+.mediaviewer__host:fullscreen .mediaviewer__vinyl-wrap,
+.mediaviewer__host:-webkit-full-screen .mediaviewer__vinyl-wrap {
+  inset: 0 0 5em 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {

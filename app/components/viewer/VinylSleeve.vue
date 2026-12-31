@@ -42,6 +42,7 @@
             />
             <span v-else-if="style !== 'holo'" class="vinyl-disc__label vinyl-disc__label--color" />
             <span class="vinyl-disc__hole" />
+            <span class="vinyl-disc__marker" aria-hidden="true" />
           </div>
         </div>
 
@@ -242,7 +243,7 @@ function frame(ts: number) {
 
   const reduce = calmMotion.value || prefersReducedMotion()
   const rate = props.playbackRate ?? 1
-  const targetVelocity = props.playing && !reduce ? 58 * rate : 0
+  const targetVelocity = props.playing && !reduce ? 150 * rate : 0
   const inertia = props.playing ? 3.2 : 1.9
   velocity += (targetVelocity - velocity) * Math.min(1, dt * inertia)
   if (Math.abs(targetVelocity - velocity) < 0.05 && targetVelocity === 0) {
@@ -512,6 +513,18 @@ ensureLoop()
 }
 
 /* 4 Vinyl Styles */
+.vinyl-disc__marker {
+  position: absolute;
+  top: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffb067;
+  box-shadow: 0 0 8px rgba(255, 176, 103, 0.7);
+  z-index: 2;
+}
 .vinyl-disc--classic {
   background: radial-gradient(circle at center, #181a22 0%, #0b0d12 72%);
 }
