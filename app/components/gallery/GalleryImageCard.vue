@@ -9,8 +9,8 @@
         @click="onCardClick"
       >
         <img
-          v-if="(item.thumbGridUrl || item.thumbUrl) && !imageFailed"
-          :src="item.thumbGridUrl || item.thumbUrl"
+          v-if="displayCover && !imageFailed"
+          :src="displayCover"
           :alt="item.title || 'Anime screenshot'"
           loading="lazy"
           decoding="async"
@@ -88,6 +88,7 @@ const formatDuration = (seconds: number) => {
   return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
+import { resolveAnimeCover } from '~/services/anilist'
 
 const props = withDefaults(
   defineProps<{
@@ -112,7 +113,36 @@ const onCardClick = () => {
   else emit('open', props.item.id)
 }
 
-const { seriesName } = useAnimeIndex()
+const { find: findAnime, seriesName } = useAnimeIndex()
+const fallbackCover = ref('')
+let coverReqId = 0
+
+const loadFallbackCover = async () => {
+  const current = ++coverReqId
+  if (props.item.thumbGridUrl || props.item.thumbUrl) {
+    fallbackCover.value = ''
+    return
+  }
+  const series = findAnime(props.item.animeId)
+  if (!series) {
+    fallbackCover.value = ''
+    return
+  }
+  if (series.coverUrl) {
+    fallbackCover.value = series.coverUrl
+    return
+  }
+  const url = await resolveAnimeCover(series.title, series.altTitle)
+  if (current === coverReqId) fallbackCover.value = url
+}
+
+watch(
+  () => [props.item.thumbGridUrl, props.item.thumbUrl, props.item.animeId, findAnime(props.item.animeId)?.coverUrl],
+  loadFallbackCover,
+  { immediate: true },
+)
+
+const displayCover = computed(() => props.item.thumbGridUrl || props.item.thumbUrl || fallbackCover.value)
 const imageFailed = ref(false)
 const retryCount = ref(0)
 const retryTimer = ref<ReturnType<typeof setTimeout> | null>(null)

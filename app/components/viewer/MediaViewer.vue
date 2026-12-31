@@ -25,7 +25,13 @@
     </div>
     <div v-else ref="hostEl" class="mediaviewer__host" :class="{ 'mediaviewer__host--audio': !isVideo }">
       <div v-if="!isVideo" class="mediaviewer__vinyl-wrap">
-        <VinylSleeve :item="props.item" :playing="playing" :progress="progress" @toggle-play="togglePlay" />
+        <VinylSleeve
+          :item="props.item"
+          :playing="playing"
+          :playback-rate="playbackRate"
+          :progress="progress"
+          @toggle-play="togglePlay"
+        />
       </div>
       <video class="video-js mediaviewer__player" playsinline />
     </div>
@@ -47,6 +53,7 @@ const pct = ref<number | null>(0)
 const hostEl = ref<HTMLDivElement | null>(null)
 const playing = ref(false)
 const progress = ref(0)
+const playbackRate = ref(1)
 const togglePlay = () => {
   if (!player) return
   if (player.paused()) void player.play()
@@ -140,6 +147,9 @@ async function load() {
     player?.on('play', () => (playing.value = true))
     player?.on('pause', () => (playing.value = false))
     player?.on('ended', () => (playing.value = false))
+    player?.on('ratechange', () => {
+      playbackRate.value = player?.playbackRate() || 1
+    })
     player?.on('timeupdate', () => {
       const duration = player?.duration() || 0
       const current = player?.currentTime() || 0
