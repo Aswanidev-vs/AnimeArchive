@@ -10,7 +10,6 @@ import logging
 
 logger = logging.getLogger(__name__)
 import json
-from io import StringIO
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -166,8 +165,17 @@ class AdminDriveSyncView(APIView):
         return Response(sync_row(record), status=status.HTTP_201_CREATED)
 
 
-from django.core.management import call_command
-from io import StringIO
+def _needs_backfill(image):
+    if not image.thumbnail or not image.has_local_thumbnail:
+        return True
+    try:
+        if not image.thumbnail.storage.exists(image.thumbnail.name):
+            return True
+        if not image.thumbnail_grid or not image.thumbnail_grid.storage.exists(image.thumbnail_grid.name):
+            return True
+    except Exception:  # noqa: BLE001
+        return True
+    return False
 
 
 class AdminBackfillThumbnailsView(APIView):

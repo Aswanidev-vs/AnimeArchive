@@ -3111,6 +3111,54 @@ class AdminConsoleTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_401_UNAUTHORIZED, res.content)
         self.assertEqual(res.json()['code'], 'GOOGLE_REAUTH_REQUIRED')
 
+    def test_backfill_thumbnails_streams_progress(self):
+        from unittest import mock
+
+        from gdrive.models import GoogleDriveConnection, Screenshot as DriveScreenshot
+        from gdrive.tests.fakes import make_png_bytes
+
+        image = Image.objects.create(
+            anime=self.edo, title='Legacy Drive cut', uploaded_by=self.owner,
+            width=64, height=48, mime_type='image/png', file_size=64,
+        )
+        drive_account = StorageAccount.objects.create(
+            owner=self.owner, provider=StorageAccount.GDRIVE,
+            account_label='owner@example.com',
+            connection_status=StorageAccount.CONNECTED,
+        )
+        ImageLocation.objects.create(
+            image=image, storage_account=drive_account,
+            object_key='drive-backfill-stream', location_type=ImageLocation.ORIGINAL,
+            size_bytes=64,
+        )
+        connection = GoogleDriveConnection.objects.create(
+            user=self.owner, google_account_id='g-backfill',
+            google_email='owner@example.com', is_connected=True,
+        )
+        DriveScreenshot.objects.create(
+            connection=connection, uploaded_by=self.owner,
+            google_file_id='drive-backfill-stream', filename='frame.png',
+            mime_type='image/png', file_size=64, status='available',
+        )
+
+        self._staff()
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([make_png_bytes()]),
+        ):
+            res = self.client.post('/api/admin/thumbnails/backfill/')
+            body = b''.join(res.streaming_content)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        lines = [
+            json.loads(line)
+            for line in body.decode().splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(lines[0]['total'], 1)
+        self.assertEqual(lines[-1]['status'], 'done')
+        self.assertEqual(lines[-1]['updated'], 1)
+        self.assertEqual(lines[-1]['failed'], 0)
+
 
 class ArchiveImportTests(ArchiveBase):
     """Settings > Data management: metadata-only archive import."""
