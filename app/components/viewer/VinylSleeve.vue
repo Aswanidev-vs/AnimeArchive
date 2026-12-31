@@ -170,7 +170,7 @@ const styles = [
 type VinylStyle = (typeof styles)[number]['value']
 
 const style = ref<VinylStyle>('classic')
-const calmMotion = ref(false)
+const calmMotion = ref(prefersReducedMotion())
 const angle = ref(0)
 const tonearmAngle = ref(-28)
 
@@ -241,7 +241,7 @@ function frame(ts: number) {
   const dt = Math.min(0.05, (ts - lastTs) / 1000)
   lastTs = ts
 
-  const reduce = calmMotion.value || prefersReducedMotion()
+  const reduce = calmMotion.value
   const rate = props.playbackRate ?? 1
   const targetVelocity = props.playing && !reduce ? 150 * rate : 0
   const inertia = props.playing ? 3.2 : 1.9
