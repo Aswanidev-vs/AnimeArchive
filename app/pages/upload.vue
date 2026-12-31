@@ -24,8 +24,42 @@
     >
       <input ref="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
-      <p class="dropzone__title">Drop images here or browse</p>
-      <p class="dropzone__hint">Images, video and audio up to {{ MAX_UPLOAD_SIZE_MB }} MB each</p>
+      <p class="dropzone__title">
+        {{ audioOnly ? 'Drop audio here or browse' : 'Drop images and video here or browse' }}
+      </p>
+      <p class="dropzone__hint">
+        {{ audioOnly ? 'Audio up to' : 'Images, video and audio up to' }} {{ MAX_UPLOAD_SIZE_MB }} MB each
+      </p>
+    </div>
+
+    <div class="up-segment" role="group" aria-label="Upload type">
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': !audioOnly }"
+        :aria-pressed="!audioOnly"
+        @click="selectSegment('clips')"
+      >
+        Episode clips
+      </button>
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': audioOnly }"
+        :aria-pressed="audioOnly"
+        @click="selectSegment('audio')"
+      >
+        Episode audio
+      </button>
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': uploadKind === 'artwork' }"
+        :aria-pressed="uploadKind === 'artwork'"
+        @click="setUploadKind('artwork')"
+      >
+        Artwork
+      </button>
     </div>
 
     <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
@@ -359,6 +393,7 @@ import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
+import { useRoute } from 'vue-router'
 import { transcodeMedia } from '~/services/media/transcode'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { ImageKind, MediaType, UploadItem } from '~/services/api/types'
@@ -401,11 +436,16 @@ const setUploadKind = (kind: ImageKind) => {
   if (kind === 'artwork') episodeTitleAutofill.reset()
 }
 // Episode clips (images + video) and Episode audio share the screenshot
-// kind backend-side; the segment only gates which files are accepted.
+// kind backend-side; the segment preselects the label/defaults, but file
+// acceptance is never gated on it — any supported file just works.
 const selectSegment = (segment: 'clips' | 'audio') => {
   audioOnly.value = segment === 'audio'
   setUploadKind('screenshot')
 }
+// Deep links from the Multimedia page preselect the matching segment
+// (/upload?segment=audio); anything else defaults to Episode clips.
+const route = useRoute()
+if (route.query.segment === 'audio') selectSegment('audio')
 const queryClient = useQueryClient()
 const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
@@ -679,10 +719,6 @@ const addFiles = (files: File[]) => {
     const isMedia = file.type.startsWith('video/') || isAudio
     if (!isImage && !isMedia) {
       rejected.push(`${file.name}: not an image, video or audio`)
-    } else if (isAudio && !audioOnly.value) {
-      rejected.push(`${file.name}: switch to Episode audio for audio files`)
-    } else if (!isAudio && audioOnly.value) {
-      rejected.push(`${file.name}: switch to Episode clips for images and video`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
     } else {
@@ -1019,6 +1055,42 @@ const startUpload = async () => {
   line-height: 26px;
   font-weight: 600;
   color: var(--text);
+}
+
+.up-segment {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+}
+.up-segment__btn {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+.up-segment__btn:hover {
+  color: var(--text-2);
+}
+.up-segment__btn.is-active {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+@media (hover: none) {
+  .up-segment__btn {
+    min-height: 44px;
+  }
 }
 .dropzone__hint {
   font-size: 11px;
