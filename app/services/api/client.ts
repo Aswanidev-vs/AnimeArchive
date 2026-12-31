@@ -39,6 +39,7 @@ import type {
   ScreenshotPage,
   ScreenshotUpdate,
   SearchResult,
+  SessionRevokeResult,
   StorageInfo,
   SystemStatus,
   UploadItem,
@@ -79,6 +80,8 @@ export interface ApiClient {
   uploadProfileAvatar(file: File): Promise<MemberProfile>
   removeProfileAvatar(): Promise<MemberProfile>
   listAppSessions(): Promise<UserSession[]>
+  revokeOtherSessions(): Promise<SessionRevokeResult>
+  revokeAppSession(id: string): Promise<SessionRevokeResult>
   appChangePassword(currentPassword: string, newPassword: string, confirmPassword: string): Promise<void>
   listApiTokens(): Promise<ApiToken[]>
   createApiToken(name: string): Promise<ApiTokenCreated>
@@ -421,6 +424,17 @@ export const api: ApiClient = {
 
   async listAppSessions() {
     return await request<UserSession[]>('/auth/app-sessions/')
+  },
+
+  async revokeOtherSessions() {
+    return await request<SessionRevokeResult>('/auth/app-sessions/', { method: 'DELETE' })
+  },
+
+  async revokeAppSession(id) {
+    return await request<SessionRevokeResult>(
+      `/auth/app-sessions/${encodeURIComponent(id)}/`,
+      { method: 'DELETE' },
+    )
   },
 
   async appChangePassword(currentPassword, newPassword, confirmPassword) {

@@ -447,3 +447,33 @@ the decisions themselves predate it.
 - **Consequence:** `package-lock.json` is removed and gitignored; Docker copies
   `package.json`, `bun.lock` and `patches/` before `bun install` so the
   `patchedDependencies` patch applies; the Django API stays Python + `uv`.
+
+## 2026-12-31 — Active sessions verify auth and can be revoked (issue #136)
+
+- **Decision:** `list_active_sessions` (`api_access/sessions.py`) checks every
+  row against Django's own auth criteria (`_auth_user_backend` in
+  `AUTHENTICATION_BACKENDS`, `_auth_user_hash` matching
+  `user.get_session_auth_hash()`) and deletes rows that can no longer
+  authenticate; expired rows are pruned on sign-in and on every list.
+  `DELETE /api/auth/app-sessions/` signs out all other sessions of the caller,
+  and `DELETE /api/auth/app-sessions/<opaque-id>/` signs out one (the caller's
+  own id answers 400 `CURRENT_SESSION`, unknown or foreign ids 404; the real
+  session key never leaves the server). `AppChangePasswordView` revokes the
+  caller's other sessions right after `update_session_auth_hash`, so a password
+  change stops other devices from showing up as active. Settings' Active
+  sessions card gained a per-row Sign out and a "Sign out other sessions"
+  action.
+- **Alternatives:** keep listing raw `django_session` rows and leave cleanup to
+  `clearsessions`; or only hide stale rows instead of deleting them.
+- **Why:** every sign-in from a browser that had dropped its cookie
+  (Safari/iOS ITP, private windows, switching `localhost`/`127.0.0.1`) left a
+  valid orphan row listed for up to 14 days; a password change only refreshed
+  the caller's session hash, so other rows stayed listed while unable to
+  authenticate; and there was no way to end another session from the UI.
+- **Consequence:** the Wasmer cross-site cookie constraint stays as-is
+  (`SESSION_COOKIE_SAMESITE=None` + `SESSION_COOKIE_SECURE=true` in
+  `backend/app.yaml`, documented in the README) — Safari/iOS users may still
+  sign in again after cookie loss, but orphan rows are revocable and expire on
+  schedule. Pre-tracking rows without device metadata keep the existing
+  hide-until-backfill behaviour (they remain valid credentials until used);
+  revoke-others deletes them too.

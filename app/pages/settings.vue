@@ -283,11 +283,48 @@
                   </span>
                 </div>
               </div>
+              <button
+                v-if="!session.current"
+                type="button"
+                class="btn btn--sm btn--ghost btn--danger session-row__signout"
+                :disabled="revokingSessionId === session.id || revokingOthers"
+                :aria-label="sessionSignOutLabel(session)"
+                @click="revokeSession(session)"
+              >
+                <LogOut :size="14" aria-hidden="true" />
+                {{ revokingSessionId === session.id ? 'Signing out…' : 'Sign out' }}
+              </button>
             </li>
           </ul>
 
+          <p
+            v-if="sessionActionNotice"
+            ref="sessionNoticeEl"
+            class="card__note session-list__notice"
+            role="status"
+            tabindex="-1"
+          >
+            {{ sessionActionNotice }}
+          </p>
+          <p v-if="sessionActionError" class="form-error" role="alert">{{ sessionActionError }}</p>
+
+          <div v-if="otherSessions.length" class="session-list__actions">
+            <button
+              type="button"
+              class="btn btn--sm btn--ghost btn--danger"
+              :disabled="revokingOthers || Boolean(revokingSessionId)"
+              :aria-busy="revokingOthers"
+              :aria-label="`Sign out ${otherSessions.length} other ${otherSessions.length === 1 ? 'session' : 'sessions'}`"
+              @click="revokeOtherSessions"
+            >
+              <LogOut :size="14" aria-hidden="true" />
+              {{ revokingOthers ? 'Signing out…' : 'Sign out other sessions' }}
+            </button>
+          </div>
+
           <p class="card__note">
             Each browser you sign in with appears here until you sign out or its session expires.
+            Sessions that can no longer authenticate are removed automatically.
             Use Sign out in the Account card to end this session.
           </p>
         </template>
@@ -633,7 +670,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, Moon, Palette, RefreshCw, Smartphone, Sun, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
@@ -643,6 +680,7 @@ import type {
   ApiTokenCreated,
   ImportResult,
   MemberProfile,
+  SessionRevokeResult,
   UserSession,
 } from '~/services/api/types'
 import {
@@ -779,6 +817,70 @@ const formatSessionTime = (iso: string) => {
         hour: '2-digit',
         minute: '2-digit',
       })
+}
+
+const otherSessions = computed(() => sessions.value.filter((session) => !session.current))
+const revokingSessionId = ref<string | null>(null)
+const revokingOthers = ref(false)
+const sessionActionNotice = ref('')
+const sessionActionError = ref('')
+const sessionNoticeEl = ref<HTMLElement | null>(null)
+const sessionSignOutLabel = (session: UserSession) => {
+  const label = `Sign out ${sessionDeviceLabel(session.device)} session`
+  // Two phones look identical to a screen reader without the activity time.
+  const seen = session.lastSeenAt
+    ? `last active ${formatSessionTime(session.lastSeenAt)}`
+    : session.startedAt
+      ? `started ${formatSessionTime(session.startedAt)}`
+      : ''
+  return seen ? `${label}, ${seen}` : label
+}
+const applySessionResult = (result: SessionRevokeResult) => {
+  queryClient.setQueryData(queryKeys.appSessions, result.sessions)
+}
+// The revoked row's button unmounts with the list update, so land focus on the
+// status notice instead of dropping the keyboard user on the document body.
+const announceSessionAction = async (message: string) => {
+  sessionActionNotice.value = message
+  await nextTick()
+  sessionNoticeEl.value?.focus()
+}
+const revokeOtherSessions = async () => {
+  if (revokingOthers.value || revokingSessionId.value) return
+  sessionActionError.value = ''
+  sessionActionNotice.value = ''
+  revokingOthers.value = true
+  try {
+    const result = await api.revokeOtherSessions()
+    applySessionResult(result)
+    const count = result.revoked
+    await announceSessionAction(
+      count
+        ? `Signed out ${count} other ${count === 1 ? 'session' : 'sessions'}.`
+        : 'No other sessions to sign out.',
+    )
+  } catch (error) {
+    sessionActionError.value = errorMessage(error, 'Could not sign out the other sessions.')
+  } finally {
+    revokingOthers.value = false
+  }
+}
+const revokeSession = async (session: UserSession) => {
+  if (session.current || revokingSessionId.value || revokingOthers.value) return
+  sessionActionError.value = ''
+  sessionActionNotice.value = ''
+  revokingSessionId.value = session.id
+  try {
+    const result = await api.revokeAppSession(session.id)
+    applySessionResult(result)
+    await announceSessionAction(`${sessionDeviceLabel(session.device)} session signed out.`)
+  } catch (error) {
+    sessionActionError.value = errorMessage(error, 'Could not sign out that session.')
+    // A 404 means the row was already gone: refresh so the stale entry leaves.
+    void refetchSessions()
+  } finally {
+    revokingSessionId.value = null
+  }
 }
 
 const currentPassword = ref('')
@@ -1918,6 +2020,15 @@ const disconnectGoogle = async () => {
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+.session-row__signout {
+  flex-shrink: 0;
+  align-self: center;
+}
+.session-list__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 @media (max-width: 599px) {
   .api-endpoint-row {

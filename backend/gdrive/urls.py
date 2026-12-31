@@ -6,6 +6,7 @@ from gdrive.views import (
     AppChangePasswordView,
     AppLoginView,
     AppLogoutView,
+    AppSessionRevokeView,
     AppSessionView,
     AppSessionsView,
     DriveFileDetailView,
@@ -26,6 +27,11 @@ urlpatterns = [
     path('auth/app-login/', AppLoginView.as_view(), name='app-login'),
     path('auth/app-session/', AppSessionView.as_view(), name='app-session'),
     path('auth/app-sessions/', AppSessionsView.as_view(), name='app-sessions'),
+    path(
+        'auth/app-sessions/<str:session_id>/',
+        AppSessionRevokeView.as_view(),
+        name='app-session-revoke',
+    ),
     path('auth/app-logout/', AppLogoutView.as_view(), name='app-logout'),
     path(
         'auth/app-change-password/',
