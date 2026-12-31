@@ -147,7 +147,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Disc3, Music, Pause } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
@@ -290,10 +290,6 @@ onBeforeUnmount(() => {
     raf = 0
   }
 })
-
-if (import.meta.client) {
-  ensureLoop()
-}
 
 ensureLoop()
 </script>
