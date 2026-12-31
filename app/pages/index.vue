@@ -8,7 +8,7 @@
       <template #actions>
         <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary">
           <Upload :size="16" />
-          Upload screenshots
+          Upload
         </NuxtLink>
         <NuxtLink v-else to="/settings" class="btn btn--primary">
           Sign in to curate

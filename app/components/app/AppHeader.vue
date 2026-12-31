@@ -1,5 +1,6 @@
 <template>
   <header class="appheader">
+    <div class="appheader__left">
     <NuxtLink to="/" class="brand" aria-label="AnimeArchive home">
       <span class="brand__mark">
         <img src="/logo.png" alt="" />
@@ -12,6 +13,7 @@
       <span class="search-trigger__label">Search cuts, series, episodes…</span>
       <kbd class="kbd">Ctrl K</kbd>
     </button>
+    </div>
 
     <nav class="topnav" aria-label="Primary">
       <NuxtLink to="/gallery" class="topnav__link" active-class="topnav__link--active">
@@ -108,6 +110,13 @@ const openSearch = () => {
   }
 }
 
+.appheader__left {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex: 1;
+  min-width: 0;
+}
 .brand {
   display: flex;
   align-items: center;
@@ -183,7 +192,6 @@ const openSearch = () => {
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-inline: auto;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
@@ -216,10 +224,9 @@ const openSearch = () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* No margin-left:auto here: the topnav's margin-inline:auto already splits
-     the free space, and a third auto margin would push it right of center. */
-  /* The search field absorbs every squeeze; the controls never compress. */
-  flex-shrink: 0;
+  /* Equal flex sides around the topnav keep it centered in the header. */
+  flex: 1;
+  justify-content: flex-end;
 }
 .avatars {
   display: flex;

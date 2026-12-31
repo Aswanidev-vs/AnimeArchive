@@ -2070,6 +2070,59 @@ class MediaUploadTests(ArchiveBase):
         self.assertTrue(image.thumbnail)
         self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
 
+    def test_audio_upload_uses_series_cover_when_no_poster(self):
+        from unittest import mock
+
+        from archive.ingest import _placeholder_thumbnail
+        from gdrive.tests.fakes import make_png_bytes
+
+        self.edo.cover_url = 'https://cdn.example/cover.png'
+        self.edo.save(update_fields=['cover_url'])
+        cover_response = mock.MagicMock()
+        cover_response.__enter__.return_value.read.return_value = make_png_bytes()
+        cover_response.__enter__.return_value.headers.get.return_value = 'image/png'
+        opener = mock.MagicMock()
+        opener.open.return_value = cover_response
+        public_dns = [(2, 1, 6, '', ('93.184.216.34', 443))]
+        with (
+            mock.patch('urllib.request.build_opener', return_value=opener) as build,
+            mock.patch('socket.getaddrinfo', return_value=public_dns),
+        ):
+            res = self._post_media(
+                title='Cover Track',
+                original=SimpleUploadedFile(
+                    'track.ogg', b'fake-ogg-bytes', content_type='audio/ogg'
+                ),
+                durationSeconds='30',
+            )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        build.assert_called_once()
+        opener.open.assert_called_once()
+        image = Image.objects.get(pk=res.json()['id'])
+        with image.thumbnail.storage.open(image.thumbnail.name, 'rb') as handle:
+            stored = handle.read()
+        self.assertNotEqual(stored, _placeholder_thumbnail().read())
+
+    def test_series_cover_rejects_private_hosts(self):
+        import socket
+        from unittest import mock
+
+        from archive.ingest import _series_cover_bytes, _validate_cover_url
+
+        self.edo.cover_url = 'http://127.0.0.1/secret.png'
+        self.edo.save(update_fields=['cover_url'])
+        self.assertIsNone(_series_cover_bytes(self.edo))
+        with self.assertRaises(ValueError):
+            _validate_cover_url('http://169.254.169.254/latest/meta-data/')
+        with self.assertRaises(ValueError):
+            _validate_cover_url('https://example.com:8443/x.png')
+        with mock.patch(
+            'socket.getaddrinfo',
+            return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.5', 443))],
+        ):
+            with self.assertRaises(ValueError):
+                _validate_cover_url('https://internal.example/x.png')
+
     def test_media_upload_rejects_overlong_and_unsupported(self):
         overlong = self._post_media(
             original=SimpleUploadedFile(

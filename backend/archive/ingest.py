@@ -6,6 +6,10 @@ The bytes land on the configured storage; the database records the location as a
 
 import hashlib
 import io
+import ipaddress
+import socket
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from django.contrib.auth.models import User
@@ -166,7 +170,68 @@ def _placeholder_thumbnail() -> ContentFile:
     return ContentFile(buffer.getvalue())
 
 
-def _prepare_media(upload, content_type, *, poster, duration_seconds, width, height):
+_COVER_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _validate_cover_url(url: str) -> None:
+    """Reject cover URLs that are not public http(s) image endpoints.
+
+    ``cover_url`` is user-supplied (upload form), so fetching it blindly
+    would be an SSRF hole: only globally routable addresses on standard
+    ports pass, and redirect hops are re-validated the same way.
+    """
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in {'http', 'https'} or not parsed.hostname:
+        raise ValueError('unsupported cover URL')
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError('unsupported cover port') from exc
+    if port not in (None, 80, 443):
+        raise ValueError('unsupported cover port')
+    hostname = parsed.hostname
+    if hostname.lower() == 'localhost':
+        raise ValueError('non-public cover host')
+    resolved_port = port or (443 if parsed.scheme == 'https' else 80)
+    try:
+        infos = socket.getaddrinfo(hostname, resolved_port, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError) as exc:
+        raise ValueError('unresolvable cover host') from exc
+    for info in infos:
+        if not ipaddress.ip_address(info[4][0]).is_global:
+            raise ValueError('non-public cover host')
+
+
+class _CoverRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_cover_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _series_cover_bytes(anime) -> bytes | None:
+    """Fetch the series cover image bytes, or None when unavailable.
+
+    Used as the artwork for audio uploads without a client poster: the
+    cover is the natural artwork for a track from that series. Any fetch
+    or decode failure falls back to the placeholder thumbnail.
+    """
+    url = (getattr(anime, 'cover_url', '') or '').strip()
+    if not url.startswith(('http://', 'https://')):
+        return None
+    try:
+        _validate_cover_url(url)
+        opener = urllib.request.build_opener(_CoverRedirectHandler())
+        with opener.open(url, timeout=5) as response:
+            content_type = (response.headers.get('Content-Type') or '').lower()
+            if content_type and not content_type.startswith('image/'):
+                return None
+            payload = response.read(_COVER_MAX_BYTES + 1)
+    except Exception:  # noqa: BLE001 - cover is best-effort artwork
+        return None
+    return payload if len(payload) <= _COVER_MAX_BYTES else None
+
+
+def _prepare_media(upload, content_type, *, poster, duration_seconds, width, height, anime=None):
     """Validate a browser-transcoded video/audio upload and derive thumbs.
 
     Returns ``(payload, mime_type, extension, width, height, thumbnail,
@@ -197,6 +262,13 @@ def _prepare_media(upload, content_type, *, poster, duration_seconds, width, hei
     if poster is not None:
         thumbnail = build_thumbnail(poster)
         grid_thumbnail = build_grid_thumbnail(poster)
+    elif kind == 'audio' and (cover := _series_cover_bytes(anime)) is not None:
+        try:
+            thumbnail = build_thumbnail(io.BytesIO(cover))
+            grid_thumbnail = build_grid_thumbnail(io.BytesIO(cover))
+        except Exception:  # noqa: BLE001 - undecodable cover: placeholder below
+            thumbnail = _placeholder_thumbnail()
+            grid_thumbnail = _placeholder_thumbnail()
     else:
         thumbnail = _placeholder_thumbnail()
         grid_thumbnail = _placeholder_thumbnail()
@@ -440,6 +512,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             duration_seconds=duration_seconds,
             width=client_width,
             height=client_height,
+            anime=validated_data.get('anime'),
         )
         # Media cuts are screenshots, never artworks, whatever the client sent.
         validated_data['kind'] = Image.KIND_SCREENSHOT
