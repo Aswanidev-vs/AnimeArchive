@@ -181,12 +181,17 @@ def _prepare_media(upload, content_type, *, poster, duration_seconds, width, hei
         raise serializers.ValidationError(
             {'original': f'This media type is not supported: {content_type}.'}
         )
-    if duration_seconds is not None:
-        cap = MEDIA_MAX_DURATION_SECONDS[kind]
-        if duration_seconds > cap:
-            raise serializers.ValidationError(
-                {'original': f'This {kind} clip is longer than {cap // 60} minutes.'}
-            )
+    # Duration is required for media: the cap below is meaningless if a
+    # hand-rolled request can simply omit it.
+    if duration_seconds is None or duration_seconds <= 0:
+        raise serializers.ValidationError(
+            {'original': 'durationSeconds is required for media uploads.'}
+        )
+    cap = MEDIA_MAX_DURATION_SECONDS[kind]
+    if duration_seconds > cap:
+        raise serializers.ValidationError(
+            {'original': f'This {kind} clip is longer than {cap // 60} minutes.'}
+        )
     upload.seek(0)
     payload = upload.read()
     if poster is not None:

@@ -55,7 +55,8 @@
       @toggle-favourite="handleFav"
     >
       <template #empty-action>
-        <NuxtLink to="/gallery" class="btn btn--primary btn--sm">Browse screenshots</NuxtLink>
+        <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">Upload media</NuxtLink>
+        <NuxtLink v-else to="/gallery" class="btn btn--primary btn--sm">Browse screenshots</NuxtLink>
       </template>
     </GalleryGrid>
     <ImageViewer
@@ -103,8 +104,8 @@ const description = computed(() => {
 const emptyTitle = computed(() => (tab.value === 'video' ? 'No videos yet' : 'No audio yet'))
 const emptyDescription = computed(() =>
   tab.value === 'video'
-    ? 'Scene clips will live here once media upload arrives. Screenshots live in the gallery today.'
-    : 'Audio clips and tracks will live here once media upload arrives. Screenshots live in the gallery today.',
+    ? 'Upload a clip and it will show up here with its poster frame.'
+    : 'Upload a track and it will show up here.',
 )
 const viewerOpen = ref(false)
 const viewerStart = ref('')

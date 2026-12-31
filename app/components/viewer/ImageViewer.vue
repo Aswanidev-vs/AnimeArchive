@@ -954,6 +954,9 @@ const onKey = (e: KeyboardEvent) => {
   // Typing in the collection filter must not drive the booth (f, +, arrows).
   const t = e.target as HTMLElement | null
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+  // Media controls own their keys (seek/volume/fullscreen): arrows, f and
+  // +/- pressed inside the player must not also drive booth navigation.
+  if (t?.closest?.('.mediaviewer')) return
   if (e.key === 'ArrowLeft') prev()
   if (e.key === 'ArrowRight') next()
   if (e.key === 'f' || e.key === 'F') toggleFav()

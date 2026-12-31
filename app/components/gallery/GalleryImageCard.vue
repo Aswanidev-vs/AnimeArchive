@@ -259,9 +259,10 @@ const frameStyle = computed(() => {
   bottom: 8px;
   z-index: 2;
   padding: 2px 7px;
+  border: 1px solid var(--gate-line);
   border-radius: var(--r-pill);
-  background: rgba(8, 8, 14, 0.72);
-  color: #fff;
+  background: var(--gate-bg);
+  color: var(--gate-text);
   font-family: var(--font-mono);
   font-size: 10px;
   font-variant-numeric: tabular-nums;

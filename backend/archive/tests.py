@@ -1980,6 +1980,24 @@ class MediaUploadTests(ArchiveBase):
         self.assertEqual(
             unsupported.status_code, status.HTTP_400_BAD_REQUEST, unsupported.content
         )
+        missing_duration = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            )
+        )
+        self.assertEqual(
+            missing_duration.status_code, status.HTTP_400_BAD_REQUEST, missing_duration.content
+        )
+        negative_width = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            durationSeconds='5',
+            width='-5',
+        )
+        self.assertEqual(
+            negative_width.status_code, status.HTTP_400_BAD_REQUEST, negative_width.content
+        )
 
 
 class DriveBackedUploadTests(ArchiveBase):

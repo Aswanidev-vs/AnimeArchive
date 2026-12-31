@@ -118,16 +118,26 @@ async function transcodeVideo(
   const webmVideo = await getFirstEncodableVideoCodec(['av1', 'vp9'], { width, height })
   if (webmVideo) {
     const audioCodec = hasAudio ? await getFirstEncodableAudioCodec(['opus']) : null
-    const file = await runConversion(input, source, webmVideo, audioCodec, '.webm', 'video/webm', onProgress)
-    return { file, poster, durationSeconds, width, height }
+    // Never silently drop the soundtrack: if this rung cannot encode the
+    // audio, fall through to the MP4/AAC rung instead of discarding it.
+    if (!hasAudio || audioCodec) {
+      const file = await runConversion(input, source, webmVideo, audioCodec, '.webm', 'video/webm', onProgress)
+      return { file, poster, durationSeconds, width, height }
+    }
   }
   const mp4Video = await getFirstEncodableVideoCodec(['avc'], { width, height })
   if (mp4Video) {
     const audioCodec = hasAudio ? await getFirstEncodableAudioCodec(['aac']) : null
-    const file = await runConversion(input, source, mp4Video, audioCodec, '.mp4', 'video/mp4', onProgress)
-    return { file, poster, durationSeconds, width, height }
+    if (!hasAudio || audioCodec) {
+      const file = await runConversion(input, source, mp4Video, audioCodec, '.mp4', 'video/mp4', onProgress)
+      return { file, poster, durationSeconds, width, height }
+    }
   }
-  throw new Error('This browser cannot encode video. Try a recent Chrome or Edge on desktop.')
+  throw new Error(
+    hasAudio
+      ? 'This browser cannot encode this video with its soundtrack. Try a recent Chrome or Edge on desktop.'
+      : 'This browser cannot encode video. Try a recent Chrome or Edge on desktop.',
+  )
 }
 
 async function transcodeAudio(

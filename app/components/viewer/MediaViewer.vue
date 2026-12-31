@@ -15,7 +15,7 @@
           :style="pct !== null ? { width: `${pct}%` } : undefined"
         />
       </div>
-      <p class="mediaviewer__fetch-label" role="status">
+      <p class="mediaviewer__fetch-label">
         {{ pct !== null ? `Fetching from Drive… ${pct}%` : 'Fetching from Drive…' }}
       </p>
     </div>
@@ -31,8 +31,6 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import videojs from 'video.js'
-import 'video.js/dist/video-js.css'
 import type { Screenshot } from '~/services/api/types'
 
 const props = defineProps<{ item: Screenshot }>()
@@ -44,8 +42,7 @@ const failed = ref(false)
 const pct = ref<number | null>(0)
 const hostEl = ref<HTMLDivElement | null>(null)
 
-type Player = ReturnType<typeof videojs>
-let player: Player | null = null
+let player: { dispose: () => void } | null = null
 let objectUrl = ''
 let loadSeq = 0
 
@@ -63,6 +60,11 @@ function disposePlayer() {
 async function load() {
   const seq = ++loadSeq
   disposePlayer()
+  if (!props.item.originalUrl) {
+    fetching.value = false
+    failed.value = true
+    return
+  }
   fetching.value = true
   failed.value = false
   const total = props.item.fileSize || null
@@ -90,6 +92,12 @@ async function load() {
     const blob = new Blob(chunks, { type: props.item.mimeType || 'application/octet-stream' })
     objectUrl = URL.createObjectURL(blob)
     fetching.value = false
+    // Load Video.js (and its stylesheet) only when media actually plays, so
+    // image-only visits never download the player bundle.
+    const [{ default: videojs }] = await Promise.all([
+      import('video.js'),
+      import('video.js/dist/video-js.css'),
+    ])
     await nextTick()
     if (seq !== loadSeq) return
     const el = hostEl.value?.querySelector('video')
@@ -162,7 +170,7 @@ onBeforeUnmount(() => {
   margin: 0;
   text-align: center;
   font-size: 12px;
-  color: var(--text-2);
+  color: var(--booth-muted);
   font-variant-numeric: tabular-nums;
 }
 .mediaviewer__failed {
@@ -170,7 +178,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  color: var(--text-2);
+  color: var(--booth-muted);
   font-size: 13px;
 }
 .mediaviewer__host {
@@ -203,7 +211,9 @@ onBeforeUnmount(() => {
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {
     transition: none;
-    animation: none;
+  }
+  .mediaviewer__track.is-indeterminate .mediaviewer__fill {
+    animation: none !important;
   }
 }
 @media (max-width: 640px) {

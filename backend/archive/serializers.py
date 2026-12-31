@@ -554,10 +554,10 @@ class ImageUploadSerializer(serializers.Serializer):
     # the poster is a client-extracted still frame used for thumbnails.
     poster = serializers.ImageField(required=False, write_only=True)
     durationSeconds = serializers.FloatField(
-        source='duration_seconds', required=False, allow_null=True, write_only=True
+        source='duration_seconds', required=False, allow_null=True, write_only=True, min_value=0
     )
-    width = serializers.IntegerField(required=False, allow_null=True, write_only=True)
-    height = serializers.IntegerField(required=False, allow_null=True, write_only=True)
+    width = serializers.IntegerField(required=False, allow_null=True, write_only=True, min_value=0)
+    height = serializers.IntegerField(required=False, allow_null=True, write_only=True, min_value=0)
 
     def validate_original(self, value):
         max_upload_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024
