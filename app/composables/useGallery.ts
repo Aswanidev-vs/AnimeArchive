@@ -1,10 +1,12 @@
 import { computed, ref } from 'vue'
-import { useQuery, useQueryClient } from '@tanstack/vue-query'
+import { keepPreviousData, useInfiniteQuery, useQueryClient } from '@tanstack/vue-query'
 import { api } from '~/services/api/client'
 import { queryKeys } from '~/services/api/queries'
 import type { Screenshot, ScreenshotFilters } from '~/services/api/types'
 
 export type ViewMode = 'masonry' | 'grid' | 'compact'
+
+const GALLERY_PAGE_SIZE = 60
 
 export function useGallery() {
   const queryClient = useQueryClient()
@@ -12,11 +14,30 @@ export function useGallery() {
   const selected = ref<Set<string>>(new Set())
   const filters = ref<ScreenshotFilters>({})
 
-  const query = useQuery({
+  // Infinite scroll over the opt-in paginated endpoint. The first page is 60
+  // cuts regardless of archive size; further pages load on demand. Other
+  // surfaces keep using the plain-array `useScreenshotsQuery`.
+  const query = useInfiniteQuery({
     queryKey: computed(() => queryKeys.screenshotsList(filters.value)),
-    queryFn: () => api.listScreenshots(filters.value),
+    queryFn: ({ pageParam }) =>
+      api.listScreenshotsPage(filters.value, pageParam, GALLERY_PAGE_SIZE),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.page + 1 : undefined),
+    // Keep the current cuts visible while a new filter's first page loads
+    // instead of flashing the empty/pending state.
+    placeholderData: keepPreviousData,
   })
-  const items = computed<Screenshot[]>(() => query.data.value ?? [])
+  const items = computed<Screenshot[]>(
+    () => query.data.value?.pages.flatMap((page) => page.items) ?? [],
+  )
+  const total = computed(() => query.data.value?.pages[0]?.total ?? 0)
+  const hasNextPage = computed(() => query.hasNextPage.value)
+  const isFetchingNextPage = computed(() => query.isFetchingNextPage.value)
+  const loadMore = () => {
+    if (query.hasNextPage.value && !query.isFetchingNextPage.value) {
+      void query.fetchNextPage()
+    }
+  }
   const loading = computed(() => query.isPending.value)
   const isError = computed(() => query.isError.value)
   const refetch = () => query.refetch()
@@ -37,6 +58,10 @@ export function useGallery() {
 
   return {
     items,
+    total,
+    hasNextPage,
+    isFetchingNextPage,
+    loadMore,
     loading,
     isError,
     refetch,

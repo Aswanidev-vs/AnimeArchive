@@ -126,6 +126,15 @@ export interface ScreenshotFilters {
   collectionId?: string
 }
 
+/** Opt-in paginated screenshot list (`?page=`); absent param keeps the plain array. */
+export interface ScreenshotPage {
+  items: Screenshot[]
+  total: number
+  page: number
+  pageSize: number
+  hasMore: boolean
+}
+
 export type CollectionVisibility = 'private' | 'shared'
 
 export interface Collection {

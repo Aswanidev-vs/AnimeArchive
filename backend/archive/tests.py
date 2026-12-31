@@ -192,6 +192,53 @@ class ScreenshotListTests(ArchiveBase):
         frames = self.get_list('/api/screenshots/')
         self.assertEqual(len(frames), 4)
 
+    def test_paginated_list_envelope_pages_disjoint_and_complete(self):
+        all_ids = [f['id'] for f in self.get_list('/api/screenshots/')]
+        res1 = self.client.get('/api/screenshots/?page=1&page_size=2')
+        self.assertEqual(res1.status_code, status.HTTP_200_OK, res1.content)
+        page1 = res1.json()
+        self.assertEqual(set(page1), {'items', 'total', 'page', 'pageSize', 'hasMore'})
+        self.assertEqual(page1['total'], 4)
+        self.assertEqual(page1['page'], 1)
+        self.assertEqual(page1['pageSize'], 2)
+        self.assertTrue(page1['hasMore'])
+        page2 = self.client.get('/api/screenshots/?page=2&page_size=2').json()
+        self.assertFalse(page2['hasMore'])
+        ids1 = [f['id'] for f in page1['items']]
+        ids2 = [f['id'] for f in page2['items']]
+        self.assertTrue(set(ids1).isdisjoint(ids2))
+        self.assertEqual(ids1 + ids2, all_ids)
+
+    def test_paginated_list_clamps_params_and_handles_past_end(self):
+        clamped = self.client.get('/api/screenshots/?page=1&page_size=500').json()
+        self.assertEqual(clamped['pageSize'], 100)
+        invalid = self.client.get('/api/screenshots/?page=x&page_size=y').json()
+        self.assertEqual((invalid['page'], invalid['pageSize']), (1, 60))
+        past_end = self.client.get('/api/screenshots/?page=99').json()
+        self.assertEqual(past_end['items'], [])
+        self.assertFalse(past_end['hasMore'])
+        self.assertEqual(past_end['total'], 4)
+
+    def test_paginated_list_composes_with_filters_and_page_beats_limit(self):
+        fav_ids = [f['id'] for f in self.get_list('/api/screenshots/?favourite=true')]
+        self.assertEqual(len(fav_ids), 2)
+        page1 = self.client.get(
+            '/api/screenshots/?favourite=true&page=1&page_size=1'
+        ).json()
+        self.assertEqual(page1['total'], 2)
+        self.assertTrue(page1['hasMore'])
+        page2 = self.client.get(
+            '/api/screenshots/?favourite=true&page=2&page_size=1'
+        ).json()
+        self.assertEqual(
+            [page1['items'][0]['id'], page2['items'][0]['id']], fav_ids
+        )
+        # `page` wins over `limit`: both params still returns a full page.
+        both = self.client.get('/api/screenshots/?page=1&page_size=2&limit=1').json()
+        self.assertEqual(len(both['items']), 2)
+        # Without `page`, `limit` truncation is unchanged.
+        self.assertEqual(len(self.get_list('/api/screenshots/?limit=2')), 2)
+
     def test_screenshot_contract_keys_and_types(self):
         frame = self.get_list('/api/screenshots/')[0]
         expected_keys = {

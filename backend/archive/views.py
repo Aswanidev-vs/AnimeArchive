@@ -208,7 +208,7 @@ class ImageViewSet(viewsets.ModelViewSet):
         queryset = queryset.distinct()
 
         limit = params.get('limit')
-        if limit and limit.isdigit():
+        if limit and limit.isdigit() and 'page' not in params:
             queryset = queryset[: int(limit)]
 
         return queryset
@@ -219,6 +219,36 @@ class ImageViewSet(viewsets.ModelViewSet):
         if self.action in {'update', 'partial_update'}:
             return ImageUpdateSerializer
         return ImageSerializer
+
+    def list(self, request, *args, **kwargs):
+        # Opt-in pagination: without `page` the response stays a plain array
+        # for existing consumers (home, recent, series pages, ...). With it,
+        # the gallery gets an envelope and slices after filters/distinct;
+        # ordering comes from Image.Meta (-created_at, -id), tie-broken by id.
+        if 'page' not in request.query_params:
+            return super().list(request, *args, **kwargs)
+        params = request.query_params
+        try:
+            page = max(1, int(params.get('page') or 1))
+        except (TypeError, ValueError):
+            page = 1
+        try:
+            page_size = int(params.get('pageSize') or params.get('page_size') or 60)
+        except (TypeError, ValueError):
+            page_size = 60
+        page_size = min(100, max(1, page_size))
+        queryset = self.get_queryset()
+        total = queryset.count()
+        offset = (page - 1) * page_size
+        items = list(queryset[offset:offset + page_size])
+        serializer = self.get_serializer(items, many=True)
+        return Response({
+            'items': serializer.data,
+            'total': total,
+            'page': page,
+            'pageSize': page_size,
+            'hasMore': offset + len(items) < total,
+        })
 
     def create(self, request, *args, **kwargs):
         # Validation may create the series/episode; ingest may then fail (bad
