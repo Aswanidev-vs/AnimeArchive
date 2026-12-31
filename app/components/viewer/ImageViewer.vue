@@ -42,8 +42,9 @@
         >
           <ChevronLeft :size="20" />
         </button>
+        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" />
         <img
-          v-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
+          v-else-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
           :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
           ref="imageEl"
           :src="displaySrc"
@@ -581,6 +582,12 @@ const MEDIA_TYPE_OPTIONS: { value: MediaType; label: string }[] = [
 const removed = ref<Set<string>>(new Set())
 const visibleItems = computed(() => props.items.filter((s) => !removed.value.has(s.id)))
 const current = computed(() => visibleItems.value[index.value] as Screenshot)
+const isMediaCurrent = computed(() =>
+  Boolean(
+    current.value?.mimeType?.startsWith('video/') ||
+      current.value?.mimeType?.startsWith('audio/'),
+  ),
+)
 const dims = computed(() => dimensions(current.value.width, current.value.height))
 
 watch(visibleItems, (list) => {
@@ -957,6 +964,9 @@ const onKey = (e: KeyboardEvent) => {
   // Typing in the collection filter must not drive the booth (f, +, arrows).
   const t = e.target as HTMLElement | null
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+  // Media controls own their keys (seek/volume/fullscreen): arrows, f and
+  // +/- pressed inside the player must not also drive booth navigation.
+  if (t?.closest?.('.mediaviewer')) return
   if (e.key === 'ArrowLeft') prev()
   if (e.key === 'ArrowRight') next()
   if (e.key === 'f' || e.key === 'F') toggleFav()

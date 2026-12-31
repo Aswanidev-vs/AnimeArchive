@@ -23,6 +23,7 @@
       </button>
 
       <span class="plate__code slug">{{ cutNo(item.id) }}</span>
+      <span v-if="item.durationSeconds" class="plate__duration">{{ formatDuration(item.durationSeconds) }}</span>
 
       <span v-if="selecting" class="plate__check" :class="{ 'is-on': selected }" aria-hidden="true">
         <Check v-if="selected" :size="13" />
@@ -78,6 +79,14 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { cutNo, dimensions, frameEpisodeLabel, timeAgo } from '~/utils/catalog'
+
+const formatDuration = (seconds: number) => {
+  const total = Math.round(seconds)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = String(total % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
+}
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = withDefaults(
@@ -243,6 +252,20 @@ const frameStyle = computed(() => {
   top: 8px;
   left: 8px;
   z-index: 2;
+}
+.plate__duration {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  padding: 2px 7px;
+  border: 1px solid var(--gate-line);
+  border-radius: var(--r-pill);
+  background: var(--gate-bg);
+  color: var(--gate-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 .plate__fav {
   position: absolute;

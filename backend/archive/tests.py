@@ -192,6 +192,24 @@ class ScreenshotListTests(ArchiveBase):
         frames = self.get_list('/api/screenshots/')
         self.assertEqual(len(frames), 4)
 
+    def test_list_filters_by_media_type(self):
+        Image.objects.create(
+            anime=self.edo, title='Opening Clip', uploaded_by=self.owner,
+            width=640, height=360, mime_type='video/mp4', file_size=1024,
+        )
+        Image.objects.create(
+            anime=self.edo, title='Theme Track', uploaded_by=self.owner,
+            mime_type='audio/opus', file_size=1024,
+        )
+        videos = self.get_list('/api/screenshots/?media=video')
+        self.assertEqual([v['title'] for v in videos], ['Opening Clip'])
+        audios = self.get_list('/api/screenshots/?media=audio')
+        self.assertEqual([a['title'] for a in audios], ['Theme Track'])
+        self.assertEqual(len(self.get_list('/api/screenshots/')), 6)
+        page = self.client.get('/api/screenshots/?media=video&page=1&page_size=60').json()
+        self.assertEqual(page['total'], 1)
+        self.assertEqual(page['items'][0]['title'], 'Opening Clip')
+
     def test_paginated_list_envelope_pages_disjoint_and_complete(self):
         all_ids = [f['id'] for f in self.get_list('/api/screenshots/')]
         res1 = self.client.get('/api/screenshots/?page=1&page_size=2')
@@ -2000,6 +2018,93 @@ class ScreenshotUploadTests(ArchiveBase):
         self.assertEqual(ok.status_code, status.HTTP_200_OK, ok.content)
         self.assertEqual(ok.json()['kind'], 'artwork')
         self.assertEqual(ok.json()['title'], 'Key Visual')
+
+
+class MediaUploadTests(ArchiveBase):
+    """Browser-transcoded video/audio uploads (issue #147)."""
+
+    def _post_media(self, **extra):
+        data = {
+            'animeId': str(self.edo.pk),
+            'episodeNumber': 2,
+            'title': 'Opening Clip',
+        }
+        data.update(extra)
+        return self.client.post('/api/screenshots/', data, format='multipart')
+
+    def test_video_upload_stores_rendition_poster_and_duration(self):
+        res = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            poster=make_png('poster.jpg'),
+            durationSeconds='12.5',
+            width='640',
+            height='360',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        self.assertEqual(payload['mimeType'], 'video/webm')
+        self.assertEqual(payload['durationSeconds'], 12.5)
+        self.assertEqual((payload['width'], payload['height']), (640, 360))
+        image = Image.objects.get(pk=payload['id'])
+        self.assertEqual(image.file_size, len(b'fake-webm-bytes'))
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+        self.assertTrue(image.thumbnail_grid.storage.exists(image.thumbnail_grid.name))
+        titles = [f['title'] for f in self.get_list('/api/screenshots/?media=video')]
+        self.assertEqual(titles, ['Opening Clip'])
+
+    def test_audio_upload_without_poster_gets_placeholder_thumbnail(self):
+        res = self._post_media(
+            title='Theme Track',
+            original=SimpleUploadedFile(
+                'theme.ogg', b'fake-ogg-bytes', content_type='audio/ogg'
+            ),
+            durationSeconds='30',
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        payload = res.json()
+        self.assertEqual(payload['mimeType'], 'audio/ogg')
+        self.assertEqual(payload['durationSeconds'], 30.0)
+        image = Image.objects.get(pk=payload['id'])
+        self.assertTrue(image.thumbnail)
+        self.assertTrue(image.thumbnail.storage.exists(image.thumbnail.name))
+
+    def test_media_upload_rejects_overlong_and_unsupported(self):
+        overlong = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            durationSeconds='999',
+        )
+        self.assertEqual(overlong.status_code, status.HTTP_400_BAD_REQUEST, overlong.content)
+        unsupported = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.mov', b'fake-mov-bytes', content_type='video/quicktime'
+            ),
+            durationSeconds='5',
+        )
+        self.assertEqual(
+            unsupported.status_code, status.HTTP_400_BAD_REQUEST, unsupported.content
+        )
+        missing_duration = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            )
+        )
+        self.assertEqual(
+            missing_duration.status_code, status.HTTP_400_BAD_REQUEST, missing_duration.content
+        )
+        negative_width = self._post_media(
+            original=SimpleUploadedFile(
+                'clip.webm', b'fake-webm-bytes', content_type='video/webm'
+            ),
+            durationSeconds='5',
+            width='-5',
+        )
+        self.assertEqual(
+            negative_width.status_code, status.HTTP_400_BAD_REQUEST, negative_width.content
+        )
 
 
 class DriveBackedUploadTests(ArchiveBase):

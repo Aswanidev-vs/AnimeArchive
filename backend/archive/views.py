@@ -209,6 +209,10 @@ class ImageViewSet(viewsets.ModelViewSet):
                 | Q(tags__name__icontains=term)
             )
 
+        media = params.get('media')
+        if media in {'video', 'audio', 'image'}:
+            queryset = queryset.filter(mime_type__startswith=f'{media}/')
+
         queryset = queryset.distinct()
 
         limit = params.get('limit')

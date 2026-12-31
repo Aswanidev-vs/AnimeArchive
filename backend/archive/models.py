@@ -184,6 +184,9 @@ class Image(models.Model):
     height = models.PositiveIntegerField(null=True, blank=True)
     mime_type = models.CharField(max_length=100, blank=True)
     file_size = models.PositiveBigIntegerField(null=True, blank=True)
+    # Seconds for video/audio cuts (reported by the client-side transcode);
+    # null for still images.
+    duration_seconds = models.FloatField(null=True, blank=True)
     checksum_sha256 = models.CharField(max_length=64, blank=True)
     upload_status = models.CharField(
         max_length=20, choices=UPLOAD_STATUS_CHOICES, default=UPLOAD_READY

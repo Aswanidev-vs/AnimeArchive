@@ -299,6 +299,7 @@ class ImageSerializer(serializers.ModelSerializer):
     viewedAt = serializers.DateTimeField(source='viewed_at', allow_null=True)
     mimeType = serializers.CharField(source='mime_type', read_only=True)
     fileSize = serializers.IntegerField(source='file_size', allow_null=True, read_only=True)
+    durationSeconds = serializers.FloatField(source='duration_seconds', allow_null=True, read_only=True)
 
     class Meta:
         model = Image
@@ -307,7 +308,7 @@ class ImageSerializer(serializers.ModelSerializer):
             'title', 'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
             'storage', 'thumbUrl', 'thumbGridUrl', 'originalUrl', 'favourite', 'uploadedBy',
             'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
-            'height', 'mimeType', 'fileSize',
+            'height', 'mimeType', 'fileSize', 'durationSeconds',
         ]
 
     def get_storage(self, obj):
@@ -552,6 +553,14 @@ class ImageUploadSerializer(serializers.Serializer):
     timecode = serializers.CharField(required=False, allow_blank=True, default='')
     characters = JSONOrListField(required=False, default=list)
     tags = JSONOrListField(required=False, default=list)
+    # Media uploads (video/audio) arrive already transcoded by the browser;
+    # the poster is a client-extracted still frame used for thumbnails.
+    poster = serializers.ImageField(required=False, write_only=True)
+    durationSeconds = serializers.FloatField(
+        source='duration_seconds', required=False, allow_null=True, write_only=True, min_value=0
+    )
+    width = serializers.IntegerField(required=False, allow_null=True, write_only=True, min_value=0)
+    height = serializers.IntegerField(required=False, allow_null=True, write_only=True, min_value=0)
 
     def validate_original(self, value):
         max_upload_bytes = settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024

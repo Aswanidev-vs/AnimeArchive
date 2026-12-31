@@ -13,6 +13,17 @@
       <kbd class="kbd">Ctrl K</kbd>
     </button>
 
+    <nav class="topnav" aria-label="Primary">
+      <NuxtLink to="/gallery" class="topnav__link" active-class="topnav__link--active">
+        <Images :size="15" />
+        Gallery
+      </NuxtLink>
+      <NuxtLink to="/multimedia" class="topnav__link" active-class="topnav__link--active">
+        <Film :size="15" />
+        Multimedia
+      </NuxtLink>
+    </nav>
+
     <div class="appheader__right">
       <ThemeSwitcher />
       <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary btn--sm">
@@ -47,7 +58,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Plus, LogIn } from '@lucide/vue'
+import { Search, Plus, LogIn, Images, Film } from '@lucide/vue'
 import { useAuth } from '~/composables/useAuth'
 import { useMembersQuery } from '~/services/api/queries'
 import type { MemberProfile } from '~/services/api/types'
@@ -167,11 +178,46 @@ const openSearch = () => {
   text-overflow: ellipsis;
 }
 
+/* Centered section switcher filling the header's free space. */
+.topnav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline: auto;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+}
+.topnav__link {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 14px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  transition:
+    color var(--dur-1) var(--ease),
+    background var(--dur-1) var(--ease);
+}
+.topnav__link:hover {
+  color: var(--text-2);
+}
+.topnav__link--active {
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
 .appheader__right {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-left: auto;
+  /* No margin-left:auto here: the topnav's margin-inline:auto already splits
+     the free space, and a third auto margin would push it right of center. */
   /* The search field absorbs every squeeze; the controls never compress. */
   flex-shrink: 0;
 }
@@ -221,6 +267,9 @@ const openSearch = () => {
     min-height: 44px;
   }
   .search-trigger {
+    min-height: 44px;
+  }
+  .topnav__link {
     min-height: 44px;
   }
 }

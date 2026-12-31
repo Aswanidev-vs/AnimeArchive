@@ -100,6 +100,7 @@ export interface Screenshot {
   height?: number
   mimeType?: string
   fileSize?: number | null
+  durationSeconds?: number | null
 }
 
 export interface ScreenshotUpdate {
@@ -128,6 +129,7 @@ export interface ScreenshotFilters {
   favourite?: boolean
   tag?: string
   collectionId?: string
+  media?: 'video' | 'audio' | 'image'
 }
 
 /** Opt-in paginated screenshot list (`?page=`); absent param keeps the plain array. */
@@ -197,6 +199,12 @@ export interface UploadItem {
   status: 'queued' | 'uploading' | 'done' | 'error'
   error?: string
   metadata: UploadMetadata
+  // Media uploads: filled by the browser transcode step before sending.
+  poster?: Blob
+  durationSeconds?: number
+  width?: number
+  height?: number
+  transcoding?: boolean
 }
 
 export interface AppUser {

@@ -17,7 +17,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Home, Images, Library, FolderKanban, Upload } from '@lucide/vue'
+import { Home, Images, Library, FolderKanban, Upload, Film } from '@lucide/vue'
 import { useAuth } from '~/composables/useAuth'
 
 const route = useRoute()
@@ -25,6 +25,7 @@ const { isSignedIn } = useAuth()
 const nav = computed(() => [
   { to: '/', label: 'Home', icon: Home },
   { to: '/gallery', label: 'Gallery', icon: Images },
+  { to: '/multimedia', label: 'Media', icon: Film },
   { to: '/anime', label: 'Anime', icon: Library },
   { to: '/collections', label: 'Collections', icon: FolderKanban },
   ...(isSignedIn.value ? [{ to: '/upload', label: 'Upload', icon: Upload }] : []),

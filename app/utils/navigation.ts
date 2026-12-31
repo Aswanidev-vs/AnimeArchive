@@ -9,6 +9,7 @@ import {
   Clock,
   ScrollText,
   ShieldCheck,
+  Film,
 } from '@lucide/vue'
 
 export interface NavItem {
@@ -42,6 +43,7 @@ export const SIDEBAR_SECTIONS: NavSection[] = [
     items: [
       { id: 'home', to: '/', label: 'Home', icon: Home },
       { id: 'gallery', to: '/gallery', label: 'Gallery', icon: Images },
+      { id: 'multimedia', to: '/multimedia', label: 'Multimedia', icon: Film },
       { id: 'recent', to: '/recent', label: 'Recently added', icon: Clock },
     ],
   },

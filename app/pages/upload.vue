@@ -22,10 +22,10 @@
       @dragleave="dragging = false"
       @drop.prevent="onDrop"
     >
-      <input ref="fileInput" type="file" multiple accept="image/*" hidden @change="onPick" />
+      <input ref="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
       <p class="dropzone__title">Drop images here or browse</p>
-      <p class="dropzone__hint">Images up to {{ MAX_UPLOAD_SIZE_MB }} MB each</p>
+      <p class="dropzone__hint">Images, video and audio up to {{ MAX_UPLOAD_SIZE_MB }} MB each</p>
     </div>
 
     <div v-if="selectionError" class="upload__error" role="alert">{{ selectionError }}</div>
@@ -74,7 +74,9 @@
       <div v-if="activeItem" class="up-grid">
         <div class="up-preview-col">
           <div class="up-preview">
-            <img :src="activeItem.previewUrl" :alt="activeItem.file.name" />
+            <img v-if="activeItem.file.type.startsWith('image/')" :src="activeItem.previewUrl" :alt="activeItem.file.name" />
+            <video v-else-if="activeItem.file.type.startsWith('video/')" :src="activeItem.previewUrl" class="up-preview-media" muted playsinline preload="metadata" />
+            <div v-else class="up-preview-media up-preview-audio" aria-hidden="true"><Music :size="40" /></div>
           </div>
           <div class="queue__info">
             <div class="queue__name">{{ activeItem.file.name }}</div>
@@ -86,7 +88,7 @@
                 :style="{ transform: `scaleX(${activeItem.progress / 100})` }"
               />
             </div>
-            <div class="queue__status">{{ statusLabel(activeItem.status) }}</div>
+            <div class="queue__status">{{ activeItem.transcoding ? 'Transcoding…' : statusLabel(activeItem.status) }}</div>
             <div v-if="activeItem.error" class="queue__error" role="alert">{{ activeItem.error }}</div>
           </div>
           <button
@@ -261,7 +263,9 @@
                   @keydown.left.prevent="moveQueueItem(item.id, -1)"
                   @keydown.right.prevent="moveQueueItem(item.id, 1)"
                 >
-                  <img :src="item.previewUrl" alt="" draggable="false" />
+                  <img v-if="item.file.type.startsWith('image/')" :src="item.previewUrl" alt="" draggable="false" />
+                  <video v-else-if="item.file.type.startsWith('video/')" :src="item.previewUrl" muted playsinline preload="metadata" />
+                  <span v-else class="up-thumb__audio" aria-hidden="true"><Music :size="18" /></span>
                   <span v-if="item.status === 'done'" class="up-thumb__check"><Check :size="12" /></span>
                 </button>
                 <button
@@ -329,11 +333,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Upload, Check, Plus, X } from '@lucide/vue'
+import { Upload, Check, Plus, X, Music } from '@lucide/vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
+import { transcodeMedia } from '~/services/media/transcode'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
 import type { ImageKind, MediaType, UploadItem } from '~/services/api/types'
 import type { AnimeSeriesSuggestion } from '~/services/anilist'
@@ -368,7 +373,7 @@ const successKind = ref<ImageKind>('screenshot')
 const setUploadKind = (kind: ImageKind) => {
   uploadKind.value = kind
   for (const item of queue.value) {
-    if (item.status === 'queued') item.metadata.kind = kind
+    if (item.status === 'queued' && item.file.type.startsWith('image/')) item.metadata.kind = kind
   }
   if (kind === 'artwork') episodeTitleAutofill.reset()
 }
@@ -640,8 +645,10 @@ const addFiles = (files: File[]) => {
   const rejected: string[] = []
   const accepted: File[] = []
   for (const file of files) {
-    if (!file.type.startsWith('image/')) {
-      rejected.push(`${file.name}: not an image`)
+    const isImage = file.type.startsWith('image/')
+    const isMedia = file.type.startsWith('video/') || file.type.startsWith('audio/')
+    if (!isImage && !isMedia) {
+      rejected.push(`${file.name}: not an image, video or audio`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
     } else {
@@ -664,7 +671,8 @@ const addFiles = (files: File[]) => {
       progress: 0,
       status: 'queued',
       metadata: {
-        kind: uploadKind.value,
+        // Media is never artwork: only still images follow the kind toggle.
+        kind: f.type.startsWith('image/') ? uploadKind.value : 'screenshot',
         title: '',
         seriesName: '',
         mediaType: 'series',
@@ -849,6 +857,24 @@ const UPLOAD_CONCURRENCY = 3
 const uploadOne = async (item: UploadItem) => {
   item.status = 'uploading'
   try {
+    if (item.file.type.startsWith('video/') || item.file.type.startsWith('audio/')) {
+      // Encode in the browser first (the server cannot transcode media);
+      // the progress bar shows encode progress, then upload progress.
+      item.transcoding = true
+      try {
+        const encoded = await transcodeMedia(item.file, (progress) => {
+          item.progress = Math.round(progress * 100)
+        })
+        item.file = encoded.file
+        item.poster = encoded.poster
+        item.durationSeconds = encoded.durationSeconds
+        item.width = encoded.width
+        item.height = encoded.height
+        item.progress = 0
+      } finally {
+        item.transcoding = false
+      }
+    }
     await api.upload(item)
     item.progress = 100
     item.status = 'done'
@@ -1041,6 +1067,18 @@ const startUpload = async () => {
   max-height: 100%;
   object-fit: contain;
 }
+.up-preview video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.up-preview-audio {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
+}
 .up-remove {
   align-self: flex-start;
 }
@@ -1142,6 +1180,20 @@ const startUpload = async () => {
   object-fit: cover;
   display: block;
   pointer-events: none;
+}
+.up-thumb video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+.up-thumb__audio {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-muted);
 }
 .up-slot.is-active .up-thumb {
   outline: 2px solid var(--accent);
