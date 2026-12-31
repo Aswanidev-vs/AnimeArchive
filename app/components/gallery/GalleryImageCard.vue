@@ -214,7 +214,7 @@ const dims = computed(() => dimensions(props.item.width, props.item.height))
 const frameStyle = computed(() => {
   if (props.mode !== 'masonry') return undefined
   const { width, height } = props.item
-  if (isAudio.value && (!width || !height)) return { aspectRatio: '2 / 3' }
+  if (isAudio.value && (!width || !height)) return { aspectRatio: '1 / 1' }
   if (!width || !height) return undefined
   return { aspectRatio: `${width} / ${height}` }
 })
