@@ -1912,6 +1912,113 @@ class ScreenshotUploadTests(ArchiveBase):
         )
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
 
+    def test_upload_defaults_to_screenshot_kind(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(res.json()['kind'], 'screenshot')
+        self.assertEqual(
+            Image.objects.get(pk=res.json()['id']).kind, Image.KIND_SCREENSHOT
+        )
+
+    def test_artwork_upload_creates_no_episode(self):
+        episodes_before = Episode.objects.count()
+        res = self.upload_frame(kind='artwork', episodeNumber=None)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        created = res.json()
+        self.assertEqual(created['kind'], 'artwork')
+        self.assertIsNone(created['episodeId'])
+        self.assertIsNone(created['episodeNumber'])
+        self.assertEqual(created['episodeTitle'], '')
+        self.assertEqual(Episode.objects.count(), episodes_before)
+        self.assertEqual(
+            Image.objects.get(pk=created['id']).kind, Image.KIND_ARTWORK
+        )
+
+    def test_artwork_upload_ignores_episode_fields(self):
+        episodes_before = Episode.objects.count()
+        first_episode_title = self.edo_eps[0].title
+        res = self.upload_frame(
+            kind='artwork',
+            episodeNumber=99,
+            season=7,
+            episodeTitle='Not an episode title',
+            episodeId=str(self.edo_eps[0].pk),
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        created = res.json()
+        self.assertEqual(created['kind'], 'artwork')
+        self.assertIsNone(created['episodeId'])
+        self.assertIsNone(created['episodeNumber'])
+        self.assertEqual(created['episodeTitle'], '')
+        self.assertEqual(Episode.objects.count(), episodes_before)
+        self.edo_eps[0].refresh_from_db()
+        self.assertEqual(self.edo_eps[0].title, first_episode_title)
+        self.assertFalse(
+            Episode.objects.filter(anime=self.edo, season=7, number=99).exists()
+        )
+
+    def test_artwork_upload_creates_new_series_without_episode(self):
+        res = self.upload_frame(
+            kind='artwork', animeId=None, seriesName='Art Book Show', episodeNumber=None,
+        )
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        created = res.json()
+        series = Anime.objects.get(title='Art Book Show')
+        self.assertEqual(created['animeId'], str(series.pk))
+        self.assertEqual(created['kind'], 'artwork')
+        self.assertIsNone(created['episodeId'])
+        self.assertEqual(series.episodes.count(), 0)
+
+    def test_unfiled_screenshot_keeps_screenshot_kind(self):
+        res = self.upload_frame()
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        image = Image.objects.get(pk=res.json()['id'])
+        image.episode.delete()
+        image.refresh_from_db()
+        self.assertIsNone(image.episode_id)
+        self.assertEqual(image.kind, Image.KIND_SCREENSHOT)
+        body = self.client.get(f'/api/screenshots/{image.pk}/').json()
+        self.assertEqual(body['kind'], 'screenshot')
+
+    def test_invalid_kind_rejected(self):
+        res = self.upload_frame(kind='video')
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+        self.assertIn('kind', res.json())
+
+    def test_kind_filter_lists_artworks_separately(self):
+        res = self.upload_frame(kind='artwork', episodeNumber=None)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        artwork_id = res.json()['id']
+
+        artworks = self.get_list('/api/screenshots/?kind=artwork')
+        self.assertEqual([row['id'] for row in artworks], [artwork_id])
+        screenshots = self.get_list('/api/screenshots/?kind=screenshot')
+        self.assertNotIn(artwork_id, [row['id'] for row in screenshots])
+        self.assertEqual(len(screenshots), 4)
+        # Episode filtering never includes artworks.
+        episode_ids = [
+            row['id']
+            for row in self.get_list(f'/api/screenshots/?episodeId={self.edo_eps[1].pk}')
+        ]
+        self.assertNotIn(artwork_id, episode_ids)
+        self.assertIn(str(self.img_shrine.pk), episode_ids)
+
+    def test_artwork_patch_rejects_episode_fields(self):
+        res = self.upload_frame(kind='artwork', episodeNumber=None)
+        artwork_id = res.json()['id']
+        bad = self.client.patch(
+            f'/api/screenshots/{artwork_id}/',
+            {'season': 1, 'episodeNumber': 3},
+            format='json',
+        )
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST, bad.content)
+        ok = self.client.patch(
+            f'/api/screenshots/{artwork_id}/', {'title': 'Key Visual'}, format='json',
+        )
+        self.assertEqual(ok.status_code, status.HTTP_200_OK, ok.content)
+        self.assertEqual(ok.json()['kind'], 'artwork')
+        self.assertEqual(ok.json()['title'], 'Key Visual')
+
 
 class MediaUploadTests(ArchiveBase):
     """Browser-transcoded video/audio uploads (issue #147)."""
@@ -3398,6 +3505,23 @@ class ArchiveImportTests(ArchiveBase):
         Episode.objects.all().delete()
         Anime.objects.all().delete()
         Tag.objects.all().delete()
+
+    def test_import_preserves_artwork_kind_without_episode(self):
+        Image.objects.create(
+            anime=self.edo, episode=None, kind=Image.KIND_ARTWORK,
+            title='Key Visual', thumb_url='', original_url='',
+        )
+        exported = self._export()
+        row = next(row for row in exported['images'] if row['title'] == 'Key Visual')
+        self.assertEqual(row['kind'], 'artwork')
+        self.assertIsNone(row['episodeId'])
+
+        self._delete_archive_contents()
+        res = self._import_file(exported)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        restored = Image.objects.get(title='Key Visual')
+        self.assertEqual(restored.kind, Image.KIND_ARTWORK)
+        self.assertIsNone(restored.episode_id)
 
     def test_import_restores_exported_archive_without_image_bytes(self):
         self.img_rain.notes = 'keep this note'

@@ -122,7 +122,10 @@ class Tag(models.Model):
 
 
 class Image(models.Model):
-    """One archived frame. The front end calls this a `Screenshot`."""
+    """One archived image: an episode screenshot or a series artwork.
+
+    The front end calls these `Screenshot`s for historical reasons.
+    """
 
     UPLOAD_PENDING = 'pending'
     UPLOAD_READY = 'ready'
@@ -133,12 +136,27 @@ class Image(models.Model):
         (UPLOAD_FAILED, 'Failed'),
     ]
 
+    KIND_SCREENSHOT = 'screenshot'
+    KIND_ARTWORK = 'artwork'
+    KIND_CHOICES = [
+        (KIND_SCREENSHOT, 'Episode screenshot'),
+        (KIND_ARTWORK, 'Artwork'),
+    ]
+
     uploaded_by = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name='uploaded_images'
     )
     anime = models.ForeignKey(Anime, on_delete=models.CASCADE, related_name='images')
     episode = models.ForeignKey(
         Episode, null=True, blank=True, on_delete=models.SET_NULL, related_name='images'
+    )
+    # Explicit kind: `episode=None` alone cannot distinguish an artwork from a
+    # screenshot whose episode was deleted (episode uses SET_NULL).
+    kind = models.CharField(
+        max_length=16,
+        choices=KIND_CHOICES,
+        default=KIND_SCREENSHOT,
+        db_index=True,
     )
 
     title = models.CharField(max_length=255, blank=True)

@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('archive', '0009_image_thumbnail_grid'),
+        ('archive', '0010_image_kind'),
     ]
 
     operations = [

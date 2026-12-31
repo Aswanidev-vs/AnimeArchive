@@ -133,7 +133,7 @@
     <aside v-if="!expanded" class="panel" aria-label="Moment details">
       <header class="panel__head">
         <span class="panel__code">{{ cutNo(current.id) }}</span>
-        <span class="panel__ep">{{ episodeNo(current.episodeId) }}</span>
+        <span class="panel__ep">{{ frameEpisodeLabel(current) }}</span>
       </header>
 
       <div class="panel__title-row">
@@ -270,7 +270,7 @@
           @update:model-value="onEditSeriesInput"
           @select="onEditSeriesSelect"
         />
-        <div class="edit-row edit-row--three">
+        <div class="edit-row" :class="editForm.kind === 'artwork' ? 'edit-row--one' : 'edit-row--three'">
           <label class="edit-field">
             <span class="edit-label">Type</span>
             <select v-model="editForm.mediaType" class="field">
@@ -279,29 +279,34 @@
               </option>
             </select>
           </label>
-          <label class="edit-field">
-            <span class="edit-label">Season</span>
-            <input v-model.number="editForm.season" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
-          </label>
-          <label class="edit-field">
-            <span class="edit-label">Episode</span>
-            <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
-          </label>
+          <template v-if="editForm.kind !== 'artwork'">
+            <label class="edit-field">
+              <span class="edit-label">Season</span>
+              <input v-model.number="editForm.season" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
+            </label>
+            <label class="edit-field">
+              <span class="edit-label">Episode</span>
+              <input v-model.number="editForm.episodeNumber" class="field" type="number" min="1" @change="episodeTitleAutofill.scheduleRefresh()" />
+            </label>
+          </template>
         </div>
-        <label class="edit-field">
-          <span class="edit-label">Episode title <span class="edit-optional">(optional)</span></span>
-          <input
-            v-model.trim="editForm.episodeTitle"
-            class="field"
-            maxlength="255"
-            placeholder="Optional — auto-filled when found"
-            @input="episodeTitleAutofill.onManualInput"
-            @change="episodeTitleAutofill.scheduleRefresh()"
-          />
-          <span v-if="episodeTitleAutofill.hint.value" class="edit-hint">
-            {{ episodeTitleAutofill.hint.value }}
-          </span>
-        </label>
+        <template v-if="editForm.kind !== 'artwork'">
+          <label class="edit-field">
+            <span class="edit-label">Episode title <span class="edit-optional">(optional)</span></span>
+            <input
+              v-model.trim="editForm.episodeTitle"
+              class="field"
+              maxlength="255"
+              placeholder="Optional — auto-filled when found"
+              @input="episodeTitleAutofill.onManualInput"
+              @change="episodeTitleAutofill.scheduleRefresh()"
+            />
+            <span v-if="episodeTitleAutofill.hint.value" class="edit-hint">
+              {{ episodeTitleAutofill.hint.value }}
+            </span>
+          </label>
+        </template>
+        <p v-else class="edit-hint">Artwork — filed under the series without an episode reel.</p>
         <div class="edit-field">
           <span class="edit-label">Tags</span>
           <div class="tags-input" @click="focusEditTagInput">
@@ -326,8 +331,8 @@
           </div>
           <span class="edit-hint">Press Enter or comma after each tag — each becomes a capsule.</span>
         </div>
-        <div class="edit-row">
-          <label class="edit-field">
+        <div class="edit-row" :class="{ 'edit-row--two': editForm.kind === 'artwork' }">
+          <label v-if="editForm.kind !== 'artwork'" class="edit-field">
             <span class="edit-label">Timestamp</span>
             <input v-model="editForm.timecode" class="field" maxlength="16" placeholder="12:34 (optional)" />
           </label>
@@ -378,7 +383,7 @@ import {
 } from '@lucide/vue'
 import AppModal from '~/components/ui/AppModal.vue'
 import SeriesAutocomplete from '~/components/upload/SeriesAutocomplete.vue'
-import type { MediaType, Screenshot, Collection } from '~/services/api/types'
+import type { ImageKind, MediaType, Screenshot, Collection } from '~/services/api/types'
 import type { AnimeSeriesSuggestion } from '~/services/anilist'
 import { api } from '~/services/api/client'
 import {
@@ -388,7 +393,7 @@ import {
   useCollectionsQuery,
 } from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
-import { cutNo, dimensions, episodeNo, shortDate } from '~/utils/catalog'
+import { cutNo, dimensions, frameEpisodeLabel, shortDate } from '~/utils/catalog'
 import {
   ambientCssVars,
   cacheAmbient,
@@ -644,6 +649,7 @@ const editError = ref('')
 const editTargetId = ref('')
 const editTagDraft = ref('')
 const editForm = reactive({
+  kind: 'screenshot' as ImageKind,
   title: '',
   seriesName: '',
   mediaType: 'series' as MediaType,
@@ -773,6 +779,7 @@ const openEdit = () => {
   confirmingDelete.value = false
   editTargetId.value = current.value.id
   const series = find(current.value.animeId)
+  editForm.kind = current.value.kind
   editForm.title = current.value.title ?? ''
   editForm.seriesName = series?.title ?? ''
   editForm.mediaType = series?.mediaType ?? 'series'
@@ -808,17 +815,18 @@ const closeEdit = () => {
 const saveEdit = async () => {
   if (saving.value) return
   const seriesTitle = editForm.seriesName.trim()
+  const isArtwork = editForm.kind === 'artwork'
   const season = Number(editForm.season)
   const episodeNumber = Number(editForm.episodeNumber)
   if (!seriesTitle) {
     editError.value = 'Enter a series name.'
     return
   }
-  if (!Number.isInteger(season) || season < 1) {
+  if (!isArtwork && (!Number.isInteger(season) || season < 1)) {
     editError.value = 'Season must be a positive number.'
     return
   }
-  if (!Number.isInteger(episodeNumber) || episodeNumber < 1) {
+  if (!isArtwork && (!Number.isInteger(episodeNumber) || episodeNumber < 1)) {
     editError.value = 'Episode must be a positive number.'
     return
   }
@@ -830,12 +838,14 @@ const saveEdit = async () => {
       title: editForm.title.trim(),
       seriesName: seriesTitle,
       mediaType: editForm.mediaType,
-      season,
-      episodeNumber,
-      episodeTitle: editForm.episodeTitle.trim(),
+      // Artworks keep episode fields untouched so editing never files them
+      // into a reel.
+      ...(isArtwork
+        ? {}
+        : { season, episodeNumber, episodeTitle: editForm.episodeTitle.trim() }),
       coverUrl: editForm.coverUrl,
       sceneTitle: editForm.sceneTitle.trim(),
-      timecode: editForm.timecode.trim(),
+      timecode: isArtwork ? '' : editForm.timecode.trim(),
       tags: splitMetadataList([...editForm.tags, editTagDraft.value].join(',')),
       characters: splitMetadataList(editForm.characters),
       notes: editForm.notes.trim(),
@@ -1378,6 +1388,12 @@ onUnmounted(() => {
 .edit-row--three {
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 1fr);
 }
+.edit-row--one {
+  grid-template-columns: minmax(0, 1fr);
+}
+.edit-row--two {
+  grid-template-columns: minmax(0, 1fr);
+}
 .edit-field {
   display: flex;
   flex-direction: column;
@@ -1407,6 +1423,7 @@ onUnmounted(() => {
 }
 @media (max-width: 520px) {
   .edit-row,
+  .edit-row--one,
   .edit-row--three {
     grid-template-columns: minmax(0, 1fr);
   }

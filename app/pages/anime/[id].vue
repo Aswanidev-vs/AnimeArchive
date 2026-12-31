@@ -18,6 +18,7 @@
         <div class="detail__stats">
           <span><b>{{ anime.screenshotCount }}</b> cuts</span>
           <span><b>{{ anime.episodeCount }}</b> episodes</span>
+          <span v-if="artworkShots.length"><b>{{ artworkShots.length }}</b> artworks</span>
           <span v-if="anime.favourite" class="detail__fav">
             <Heart :size="12" fill="currentColor" /> Favourite
           </span>
@@ -38,7 +39,7 @@
 
     <div class="section-head episodes-head">
       <div class="episodes-head__lead">
-        <h2 v-if="episodes.length" class="section-title episodes-heading">
+        <h2 v-if="episodes.length || artworkShots.length" class="section-title episodes-heading">
           <button
             ref="episodesButton"
             type="button"
@@ -106,6 +107,13 @@
             </button>
           </form>
           <p v-if="episodeTitleError" class="form-error" role="alert">{{ episodeTitleError }}</p>
+        </div>
+        <div v-else-if="activeEpisode === ARTWORK_REEL" class="ep-active">
+          <p class="ep-active__code">
+            <span class="mono">Artworks</span>
+            <span class="ep-active__cuts">{{ artworkShots.length }} {{ artworkShots.length === 1 ? 'artwork' : 'artworks' }}</span>
+          </p>
+          <h3 class="ep-active__title">Series artwork</h3>
         </div>
       </div>
       <div v-if="isSignedIn" class="section-tools">
@@ -226,6 +234,21 @@
                   All cuts
                 </span>
                 <span class="ep-all__count">{{ shots.length }}</span>
+              </button>
+
+              <button
+                v-if="artworkShots.length"
+                type="button"
+                class="ep-all ep-all--artworks"
+                :class="{ 'is-active': activeEpisode === ARTWORK_REEL }"
+                :aria-current="activeEpisode === ARTWORK_REEL ? 'true' : undefined"
+                @click="selectEpisode(ARTWORK_REEL)"
+              >
+                <span class="ep-all__label">
+                  <ImageIcon :size="14" aria-hidden="true" />
+                  Artworks
+                </span>
+                <span class="ep-all__count">{{ artworkShots.length }}</span>
               </button>
 
               <p v-if="!filteredEpisodes.length" role="status" class="ep-panel__empty">
@@ -435,6 +458,7 @@ import {
   ArrowLeft,
   Check,
   Heart,
+  Image as ImageIcon,
   Images,
   ListVideo,
   Pencil,
@@ -498,13 +522,20 @@ const episodes = computed<Episode[]>(() =>
   ),
 )
 const shots = computed<Screenshot[]>(() => shotsData.value ?? [])
+const artworkShots = computed(() => shots.value.filter((s) => s.kind === 'artwork'))
 const loading = computed(() => animePending.value || shotsPending.value)
 const viewerOpen = ref(false)
 const viewerStart = ref('')
+// Sentinel for the series artwork selection in the reel index (no Episode row).
+const ARTWORK_REEL = '__artworks__'
 const activeEpisode = ref<string | null>(null)
 const activeEpisodeItem = computed(
   () => episodes.value.find((episode) => episode.id === activeEpisode.value) ?? null,
 )
+// If the last artwork is deleted while its view is selected, fall back to All.
+watch(artworkShots, (rows) => {
+  if (!rows.length && activeEpisode.value === ARTWORK_REEL) activeEpisode.value = null
+})
 const emptySelection = new Set<string>()
 
 type SortField = 'name' | 'title' | 'modified' | 'created' | 'timecode' | 'size' | 'by' | 'tags'
@@ -567,9 +598,12 @@ const compareField = (a: Screenshot, b: Screenshot, field: SortField): number =>
 // created descending, which matches the API's own `-created_at` order; the sort
 // is stable, so equal keys keep the server's tie-break order.
 const filteredShots = computed(() => {
-  const rows = activeEpisode.value
-    ? shots.value.filter((s) => s.episodeId === activeEpisode.value)
-    : shots.value
+  const rows =
+    activeEpisode.value === ARTWORK_REEL
+      ? artworkShots.value
+      : activeEpisode.value
+        ? shots.value.filter((s) => s.episodeId === activeEpisode.value)
+        : shots.value
   const direction = sortDir.value === 'asc' ? 1 : -1
   return [...rows].sort((a, b) => direction * compareField(a, b, sortField.value))
 })
@@ -800,7 +834,7 @@ const toggleEpisodesPanel = () => {
     closeEpisodesPanel()
     return
   }
-  if (!episodes.value.length) return
+  if (!episodes.value.length && !artworkShots.value.length) return
   episodeQuery.value = ''
   episodesOpen.value = true
 }

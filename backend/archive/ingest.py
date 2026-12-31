@@ -441,6 +441,8 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             width=client_width,
             height=client_height,
         )
+        # Media cuts are screenshots, never artworks, whatever the client sent.
+        validated_data['kind'] = Image.KIND_SCREENSHOT
     elif content_type.startswith(ALLOWED_MIME_PREFIX):
         payload, mime_type, extension, width, height = _convert_to_storage_format(upload)
         duration_seconds = None
