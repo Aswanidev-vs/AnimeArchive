@@ -33,11 +33,12 @@
               :style="style === 'holo' ? { transform: `rotate(${(-angle * 1.4).toFixed(2)}deg)` } : undefined"
             />
             <img
-              v-if="style !== 'holo' && coverSrc"
+              v-if="style !== 'holo' && coverSrc && !coverFailed"
               :src="coverSrc"
               alt=""
               class="vinyl-disc__label"
               draggable="false"
+              @error="coverFailed = true"
             />
             <span v-else-if="style !== 'holo'" class="vinyl-disc__label vinyl-disc__label--color" />
             <span class="vinyl-disc__hole" />
@@ -97,11 +98,12 @@
           @keydown.space.prevent="togglePlay"
         >
           <img
-            v-if="coverSrc"
+            v-if="coverSrc && !coverFailed"
             :src="coverSrc"
             alt=""
             class="vinyl-sleeve__art"
             draggable="false"
+            @error="coverFailed = true"
           />
           <div v-else class="vinyl-sleeve__art vinyl-sleeve__art--fallback" aria-hidden="true">
             <Music :size="52" />
@@ -174,6 +176,7 @@ const tonearmAngle = ref(-28)
 const { find: findAnime } = useAnimeIndex()
 const isAudio = computed(() => (props.item.mimeType || '').startsWith('audio/'))
 const fallbackCover = ref('')
+const coverFailed = ref(false)
 let coverReqId = 0
 
 const loadFallbackCover = async () => {
@@ -214,6 +217,7 @@ const coverSrc = computed(() => {
 const backdropStyle = computed(() =>
   coverSrc.value ? { backgroundImage: `url(${coverSrc.value})` } : {},
 )
+watch(coverSrc, () => (coverFailed.value = false))
 const isOpen = computed(() => props.playing)
 
 const togglePlay = () => {
