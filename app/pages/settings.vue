@@ -288,16 +288,24 @@
                 type="button"
                 class="btn btn--sm btn--ghost btn--danger session-row__signout"
                 :disabled="revokingSessionId === session.id || revokingOthers"
-                :aria-label="`Sign out ${sessionDeviceLabel(session.device)} session`"
+                :aria-label="sessionSignOutLabel(session)"
                 @click="revokeSession(session)"
               >
-                <Trash2 :size="14" aria-hidden="true" />
+                <LogOut :size="14" aria-hidden="true" />
                 {{ revokingSessionId === session.id ? 'Signing out…' : 'Sign out' }}
               </button>
             </li>
           </ul>
 
-          <p v-if="sessionActionNotice" class="card__note" role="status">{{ sessionActionNotice }}</p>
+          <p
+            v-if="sessionActionNotice"
+            ref="sessionNoticeEl"
+            class="card__note session-list__notice"
+            role="status"
+            tabindex="-1"
+          >
+            {{ sessionActionNotice }}
+          </p>
           <p v-if="sessionActionError" class="form-error" role="alert">{{ sessionActionError }}</p>
 
           <div v-if="otherSessions.length" class="session-list__actions">
@@ -662,7 +670,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, Moon, Palette, RefreshCw, Smartphone, Sun, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
@@ -816,8 +824,26 @@ const revokingSessionId = ref<string | null>(null)
 const revokingOthers = ref(false)
 const sessionActionNotice = ref('')
 const sessionActionError = ref('')
+const sessionNoticeEl = ref<HTMLElement | null>(null)
+const sessionSignOutLabel = (session: UserSession) => {
+  const label = `Sign out ${sessionDeviceLabel(session.device)} session`
+  // Two phones look identical to a screen reader without the activity time.
+  const seen = session.lastSeenAt
+    ? `last active ${formatSessionTime(session.lastSeenAt)}`
+    : session.startedAt
+      ? `started ${formatSessionTime(session.startedAt)}`
+      : ''
+  return seen ? `${label}, ${seen}` : label
+}
 const applySessionResult = (result: SessionRevokeResult) => {
   queryClient.setQueryData(queryKeys.appSessions, result.sessions)
+}
+// The revoked row's button unmounts with the list update, so land focus on the
+// status notice instead of dropping the keyboard user on the document body.
+const announceSessionAction = async (message: string) => {
+  sessionActionNotice.value = message
+  await nextTick()
+  sessionNoticeEl.value?.focus()
 }
 const revokeOtherSessions = async () => {
   if (revokingOthers.value || revokingSessionId.value) return
@@ -828,9 +854,11 @@ const revokeOtherSessions = async () => {
     const result = await api.revokeOtherSessions()
     applySessionResult(result)
     const count = result.revoked
-    sessionActionNotice.value = count
-      ? `Signed out ${count} other ${count === 1 ? 'session' : 'sessions'}.`
-      : 'No other sessions to sign out.'
+    await announceSessionAction(
+      count
+        ? `Signed out ${count} other ${count === 1 ? 'session' : 'sessions'}.`
+        : 'No other sessions to sign out.',
+    )
   } catch (error) {
     sessionActionError.value = errorMessage(error, 'Could not sign out the other sessions.')
   } finally {
@@ -845,7 +873,7 @@ const revokeSession = async (session: UserSession) => {
   try {
     const result = await api.revokeAppSession(session.id)
     applySessionResult(result)
-    sessionActionNotice.value = `${sessionDeviceLabel(session.device)} session signed out.`
+    await announceSessionAction(`${sessionDeviceLabel(session.device)} session signed out.`)
   } catch (error) {
     sessionActionError.value = errorMessage(error, 'Could not sign out that session.')
     // A 404 means the row was already gone: refresh so the stale entry leaves.
