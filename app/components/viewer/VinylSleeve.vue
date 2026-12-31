@@ -172,12 +172,15 @@ const angle = ref(0)
 const tonearmAngle = ref(-28)
 
 const { find: findAnime } = useAnimeIndex()
+const isAudio = computed(() => (props.item.mimeType || '').startsWith('audio/'))
 const fallbackCover = ref('')
 let coverReqId = 0
 
 const loadFallbackCover = async () => {
   const current = ++coverReqId
-  if (props.item.thumbUrl) {
+  // Audio's real artwork is the series/AniList cover, so a local placeholder
+  // thumbnail must never mask it.
+  if (!isAudio.value && props.item.thumbUrl) {
     fallbackCover.value = ''
     return
   }
@@ -200,7 +203,14 @@ watch(
   { immediate: true },
 )
 
-const coverSrc = computed(() => props.item.thumbUrl || fallbackCover.value || '')
+const coverSrc = computed(() => {
+  if (isAudio.value) {
+    const series = findAnime(props.item.animeId)
+    if (series?.coverUrl) return series.coverUrl
+    if (fallbackCover.value) return fallbackCover.value
+  }
+  return props.item.thumbUrl || fallbackCover.value || ''
+})
 const backdropStyle = computed(() =>
   coverSrc.value ? { backgroundImage: `url(${coverSrc.value})` } : {},
 )

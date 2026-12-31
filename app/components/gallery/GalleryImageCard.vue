@@ -117,9 +117,12 @@ const { find: findAnime, seriesName } = useAnimeIndex()
 const fallbackCover = ref('')
 let coverReqId = 0
 
+const isAudio = computed(() => (props.item.mimeType || '').startsWith('audio/'))
 const loadFallbackCover = async () => {
   const current = ++coverReqId
-  if (props.item.thumbGridUrl || props.item.thumbUrl) {
+  // Audio's real artwork is the series cover (or the AniList cover), so a
+  // local placeholder thumbnail must never mask it. Video keeps its poster.
+  if (!isAudio.value && (props.item.thumbGridUrl || props.item.thumbUrl)) {
     fallbackCover.value = ''
     return
   }
@@ -136,13 +139,21 @@ const loadFallbackCover = async () => {
   if (current === coverReqId) fallbackCover.value = url
 }
 
+const displayCover = computed(() => {
+  if (isAudio.value) {
+    const series = findAnime(props.item.animeId)
+    if (series?.coverUrl) return series.coverUrl
+    if (fallbackCover.value) return fallbackCover.value
+  }
+  return props.item.thumbGridUrl || props.item.thumbUrl || fallbackCover.value
+})
+
 watch(
   () => [props.item.thumbGridUrl, props.item.thumbUrl, props.item.animeId, findAnime(props.item.animeId)?.coverUrl],
   loadFallbackCover,
   { immediate: true },
 )
 
-const displayCover = computed(() => props.item.thumbGridUrl || props.item.thumbUrl || fallbackCover.value)
 const imageFailed = ref(false)
 const retryCount = ref(0)
 const retryTimer = ref<ReturnType<typeof setTimeout> | null>(null)
