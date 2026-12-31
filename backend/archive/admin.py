@@ -108,11 +108,11 @@ class CollectionImageInline(admin.TabularInline):
 @admin.register(Image)
 class ImageAdmin(admin.ModelAdmin):
     list_display = [
-        'preview', 'title', 'anime', 'episode', 'favourite',
+        'preview', 'title', 'kind', 'anime', 'episode', 'favourite',
         'upload_status', 'dimensions', 'uploaded_by', 'created_at',
     ]
     list_display_links = ['title']
-    list_filter = ['favourite', 'upload_status', 'anime', 'mime_type']
+    list_filter = ['kind', 'favourite', 'upload_status', 'anime', 'mime_type']
     list_select_related = ['anime', 'episode', 'uploaded_by']
     search_fields = ['title', 'scene_title', 'notes', 'description', 'characters']
     autocomplete_fields = ['anime', 'episode', 'uploaded_by']
@@ -123,7 +123,7 @@ class ImageAdmin(admin.ModelAdmin):
         'checksum_sha256', 'created_at',
     ]
     fieldsets = [
-        ('Filing', {'fields': ['anime', 'episode', 'title', 'scene_title']}),
+        ('Filing', {'fields': ['kind', 'anime', 'episode', 'title', 'scene_title']}),
         ('Description', {'fields': ['characters', 'notes', 'description', 'timecode', 'favourite']}),
         ('Bytes', {'fields': ['original', 'thumbnail', 'thumbnail_preview', 'width',
                               'height', 'mime_type', 'file_size', 'checksum_sha256',

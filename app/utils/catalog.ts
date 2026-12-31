@@ -11,10 +11,14 @@ export const cutNo = (id: string) => catalogNo(id, 'CUT', 3)
 export const animeNo = (id: string) => catalogNo(id, 'AN', 2)
 export const collectionNo = (id: string) => catalogNo(id, 'CL', 2)
 
-export const episodeNo = (episodeId?: string) => {
+export const episodeNo = (episodeId?: string | null) => {
   const n = (episodeId || '').split('-').pop() || '1'
   return `E${n.padStart(2, '0')}`
 }
+
+/** Episode badge for any archive image: artworks never show an episode code. */
+export const frameEpisodeLabel = (item: { kind?: string; episodeId?: string | null }) =>
+  item.kind === 'artwork' ? 'Artwork' : episodeNo(item.episodeId)
 
 export const formatBytes = (bytes: number) => {
   const gb = bytes / 1024 / 1024 / 1024

@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Upload"
       title="Upload"
-      description="Add screenshots to the archive. Metadata is indexed as you go."
+      description="Add episode screenshots or artworks to the archive. Metadata is indexed as you go."
     />
 
     <template v-if="isSignedIn">
@@ -32,22 +32,45 @@
     <div v-if="animeLoadError" class="upload__error" role="alert">{{ animeLoadError }}</div>
 
     <div v-if="queue.length && !modalOpen" class="up-summary">
-      <span>{{ queue.length }} {{ queue.length === 1 ? 'cut' : 'cuts' }} queued</span>
+      <span>{{ queue.length }} {{ itemNoun(queue.length) }} queued</span>
       <button type="button" class="btn btn--sm" @click="modalOpen = true">Review queue</button>
     </div>
 
     <div v-if="successCount" class="success">
       <Check :size="14" aria-hidden="true" />
-      {{ successCount }} {{ successCount === 1 ? 'cut' : 'cuts' }} added to the archive
+      {{ successCount }} {{ nounFor(successKind, successCount) }} added to the archive
     </div>
 
     <AppModal
       :open="modalOpen"
-      title="Upload cuts"
+      :title="uploadKind === 'artwork' ? 'Upload artworks' : 'Upload cuts'"
       :kicker="`${queue.length} in queue`"
       wide
       @close="closeModal"
     >
+      <div class="up-kind" role="group" aria-label="Upload type">
+        <button
+          type="button"
+          class="up-kind__btn"
+          :class="{ 'is-active': uploadKind === 'screenshot' }"
+          :aria-pressed="uploadKind === 'screenshot'"
+          :disabled="uploading"
+          @click="setUploadKind('screenshot')"
+        >
+          Episode screenshots
+        </button>
+        <button
+          type="button"
+          class="up-kind__btn"
+          :class="{ 'is-active': uploadKind === 'artwork' }"
+          :aria-pressed="uploadKind === 'artwork'"
+          :disabled="uploading"
+          @click="setUploadKind('artwork')"
+        >
+          Artwork
+        </button>
+      </div>
+
       <div v-if="activeItem" class="up-grid">
         <div class="up-preview-col">
           <div class="up-preview">
@@ -83,7 +106,7 @@
               :id="titleFieldId(activeItem.id)"
               v-model.trim="activeItem.metadata.title"
               class="field"
-              placeholder="Name this cut"
+              :placeholder="uploadKind === 'artwork' ? 'Name this artwork' : 'Name this cut'"
             />
           </label>
 
@@ -102,53 +125,55 @@
             </select>
           </label>
 
-          <div class="queue__row">
-            <label class="queue__field">
-              <span class="queue__label">Season <span class="req">*</span></span>
-              <input
-                v-model.number="activeItem.metadata.season"
-                type="number"
-                min="1"
-                class="field"
-                placeholder="1"
-                @change="episodeTitleAutofill.scheduleRefresh()"
-              />
-            </label>
-            <label class="queue__field">
-              <span class="queue__label">Episode <span class="req">*</span></span>
-              <input
-                v-model.number="activeItem.metadata.episodeNumber"
-                type="number"
-                min="1"
-                class="field"
-                placeholder="1"
-                @change="episodeTitleAutofill.scheduleRefresh()"
-              />
-            </label>
-          </div>
+          <template v-if="activeItem.metadata.kind !== 'artwork'">
+            <div class="queue__row">
+              <label class="queue__field">
+                <span class="queue__label">Season <span class="req">*</span></span>
+                <input
+                  v-model.number="activeItem.metadata.season"
+                  type="number"
+                  min="1"
+                  class="field"
+                  placeholder="1"
+                  @change="episodeTitleAutofill.scheduleRefresh()"
+                />
+              </label>
+              <label class="queue__field">
+                <span class="queue__label">Episode <span class="req">*</span></span>
+                <input
+                  v-model.number="activeItem.metadata.episodeNumber"
+                  type="number"
+                  min="1"
+                  class="field"
+                  placeholder="1"
+                  @change="episodeTitleAutofill.scheduleRefresh()"
+                />
+              </label>
+            </div>
 
-          <label class="queue__field">
-            <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
-            <input
-              :value="activeItem.metadata.episodeTitle ?? ''"
-              class="field"
-              maxlength="255"
-              placeholder="Optional — auto-filled when found"
-              aria-describedby="episode-title-hint"
-              :aria-invalid="itemHasEpisodeTitleConflict(activeItem)"
-              @input="onEpisodeTitleInput(activeItem, $event)"
-              @change="episodeTitleAutofill.scheduleRefresh()"
-            />
-            <span id="episode-title-hint" class="queue__hint">
-              Leave blank to keep this episode's current title; enter a name to title a new or untitled episode.
-            </span>
-            <span v-if="episodeTitleAutofill.hint.value" class="queue__hint">
-              {{ episodeTitleAutofill.hint.value }}
-            </span>
-            <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
-              Another queued cut for this episode has a different title — make them match before uploading.
-            </p>
-          </label>
+            <label class="queue__field">
+              <span class="queue__label">Episode title <span class="queue__optional">(optional)</span></span>
+              <input
+                :value="activeItem.metadata.episodeTitle ?? ''"
+                class="field"
+                maxlength="255"
+                placeholder="Optional — auto-filled when found"
+                aria-describedby="episode-title-hint"
+                :aria-invalid="itemHasEpisodeTitleConflict(activeItem)"
+                @input="onEpisodeTitleInput(activeItem, $event)"
+                @change="episodeTitleAutofill.scheduleRefresh()"
+              />
+              <span id="episode-title-hint" class="queue__hint">
+                Leave blank to keep this episode's current title; enter a name to title a new or untitled episode.
+              </span>
+              <span v-if="episodeTitleAutofill.hint.value" class="queue__hint">
+                {{ episodeTitleAutofill.hint.value }}
+              </span>
+              <p v-if="itemHasEpisodeTitleConflict(activeItem)" class="queue__error" role="alert">
+                Another queued cut for this episode has a different title — make them match before uploading.
+              </p>
+            </label>
+          </template>
 
           <label class="queue__field">
             <span class="queue__label">Tags <span class="req">*</span></span>
@@ -173,7 +198,7 @@
             </div>
           </label>
 
-          <label class="queue__field">
+          <label v-if="activeItem.metadata.kind !== 'artwork'" class="queue__field">
             <span class="queue__label">Timestamp</span>
             <input
               v-model.trim="activeItem.metadata.timecode"
@@ -212,7 +237,7 @@
       <template #actions>
         <div class="up-foot">
           <div v-if="queue.length" class="up-strip-row">
-            <div class="up-strip" role="group" aria-label="Queued cuts">
+            <div class="up-strip" role="group" :aria-label="uploadKind === 'artwork' ? 'Queued artworks' : 'Queued cuts'">
               <div
                 v-for="item in queue"
                 :key="item.id"
@@ -270,7 +295,7 @@
               Align episode titles for queued cuts of the same episode before uploading.
             </span>
             <span v-else-if="invalidCount" class="upload__hint">
-              Complete the fields marked * for every queued cut.
+              Complete the fields marked * for every queued {{ uploadKind === 'artwork' ? 'artwork' : 'cut' }}.
             </span>
             <button type="button" class="btn btn--ghost" :disabled="uploading" @click="clearAll">Clear queue</button>
             <button
@@ -282,7 +307,7 @@
               @click="startUpload"
             >
               <Upload :size="16" />
-              {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${pendingCount === 1 ? 'cut' : 'cuts'}` }}
+              {{ uploading ? 'Uploading…' : `Upload ${pendingCount} ${itemNoun(pendingCount)}` }}
             </button>
             <button v-else type="button" class="btn btn--primary" @click="closeModal">Done</button>
           </div>
@@ -310,7 +335,7 @@ import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
 import { api } from '~/services/api/client'
 import { invalidateUploadData, useAnimeQuery } from '~/services/api/queries'
-import type { MediaType, UploadItem } from '~/services/api/types'
+import type { ImageKind, MediaType, UploadItem } from '~/services/api/types'
 import type { AnimeSeriesSuggestion } from '~/services/anilist'
 import {
   useEpisodeTitleAutofill,
@@ -331,6 +356,22 @@ const MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 const fileInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 const queue = ref<UploadItem[]>([])
+// Modal-level mode: new files and all queued (not yet uploading) entries take
+// this kind. Episode screenshots remain the default.
+const uploadKind = ref<ImageKind>('screenshot')
+const nounFor = (kind: ImageKind, count: number) =>
+  kind === 'artwork'
+    ? count === 1 ? 'artwork' : 'artworks'
+    : count === 1 ? 'cut' : 'cuts'
+const itemNoun = (count: number) => nounFor(uploadKind.value, count)
+const successKind = ref<ImageKind>('screenshot')
+const setUploadKind = (kind: ImageKind) => {
+  uploadKind.value = kind
+  for (const item of queue.value) {
+    if (item.status === 'queued') item.metadata.kind = kind
+  }
+  if (kind === 'artwork') episodeTitleAutofill.reset()
+}
 const queryClient = useQueryClient()
 const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
@@ -352,6 +393,7 @@ const normalizeSeriesTitle = (value?: string | null) => (value ?? '').trim().toL
 // Cuts that resolve to the same episode share one title: edits mirror onto the
 // other queued cuts of that episode, and conflicting values block uploading.
 const episodeGroupKey = (item: UploadItem): string => {
+  if (item.metadata.kind === 'artwork') return ''
   const series = normalizeSeriesTitle(item.metadata.seriesName)
   const season = Number(item.metadata.season)
   const number = Number(item.metadata.episodeNumber)
@@ -361,6 +403,7 @@ const episodeGroupKey = (item: UploadItem): string => {
 }
 
 const applyEpisodeTitle = (item: UploadItem, value: string) => {
+  if (item.metadata.kind === 'artwork') return
   item.metadata.episodeTitle = value
   const key = episodeGroupKey(item)
   if (!key) return
@@ -376,10 +419,11 @@ const applyEpisodeTitle = (item: UploadItem, value: string) => {
 // the suggestion that supplied them may not be the typed series name.
 const episodeSeriesRefs = ref<Record<string, { malId: number | null; anilistId: number | null }>>({})
 const episodeTitleSnapshots = ref<Record<string, EpisodeTitleAutofillSnapshot>>({})
+const activeIsArtwork = () => activeItem.value?.metadata.kind === 'artwork'
 const episodeTitleAutofill = useEpisodeTitleAutofill({
-  getValue: () => activeItem.value?.metadata.episodeTitle ?? '',
+  getValue: () => (activeIsArtwork() ? '' : activeItem.value?.metadata.episodeTitle ?? ''),
   setValue: (value) => {
-    if (activeItem.value) applyEpisodeTitle(activeItem.value, value)
+    if (activeItem.value && !activeIsArtwork()) applyEpisodeTitle(activeItem.value, value)
   },
   getContext: () => ({
     malId: activeItem.value ? (episodeSeriesRefs.value[activeItem.value.id]?.malId ?? null) : null,
@@ -388,7 +432,7 @@ const episodeTitleAutofill = useEpisodeTitleAutofill({
       : null,
     seriesName: activeItem.value?.metadata.seriesName ?? '',
     season: activeItem.value?.metadata.season ?? 1,
-    episodeNumber: activeItem.value?.metadata.episodeNumber ?? null,
+    episodeNumber: activeIsArtwork() ? null : activeItem.value?.metadata.episodeNumber ?? null,
   }),
 })
 watch(activeId, (nextId, prevId) => {
@@ -414,12 +458,12 @@ const uploadAnnouncement = computed(() => {
   if (!total) return ''
   const done = queue.value.filter((item) => item.status === 'done').length
   const failed = queue.value.filter((item) => item.status === 'error').length
-  const cuts = total === 1 ? 'cut' : 'cuts'
+  const nouns = nounFor(queue.value[0]?.metadata.kind ?? uploadKind.value, total)
   if (uploading.value) {
-    return `Uploading ${total} ${cuts} — ${done} of ${total} done${failed ? `, ${failed} failed` : ''}.`
+    return `Uploading ${total} ${nouns} — ${done} of ${total} done${failed ? `, ${failed} failed` : ''}.`
   }
-  if (failed) return `${failed} of ${total} ${cuts} could not be uploaded.`
-  if (done) return `${done} ${cuts} added to the archive.`
+  if (failed) return `${failed} of ${total} ${nouns} could not be uploaded.`
+  if (done) return `${done} ${nouns} added to the archive.`
   return ''
 })
 
@@ -554,9 +598,11 @@ const missingFields = (item: UploadItem): string[] => {
   const missing: string[] = []
   if (!(meta.title ?? '').trim()) missing.push('Title')
   if (!(meta.seriesName ?? '').trim()) missing.push('Series Name')
-  if (!Number.isInteger(Number(meta.season)) || Number(meta.season) < 1) missing.push('Season')
-  if (!Number.isInteger(Number(meta.episodeNumber)) || Number(meta.episodeNumber) < 1) {
-    missing.push('Episode')
+  if (meta.kind !== 'artwork') {
+    if (!Number.isInteger(Number(meta.season)) || Number(meta.season) < 1) missing.push('Season')
+    if (!Number.isInteger(Number(meta.episodeNumber)) || Number(meta.episodeNumber) < 1) {
+      missing.push('Episode')
+    }
   }
   if (!tagList(item).length && !(tagDrafts.value[item.id] ?? '').trim()) missing.push('Tags')
   return missing
@@ -618,6 +664,7 @@ const addFiles = (files: File[]) => {
       progress: 0,
       status: 'queued',
       metadata: {
+        kind: uploadKind.value,
         title: '',
         seriesName: '',
         mediaType: 'series',
@@ -789,6 +836,7 @@ const clearAll = () => {
   episodeSeriesRefs.value = {}
   episodeTitleSnapshots.value = {}
   episodeTitleAutofill.reset()
+  uploadKind.value = 'screenshot'
   activeId.value = ''
   modalOpen.value = false
 }
@@ -824,6 +872,7 @@ const startUpload = async () => {
 
   uploading.value = true
   successCount.value = 0
+  successKind.value = work[0]?.metadata.kind ?? uploadKind.value
 
   // Bounded worker pool: each worker pulls the next queued cut until the list
   // drains, so uploads overlap instead of waiting one after another.
@@ -921,6 +970,42 @@ const startUpload = async () => {
   background: var(--surface);
   font-size: 13px;
   color: var(--text-2);
+}
+
+.up-kind {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+}
+.up-kind__btn {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    color var(--dur-1) var(--ease);
+}
+.up-kind__btn:hover {
+  color: var(--text);
+}
+.up-kind__btn.is-active {
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+}
+.up-kind__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Modal body: preview left, entry form right. Keep natural height inside the
@@ -1341,6 +1426,9 @@ const startUpload = async () => {
   }
   .up-add {
     margin-top: 10px;
+  }
+  .up-kind__btn {
+    min-height: 44px;
   }
   .up-thumb__remove {
     top: -8px;

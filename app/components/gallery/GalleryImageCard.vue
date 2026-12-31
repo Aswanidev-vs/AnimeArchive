@@ -51,14 +51,14 @@
       <div v-if="mode !== 'grid'" class="plate__overlay">
         <span class="plate__overlay-series">{{ seriesName(item.animeId) }}</span>
         <span class="plate__overlay-title">{{ item.title || 'Untitled' }}</span>
-        <span class="plate__overlay-ep">{{ episodeNo(item.episodeId) }}</span>
+        <span class="plate__overlay-ep">{{ frameEpisodeLabel(item) }}</span>
       </div>
     </div>
 
     <div v-if="mode === 'grid'" class="plate__meta">
       <div class="plate__row">
         <span class="plate__series">{{ seriesName(item.animeId) }}</span>
-        <span class="plate__ep">{{ episodeNo(item.episodeId) }}</span>
+        <span class="plate__ep">{{ frameEpisodeLabel(item) }}</span>
       </div>
       <h3 class="plate__title">{{ item.title || 'Untitled' }}</h3>
       <p v-if="subtitle" class="plate__sub">{{ subtitle }}</p>
@@ -77,7 +77,7 @@
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
-import { cutNo, dimensions, episodeNo, timeAgo } from '~/utils/catalog'
+import { cutNo, dimensions, frameEpisodeLabel, timeAgo } from '~/utils/catalog'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 
 const props = withDefaults(
