@@ -402,7 +402,8 @@ const setUploadKind = (kind: ImageKind) => {
   if (kind === 'artwork') episodeTitleAutofill.reset()
 }
 // Episode clips (images + video) and Episode audio share the screenshot
-// kind backend-side; the segment only gates which files are accepted.
+// kind backend-side; the segment preselects the label/defaults, but file
+// acceptance is never gated on it — any supported file just works.
 const selectSegment = (segment: 'clips' | 'audio') => {
   audioOnly.value = segment === 'audio'
   setUploadKind('screenshot')
@@ -684,10 +685,6 @@ const addFiles = (files: File[]) => {
     const isMedia = file.type.startsWith('video/') || isAudio
     if (!isImage && !isMedia) {
       rejected.push(`${file.name}: not an image, video or audio`)
-    } else if (isAudio && !audioOnly.value) {
-      rejected.push(`${file.name}: switch to Episode audio for audio files`)
-    } else if (!isAudio && audioOnly.value) {
-      rejected.push(`${file.name}: switch to Episode clips for images and video`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
     } else {
