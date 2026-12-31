@@ -192,6 +192,24 @@ class ScreenshotListTests(ArchiveBase):
         frames = self.get_list('/api/screenshots/')
         self.assertEqual(len(frames), 4)
 
+    def test_list_filters_by_media_type(self):
+        Image.objects.create(
+            anime=self.edo, title='Opening Clip', uploaded_by=self.owner,
+            width=640, height=360, mime_type='video/mp4', file_size=1024,
+        )
+        Image.objects.create(
+            anime=self.edo, title='Theme Track', uploaded_by=self.owner,
+            mime_type='audio/opus', file_size=1024,
+        )
+        videos = self.get_list('/api/screenshots/?media=video')
+        self.assertEqual([v['title'] for v in videos], ['Opening Clip'])
+        audios = self.get_list('/api/screenshots/?media=audio')
+        self.assertEqual([a['title'] for a in audios], ['Theme Track'])
+        self.assertEqual(len(self.get_list('/api/screenshots/')), 6)
+        page = self.client.get('/api/screenshots/?media=video&page=1&page_size=60').json()
+        self.assertEqual(page['total'], 1)
+        self.assertEqual(page['items'][0]['title'], 'Opening Clip')
+
     def test_paginated_list_envelope_pages_disjoint_and_complete(self):
         all_ids = [f['id'] for f in self.get_list('/api/screenshots/')]
         res1 = self.client.get('/api/screenshots/?page=1&page_size=2')

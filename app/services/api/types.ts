@@ -124,6 +124,7 @@ export interface ScreenshotFilters {
   favourite?: boolean
   tag?: string
   collectionId?: string
+  media?: 'video' | 'audio' | 'image'
 }
 
 /** Opt-in paginated screenshot list (`?page=`); absent param keeps the plain array. */

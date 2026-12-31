@@ -10,6 +10,7 @@ function normalizeFilters(filters: ScreenshotFilters): Record<string, string | b
   if (filters.favourite !== undefined) normalized.favourite = filters.favourite
   if (filters.tag) normalized.tag = filters.tag
   if (filters.collectionId) normalized.collectionId = filters.collectionId
+  if (filters.media) normalized.media = filters.media
   return normalized
 }
 
