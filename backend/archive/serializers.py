@@ -363,18 +363,48 @@ class ImageSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         return request.build_absolute_uri(path) if request else path
 
+    def _custom_cover_url(self, obj):
+        """Servable URL for an audio cut's custom cover, or '' when absent.
+
+        Local files win on this instance (the derived thumbnail is cheapest);
+        Drive-backed covers fall back to a signed preview URL so the uploaded
+        cover follows the cut everywhere and every instance, with the normal
+        frame/series chain only used when the cover is truly gone.
+        """
+        local_cover = self._file_url(obj.custom_cover) if obj.custom_cover else ''
+        if local_cover:
+            return self._file_url(obj.custom_cover_thumbnail) or local_cover
+
+        drive_file_id = getattr(obj, 'custom_cover_drive_file_id', '') or ''
+        if drive_file_id:
+            local_thumb = (
+                self._file_url(obj.custom_cover_thumbnail)
+                if obj.custom_cover_thumbnail
+                else ''
+            )
+            if local_thumb:
+                return local_thumb
+            from gdrive.models import Screenshot as DriveScreenshot
+
+            # A Drive-backed cover is only servable while its Screenshot row is
+            # available. Preserve the stored pointer when the row is missing or
+            # marked missing so a later sync can restore it, but fall through
+            # to the regular thumbnail chain meanwhile instead of a broken URL.
+            if DriveScreenshot.objects.filter(
+                google_file_id=drive_file_id,
+                status=DriveScreenshot.AVAILABLE,
+            ).exists():
+                path = build_drive_preview_path(drive_file_id)
+                request = self.context.get('request')
+                return request.build_absolute_uri(path) if request else path
+        return ''
+
     def get_thumbUrl(self, obj):
         # Audio cuts may carry a member-supplied custom cover; prefer it over
-        # the frame thumbnail so the cover shows everywhere the cut appears
-        # (gallery cards, viewer, Multimedia), not just in Multimedia. Only
-        # honour it when the file is actually servable, so a missing file falls
-        # through to the normal thumbnail/original chain instead of an empty URL.
-        if obj.custom_cover and self._file_url(obj.custom_cover):
-            return (
-                self._file_url(obj.custom_cover_thumbnail)
-                or self._file_url(obj.custom_cover)
-                or ''
-            )
+        # the frame thumbnail so the cover shows everywhere the cut appears.
+        custom_cover = self._custom_cover_url(obj)
+        if custom_cover:
+            return custom_cover
         # Prefer the local derived thumbnail when it exists on this instance;
         # otherwise fall back to the original (local or signed Drive preview).
         return (
@@ -388,15 +418,10 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def get_thumbGridUrl(self, obj):
         # Audio cuts may carry a member-supplied custom cover; prefer it over
-        # the frame thumbnail so cards everywhere show the chosen cover. Only
-        # honour it when the file is actually servable, so a missing file falls
-        # through to the normal thumbnail chain instead of an empty URL.
-        if obj.custom_cover and self._file_url(obj.custom_cover):
-            return (
-                self._file_url(obj.custom_cover_thumbnail)
-                or self._file_url(obj.custom_cover)
-                or ''
-            )
+        # the frame thumbnail so cards everywhere show the chosen cover.
+        custom_cover = self._custom_cover_url(obj)
+        if custom_cover:
+            return custom_cover
         # Smaller derived thumbnail for gallery cards; falls back to the
         # full thumbnail so older rows keep working.
         return (
@@ -410,7 +435,7 @@ class ImageSerializer(serializers.ModelSerializer):
         )
 
     def get_customCoverUrl(self, obj):
-        return self._file_url(obj.custom_cover_thumbnail) or self._file_url(obj.custom_cover) or ''
+        return self._custom_cover_url(obj)
 
     def get_originalUrl(self, obj):
         return (

@@ -145,6 +145,22 @@ def _image_payload(image) -> tuple[bytes, str] | None:
     return payload, mime_type
 
 
+def _custom_cover_payload(image) -> tuple[bytes, str] | None:
+    """``(bytes, fallback_filename)`` for an audio cut's custom cover."""
+    payload = _read_local_field(image.custom_cover)
+    fallback_name = getattr(image.custom_cover, 'name', '') or ''
+    if payload is None and image.custom_cover_drive_file_id:
+        payload = _read_drive_bytes(image.custom_cover_drive_file_id)
+        shot = DriveScreenshot.objects.filter(
+            google_file_id=image.custom_cover_drive_file_id
+        ).first()
+        if shot is not None:
+            fallback_name = shot.filename
+    if payload is None:
+        return None
+    return payload, fallback_name
+
+
 def _collection_cover_payload(collection) -> tuple[bytes, str, str] | None:
     """``(bytes, mime_type, fallback_filename)`` for an uploaded cover.
 
@@ -236,7 +252,7 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                 row['file'] = ref
                 cover_ref = None
                 try:
-                    cover_payload = _read_local_field(image.custom_cover)
+                    found_cover = _custom_cover_payload(image)
                 except Exception:
                     logger.warning(
                         'Bundle export could not read the custom cover for '
@@ -248,12 +264,12 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                         'cover bytes could not be read; exported without the '
                         'cover file.'
                     )
-                    cover_payload = None
-                if cover_payload is not None:
+                    found_cover = None
+                if found_cover is not None:
+                    cover_payload, cover_name = found_cover
                     cover_ref = _file_ref(
                         'files/custom-covers/', image.pk, cover_payload,
-                        _sniff_mime(cover_payload),
-                        getattr(image.custom_cover, 'name', ''),
+                        _sniff_mime(cover_payload), cover_name,
                     )
                     archive.writestr(cover_ref['path'], cover_payload)
                     file_bytes_total += len(cover_payload)
@@ -683,14 +699,23 @@ def import_bundle(zip_fileobj, *, user=None) -> dict:
 
         # Custom covers ride along independently of the main file restore:
         # a cut whose main bytes already existed (or were skipped) can still
-        # regain its cover. Stored locally like avatars, via the same
-        # convert+thumbnail path as a fresh upload.
+        # regain its cover. Stored through the same convert+thumbnail path as
+        # a fresh upload (importer's Drive when connected, local otherwise).
+        custom_cover_drive_warned = False
         for raw in manifest.get('images') or []:
             if not isinstance(raw, dict) or not isinstance(raw.get('customCoverFile'), dict):
                 continue
             label = f"Cut {raw.get('title') or raw.get('id') or '(untitled)'}"
             target = image_map.get(str(raw.get('id')))
             if target is None:
+                continue
+            if drive_broken:
+                if not custom_cover_drive_warned:
+                    custom_cover_drive_warned = True
+                    warnings.append(
+                        'Custom covers were not restored because Drive '
+                        'stopped accepting uploads during the import.'
+                    )
                 continue
             payload = _verified_entry_bytes(
                 archive, raw['customCoverFile'], label=label,
@@ -699,7 +724,16 @@ def import_bundle(zip_fileobj, *, user=None) -> dict:
             if payload is None:
                 continue
             try:
-                set_custom_cover(target, io.BytesIO(payload))
+                set_custom_cover(target, io.BytesIO(payload), uploader=user)
+            except GoogleReauthRequired:
+                drive_broken = True
+                if not custom_cover_drive_warned:
+                    custom_cover_drive_warned = True
+                    warnings.append(
+                        'Custom covers were not restored because Drive '
+                        'stopped accepting uploads during the import.'
+                    )
+                continue
             except Exception:
                 logger.warning(
                     'Bundle import could not store custom cover for %s.',

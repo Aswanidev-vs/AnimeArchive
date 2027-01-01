@@ -7,6 +7,7 @@ The bytes land on the configured storage; the database records the location as a
 import hashlib
 import io
 import ipaddress
+import logging
 import socket
 import urllib.parse
 import urllib.request
@@ -25,6 +26,8 @@ from gdrive import services as drive_services
 from gdrive.exceptions import GoogleReauthRequired
 from gdrive.models import Screenshot as DriveScreenshot
 from storage.models import ImageLocation, StorageAccount
+
+logger = logging.getLogger(__name__)
 
 THUMBNAIL_MAX_EDGE = 1200
 THUMBNAIL_QUALITY = 82
@@ -171,6 +174,7 @@ def _placeholder_thumbnail() -> ContentFile:
 
 
 _COVER_MAX_BYTES = 5 * 1024 * 1024
+AUDIO_COVER_SERIES_NAME = 'Audio Covers'
 
 
 def _validate_cover_url(url: str) -> None:
@@ -562,7 +566,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     try:
         image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
         if cover is not None and (mime_type or '').lower().startswith('audio/'):
-            set_custom_cover(image, cover)
+            set_custom_cover(image, cover, uploader=uploader)
     except Exception:
         # A landed Drive upload must not outlive a rolled-back archive row.
         if drive_shot is not None:
@@ -602,37 +606,151 @@ def prune_empty_parents(anime_id, episode_id) -> None:
         Anime.objects.filter(pk=anime_id).delete()
 
 
-def set_custom_cover(image: Image, upload) -> None:
-    """Replace an audio cut's member-supplied cover (canonical stored form
-    plus a derived thumbnail), kept on local disk like profile avatars:
-    covers are small derived artwork, never Drive originals."""
+def _delete_local_cover_field(field, name: str, storage) -> None:
+    if not name or storage is None:
+        return
+    try:
+        if storage.exists(name):
+            storage.delete(name)
+    except Exception:
+        logger.warning('Could not delete local audio cover %s.', name, exc_info=True)
+
+
+def _cleanup_drive_cover_file(file_id: str) -> None:
+    """Best-effort removal of a Drive-backed audio cover."""
+    if not file_id:
+        return
+    try:
+        shot = (
+            DriveScreenshot.objects.filter(google_file_id=file_id)
+            .select_related('connection')
+            .first()
+        )
+        if shot is not None:
+            drive_services.delete_screenshot(
+                shot, folder_name=AUDIO_COVER_SERIES_NAME
+            )
+        else:
+            drive_services.delete_cached_drive_file(file_id)
+    except Exception:
+        logger.warning(
+            'Could not clean up Drive audio cover %s.', file_id, exc_info=True
+        )
+
+
+def set_custom_cover(image: Image, upload, *, uploader=None) -> None:
+    """Replace an audio cut's member-supplied cover.
+
+    The canonical cover image is uploaded to the acting member's Drive under
+    ``ScreenshotLibrary/Audio Covers`` when they have a connected Drive, or
+    stored locally otherwise. A derived thumbnail always stays on local disk so
+    gallery cards stay light; the uploaded cover is cleaned up when replaced.
+    """
+    if hasattr(upload, 'seek'):
+        upload.seek(0)
     payload = upload.read() if hasattr(upload, 'read') else bytes(upload)
     if len(payload) > _COVER_MAX_BYTES:
         raise serializers.ValidationError(
             {'file': 'That cover is larger than 5 MB.'}
         )
-    converted, _mime, extension, _w, _h = _convert_to_storage_format(io.BytesIO(payload))
+    converted, mime_type, extension, _w, _h = _convert_to_storage_format(
+        io.BytesIO(payload)
+    )
     thumbnail = build_thumbnail(io.BytesIO(converted))
-    if image.custom_cover:
-        image.custom_cover.delete(save=False)
-    if image.custom_cover_thumbnail:
-        image.custom_cover_thumbnail.delete(save=False)
-    image.custom_cover.save(
-        f'cover{extension}', ContentFile(converted), save=False
+
+    owner = uploader if uploader is not None else image.uploaded_by
+    connection = _drive_connection_for(owner)
+    original_name = getattr(upload, 'name', '') or 'cover'
+    stem = Path(original_name).stem or 'cover'
+    stored_name = f'{stem}{extension}'
+
+    old_local_name = image.custom_cover.name if image.custom_cover else ''
+    old_local_storage = image.custom_cover.storage if image.custom_cover else None
+    old_thumb_name = (
+        image.custom_cover_thumbnail.name if image.custom_cover_thumbnail else ''
     )
-    image.custom_cover_thumbnail.save(
-        f'{image.pk}.jpg', thumbnail, save=False
+    old_thumb_storage = (
+        image.custom_cover_thumbnail.storage if image.custom_cover_thumbnail else None
     )
-    image.save(update_fields=['custom_cover', 'custom_cover_thumbnail', 'updated_at'])
+    old_drive_id = image.custom_cover_drive_file_id or ''
+
+    drive_file_id = ''
+    try:
+        if connection is not None:
+            drive_shot = drive_services.upload_screenshot(
+                connection,
+                owner,
+                ContentFile(converted, name=stored_name),
+                stored_name,
+                mime_type,
+                description=f'Audio cover: {image.title or image.pk}',
+                series_name=AUDIO_COVER_SERIES_NAME,
+            )
+            drive_file_id = drive_shot.google_file_id
+            # Seeding the preview cache is best-effort and must never fail a
+            # landed Drive upload.
+            try:
+                drive_services.store_cached_drive_bytes(drive_file_id, converted)
+            except Exception:
+                pass
+            image.custom_cover = ''
+            image.custom_cover_drive_file_id = drive_file_id
+        else:
+            image.custom_cover_drive_file_id = ''
+            image.custom_cover.save(
+                stored_name, ContentFile(converted), save=False
+            )
+        image.custom_cover_thumbnail.save(
+            f'{image.pk or "cover"}.jpg', thumbnail, save=False
+        )
+        image.save(update_fields=[
+            'custom_cover', 'custom_cover_thumbnail',
+            'custom_cover_drive_file_id', 'updated_at',
+        ])
+    except Exception:
+        # A Drive upload that landed before the row save must not be orphaned.
+        if drive_file_id:
+            _cleanup_drive_cover_file(drive_file_id)
+        raise
+
+    if old_local_name and (
+        connection is not None or old_local_name != image.custom_cover.name
+    ):
+        _delete_local_cover_field(image.custom_cover, old_local_name, old_local_storage)
+    if old_thumb_name and old_thumb_name != image.custom_cover_thumbnail.name:
+        _delete_local_cover_field(
+            image.custom_cover_thumbnail, old_thumb_name, old_thumb_storage
+        )
+    if old_drive_id and old_drive_id != image.custom_cover_drive_file_id:
+        _cleanup_drive_cover_file(old_drive_id)
 
 
 def clear_custom_cover(image: Image) -> None:
     """Remove a cut's custom cover; display falls back to series/AniList."""
-    if image.custom_cover:
-        image.custom_cover.delete(save=False)
-    if image.custom_cover_thumbnail:
-        image.custom_cover_thumbnail.delete(save=False)
-    image.save(update_fields=['custom_cover', 'custom_cover_thumbnail', 'updated_at'])
+    old_local_name = image.custom_cover.name if image.custom_cover else ''
+    old_local_storage = image.custom_cover.storage if image.custom_cover else None
+    old_thumb_name = (
+        image.custom_cover_thumbnail.name if image.custom_cover_thumbnail else ''
+    )
+    old_thumb_storage = (
+        image.custom_cover_thumbnail.storage if image.custom_cover_thumbnail else None
+    )
+    old_drive_id = image.custom_cover_drive_file_id or ''
+    image.custom_cover = ''
+    image.custom_cover_thumbnail = ''
+    image.custom_cover_drive_file_id = ''
+    image.save(update_fields=[
+        'custom_cover', 'custom_cover_thumbnail',
+        'custom_cover_drive_file_id', 'updated_at',
+    ])
+    if old_local_name:
+        _delete_local_cover_field(image.custom_cover, old_local_name, old_local_storage)
+    if old_thumb_name:
+        _delete_local_cover_field(
+            image.custom_cover_thumbnail, old_thumb_name, old_thumb_storage
+        )
+    if old_drive_id:
+        _cleanup_drive_cover_file(old_drive_id)
 
 
 def remove_image(image: Image) -> None:
@@ -645,7 +763,7 @@ def remove_image(image: Image) -> None:
     collection entries, the archive frame) go together in one transaction.
     """
     series_name = image.anime.title if image.anime_id else ''
-    drive_shots = []
+    drive_deletes = []
     for location in image.locations.select_related('storage_account'):
         if location.storage_account.provider != StorageAccount.GDRIVE:
             continue
@@ -655,20 +773,33 @@ def remove_image(image: Image) -> None:
             .first()
         )
         if drive_shot is not None:
-            drive_shots.append(drive_shot)
+            drive_deletes.append((drive_shot, series_name))
+    if image.custom_cover_drive_file_id:
+        cover_shot = (
+            DriveScreenshot.objects.filter(
+                google_file_id=image.custom_cover_drive_file_id
+            )
+            .select_related('connection')
+            .first()
+        )
+        if cover_shot is not None:
+            drive_deletes.append((cover_shot, AUDIO_COVER_SERIES_NAME))
 
-    for drive_shot in drive_shots:
-        # Removing the last file from ScreenshotLibrary/<series> should also
+    for drive_shot, folder_name in drive_deletes:
+        # Removing the last file from ScreenshotLibrary/<folder> should also
         # remove that now-empty folder from the member's Drive.
-        drive_services.delete_drive_file(drive_shot, folder_name=series_name)
+        drive_services.delete_drive_file(drive_shot, folder_name=folder_name)
 
     anime_id = image.anime_id
     episode_id = image.episode_id
 
     with transaction.atomic():
-        for drive_shot in drive_shots:
+        for drive_shot, _folder_name in drive_deletes:
             drive_shot.delete()
-        for field in (image.original, image.thumbnail):
+        for field in (
+            image.original, image.thumbnail,
+            image.custom_cover, image.custom_cover_thumbnail,
+        ):
             if field:
                 field.delete(save=False)
         image.delete()
