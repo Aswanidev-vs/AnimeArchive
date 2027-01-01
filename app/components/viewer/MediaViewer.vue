@@ -53,11 +53,18 @@ const fetching = ref(true)
 const failed = ref(false)
 const pct = ref<number | null>(0)
 const hostEl = ref<HTMLDivElement | null>(null)
-const videoAspectRatio = ref<{ w: number; h: number } | null>(null)
+const videoAspectRatio = ref<{ w: number; h: number } | null>(
+  props.item.width && props.item.height
+    ? { w: props.item.width, h: props.item.height }
+    : null,
+)
 const hostStyle = computed(() => {
-  if (!isVideo.value || !videoAspectRatio.value) return undefined
-  const { w, h } = videoAspectRatio.value
-  return { '--host-cap': `${(w / h) * 100}cqh` }
+  if (!isVideo.value) return undefined
+  const ratio = videoAspectRatio.value
+  const w = ratio?.w ?? (props.item.width && props.item.height ? props.item.width : null)
+  const h = ratio?.h ?? (props.item.width && props.item.height ? props.item.height : null)
+  if (!w || !h) return undefined
+  return { '--host-cap': `${(w / h) * 100}cqh`, '--host-ar': `${w / h}` }
 })
 const playing = ref(false)
 const progress = ref(0)
@@ -102,7 +109,10 @@ function disposePlayer() {
 async function load() {
   const seq = ++loadSeq
   disposePlayer()
-  videoAspectRatio.value = null
+  videoAspectRatio.value =
+    props.item.width && props.item.height
+      ? { w: props.item.width, h: props.item.height }
+      : null
   if (!props.item.originalUrl) {
     fetching.value = false
     failed.value = true
@@ -315,7 +325,6 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__host {
   position: relative;
-  width: min(1100px, 100%);
   /* Keep the player inside the stage height on short/wide screens; the cap
      tracks the media's intrinsic ratio (see --host-cap) instead of 16:9. */
   width: min(1100px, 100%, var(--host-cap, 177.78cqh));
@@ -378,9 +387,14 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__host:fullscreen,
 .mediaviewer__host:-webkit-full-screen {
-  width: 100vw;
-  height: 100vh;
-  max-width: none;
+  /* Constrain by both viewport dimensions using the media's own ratio instead
+     of forcing 100vw x 100vh, so portrait/ultra-wide clips (and their control
+     bar) stay inside the fullscreen viewport. */
+  width: auto;
+  height: auto;
+  max-width: 100vw;
+  max-height: 100vh;
+  aspect-ratio: var(--host-ar, 16 / 9);
   margin: 0;
 }
 .mediaviewer__host:fullscreen .mediaviewer__vinyl-wrap,
