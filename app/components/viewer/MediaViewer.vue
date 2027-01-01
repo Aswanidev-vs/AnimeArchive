@@ -362,6 +362,18 @@ onBeforeUnmount(() => {
 .mediaviewer__host:-webkit-full-screen .mediaviewer__vinyl-wrap {
   inset: 0 0 3em 0;
 }
+/* Portrait-phone fullscreen: the wrap is viewport-tall, so the assembly's
+   height-driven size (320px tall) becomes ~486px wide by aspect ratio and
+   the disc/tonearm crop off the narrow stage's right edge. Size by width
+   instead (height follows the 1.52 ratio), capped so height fits too. */
+@media (max-width: 640px) {
+  .mediaviewer__host:fullscreen :deep(.vinyl-assembly),
+  .mediaviewer__host:-webkit-full-screen :deep(.vinyl-assembly) {
+    width: min(92%, 640px, calc(80vh * 1.52));
+    height: auto;
+    max-height: 88%;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {
     transition: none;
