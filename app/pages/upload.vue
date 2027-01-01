@@ -1666,7 +1666,6 @@ const startUpload = async () => {
     padding: 5px 10px;
     font-size: 12px;
   }
-}
   .up-summary {
     flex-wrap: wrap;
   }
