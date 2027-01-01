@@ -154,6 +154,8 @@
         :selected="emptySelection"
         :selectable="false"
         :editable="isSignedIn"
+        :empty-title="emptyTitle"
+        :empty-description="emptyDescription"
         @open="openViewer"
         @toggle-favourite="handleFav"
       />
@@ -196,7 +198,7 @@
 
     <ImageViewer
       v-if="viewerOpen"
-      :items="allScreenshots"
+      :items="viewerItems"
       :start-id="viewerStart"
       @close="viewerOpen = false"
     />
@@ -241,6 +243,7 @@ const allAnime = computed(() => animeData.value ?? [])
 const allCollections = computed<Collection[]>(() => collectionsData.value ?? [])
 const viewerOpen = ref(false)
 const viewerStart = ref('')
+const viewerItems = ref<Screenshot[]>([])
 const filter = ref<{ kind: 'all' | 'cuts' | 'vid' | 'aud' | 'favourites' | 'series'; id?: string }>({ kind: 'all' })
 const emptySelection = new Set<string>()
 
@@ -299,9 +302,43 @@ const visibleCuts = computed(() => {
   return allScreenshots.value.slice(0, 12)
 })
 
+const emptyTitle = computed(() => {
+  switch (filter.value.kind) {
+    case 'cuts':
+      return 'No cuts yet'
+    case 'vid':
+      return 'No videos yet'
+    case 'aud':
+      return 'No audio yet'
+    case 'favourites':
+      return 'No favourites yet'
+    case 'series':
+      return 'No cuts in this series yet'
+    default:
+      return 'No cuts yet'
+  }
+})
+const emptyDescription = computed(() => {
+  switch (filter.value.kind) {
+    case 'cuts':
+      return 'Upload a screenshot and it will show up here.'
+    case 'vid':
+      return 'Upload a clip and it will show up here with its poster frame.'
+    case 'aud':
+      return 'Upload a track and it will show up here.'
+    case 'favourites':
+      return 'Star a cut and it will show up here.'
+    case 'series':
+      return 'Upload a cut for this series and it will show up here.'
+    default:
+      return 'Upload a screenshot and it will be filed here as a cut.'
+  }
+})
+
 const animeName = (id: string) => allAnime.value.find((a) => a.id === id)?.title ?? ''
 const subtitle = (s: Screenshot) => s.notes || s.description || s.sceneTitle || ''
-const openViewer = (id: string) => {
+const openViewer = (id: string, items: Screenshot[] = visibleCuts.value) => {
+  viewerItems.value = items.some((s) => s.id === id) ? items : allScreenshots.value
   viewerStart.value = id
   viewerOpen.value = true
 }

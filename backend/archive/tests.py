@@ -1692,6 +1692,47 @@ class CustomCoverTests(ArchiveBase):
         )
         self.assertIn(res.status_code, (401, 403))
 
+    def test_local_thumbnail_serves_when_canonical_cover_is_missing(self):
+        res = self.client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.audio.refresh_from_db()
+        self.audio.custom_cover.storage.delete(self.audio.custom_cover.name)
+
+        detail = self.client.get(f'/api/screenshots/{self.audio.pk}/')
+        self.assertEqual(detail.status_code, status.HTTP_200_OK, detail.content)
+        payload = detail.json()
+        self.assertIn('/media/', payload['customCoverUrl'])
+        self.assertEqual(payload['thumbUrl'], payload['customCoverUrl'])
+        self.assertEqual(payload['thumbGridUrl'], payload['customCoverUrl'])
+
+    def test_custom_cover_url_is_cached_per_object_on_serializer(self):
+        from unittest import mock
+
+        from archive.serializers import ImageSerializer
+
+        serializer = ImageSerializer(context={})
+        with mock.patch.object(
+            ImageSerializer,
+            '_resolve_custom_cover_url',
+            return_value='https://example.com/cover.jpg',
+        ) as resolve:
+            self.assertEqual(
+                serializer.get_thumbUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+            self.assertEqual(
+                serializer.get_thumbGridUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+            self.assertEqual(
+                serializer.get_customCoverUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+        resolve.assert_called_once_with(self.audio)
+
     def _create_drive_connection(self, account_id='g-audio-cover'):
         from gdrive.models import GoogleDriveConnection
 

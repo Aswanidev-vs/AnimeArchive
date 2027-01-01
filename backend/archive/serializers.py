@@ -363,27 +363,33 @@ class ImageSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         return request.build_absolute_uri(path) if request else path
 
-    def _custom_cover_url(self, obj):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._custom_cover_url_cache = {}
+
+    def _resolve_custom_cover_url(self, obj):
         """Servable URL for an audio cut's custom cover, or '' when absent.
 
-        Local files win on this instance (the derived thumbnail is cheapest);
-        Drive-backed covers fall back to a signed preview URL so the uploaded
-        cover follows the cut everywhere and every instance, with the normal
-        frame/series chain only used when the cover is truly gone.
+        Local files win on this instance; the derived thumbnail is valid even
+        when the canonical local original is missing, and the canonical original
+        covers a missing thumbnail. Drive-backed covers fall back to a signed
+        preview URL so the uploaded cover follows the cut everywhere and every
+        instance, with the normal frame/series chain used only when the cover is
+        truly gone.
         """
+        local_thumb = (
+            self._file_url(obj.custom_cover_thumbnail)
+            if obj.custom_cover_thumbnail
+            else ''
+        )
         local_cover = self._file_url(obj.custom_cover) if obj.custom_cover else ''
         if local_cover:
-            return self._file_url(obj.custom_cover_thumbnail) or local_cover
+            return local_thumb or local_cover
+        if local_thumb:
+            return local_thumb
 
         drive_file_id = getattr(obj, 'custom_cover_drive_file_id', '') or ''
         if drive_file_id:
-            local_thumb = (
-                self._file_url(obj.custom_cover_thumbnail)
-                if obj.custom_cover_thumbnail
-                else ''
-            )
-            if local_thumb:
-                return local_thumb
             from gdrive.models import Screenshot as DriveScreenshot
 
             # A Drive-backed cover is only servable while its Screenshot row is
@@ -398,6 +404,14 @@ class ImageSerializer(serializers.ModelSerializer):
                 request = self.context.get('request')
                 return request.build_absolute_uri(path) if request else path
         return ''
+
+    def _custom_cover_url(self, obj):
+        # Each list row resolves its cover for thumbUrl, thumbGridUrl, and
+        # customCoverUrl; cache per object so storage and Drive checks run once.
+        key = obj.pk if obj.pk is not None else id(obj)
+        if key not in self._custom_cover_url_cache:
+            self._custom_cover_url_cache[key] = self._resolve_custom_cover_url(obj)
+        return self._custom_cover_url_cache[key]
 
     def get_thumbUrl(self, obj):
         # Audio cuts may carry a member-supplied custom cover; prefer it over
