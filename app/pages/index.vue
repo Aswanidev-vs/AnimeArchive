@@ -69,10 +69,10 @@
       </div>
     </div>
 
-    <!-- Latest cuts with working pill filters -->
+    <!-- Latest media with working pill filters -->
     <section class="block">
       <div class="section-head">
-        <h2 class="section-title">Latest cuts</h2>
+        <h2 class="section-title">Latest</h2>
         <NuxtLink to="/recent" class="section-link">View all <ArrowUpRight :size="13" /></NuxtLink>
       </div>
       <div
@@ -89,8 +89,38 @@
           :aria-pressed="filter.kind === 'all'"
           @click="filter = { kind: 'all' }"
         >
-          <span class="pill__label">All cuts</span>
+          <span class="pill__label">All</span>
           <span class="pill__count">{{ allScreenshots.length }}</span>
+        </button>
+        <button
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'cuts' }"
+          :aria-pressed="filter.kind === 'cuts'"
+          @click="filter = { kind: 'cuts' }"
+        >
+          <span class="pill__label">Cuts</span>
+          <span class="pill__count">{{ screenshotCount }}</span>
+        </button>
+        <button
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'vid' }"
+          :aria-pressed="filter.kind === 'vid'"
+          @click="filter = { kind: 'vid' }"
+        >
+          <span class="pill__label">Vid</span>
+          <span class="pill__count">{{ videoCount }}</span>
+        </button>
+        <button
+          type="button"
+          class="pill"
+          :class="{ 'is-active': filter.kind === 'aud' }"
+          :aria-pressed="filter.kind === 'aud'"
+          @click="filter = { kind: 'aud' }"
+        >
+          <span class="pill__label">Aud</span>
+          <span class="pill__count">{{ audioCount }}</span>
         </button>
         <button
           type="button"
@@ -211,7 +241,7 @@ const allAnime = computed(() => animeData.value ?? [])
 const allCollections = computed<Collection[]>(() => collectionsData.value ?? [])
 const viewerOpen = ref(false)
 const viewerStart = ref('')
-const filter = ref<{ kind: 'all' | 'favourites' | 'series'; id?: string }>({ kind: 'all' })
+const filter = ref<{ kind: 'all' | 'cuts' | 'vid' | 'aud' | 'favourites' | 'series'; id?: string }>({ kind: 'all' })
 const emptySelection = new Set<string>()
 
 const featured = computed(() => allScreenshots.value[0])
@@ -252,6 +282,20 @@ const visibleCuts = computed(() => {
   const f = filter.value
   if (f.kind === 'favourites') return allScreenshots.value.filter((s) => s.favourite)
   if (f.kind === 'series') return allScreenshots.value.filter((s) => s.animeId === f.id)
+  if (f.kind === 'cuts') {
+    return allScreenshots.value
+      .filter((s) => {
+        const m = s.mimeType || ''
+        return !m.startsWith('video/') && !m.startsWith('audio/')
+      })
+      .slice(0, 12)
+  }
+  if (f.kind === 'vid') {
+    return allScreenshots.value.filter((s) => (s.mimeType || '').startsWith('video/')).slice(0, 12)
+  }
+  if (f.kind === 'aud') {
+    return allScreenshots.value.filter((s) => (s.mimeType || '').startsWith('audio/')).slice(0, 12)
+  }
   return allScreenshots.value.slice(0, 12)
 })
 
