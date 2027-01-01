@@ -225,7 +225,7 @@
 
       <div v-if="isSignedIn && fromMultimedia && isAudioCurrent" class="panel__collection">
         <p class="panel__label">Custom cover</p>
-        <p class="danger__note">Shown wherever this cut appears. Removing it falls back to the AniList cover.</p>
+        <p class="danger__note">Shown as this cut's card artwork wherever it appears. Removing it falls back to the AniList cover.</p>
         <div class="danger__actions">
           <button type="button" class="btn btn--ghost" :disabled="coverBusy" @click="pickCustomCover">
             {{ coverBusy ? 'Uploading…' : current.customCoverUrl ? 'Change cover' : 'Upload cover' }}

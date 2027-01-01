@@ -366,8 +366,10 @@ class ImageSerializer(serializers.ModelSerializer):
     def get_thumbUrl(self, obj):
         # Audio cuts may carry a member-supplied custom cover; prefer it over
         # the frame thumbnail so the cover shows everywhere the cut appears
-        # (gallery cards, viewer, Multimedia), not just in Multimedia.
-        if obj.custom_cover:
+        # (gallery cards, viewer, Multimedia), not just in Multimedia. Only
+        # honour it when the file is actually servable, so a missing file falls
+        # through to the normal thumbnail/original chain instead of an empty URL.
+        if obj.custom_cover and self._file_url(obj.custom_cover):
             return (
                 self._file_url(obj.custom_cover_thumbnail)
                 or self._file_url(obj.custom_cover)
@@ -386,8 +388,10 @@ class ImageSerializer(serializers.ModelSerializer):
 
     def get_thumbGridUrl(self, obj):
         # Audio cuts may carry a member-supplied custom cover; prefer it over
-        # the frame thumbnail so cards everywhere show the chosen cover.
-        if obj.custom_cover:
+        # the frame thumbnail so cards everywhere show the chosen cover. Only
+        # honour it when the file is actually servable, so a missing file falls
+        # through to the normal thumbnail chain instead of an empty URL.
+        if obj.custom_cover and self._file_url(obj.custom_cover):
             return (
                 self._file_url(obj.custom_cover_thumbnail)
                 or self._file_url(obj.custom_cover)

@@ -201,6 +201,7 @@ export interface UploadItem {
   error?: string
   coverFile?: File
   coverPreviewUrl?: string
+  coverError?: string
   metadata: UploadMetadata
   // Media uploads: filled by the browser transcode step before sending.
   poster?: Blob

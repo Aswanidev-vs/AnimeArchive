@@ -561,6 +561,8 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
 
     try:
         image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+        if cover is not None and (mime_type or '').lower().startswith('audio/'):
+            set_custom_cover(image, cover)
     except Exception:
         # A landed Drive upload must not outlive a rolled-back archive row.
         if drive_shot is not None:
@@ -571,9 +573,6 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
             except Exception:
                 pass
         raise
-
-    if cover is not None and (mime_type or '').lower().startswith('audio/'):
-        set_custom_cover(image, cover)
 
     return image
 

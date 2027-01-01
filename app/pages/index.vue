@@ -498,7 +498,7 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-@container (min-width: 1000px) {
+@container (min-width: 1160px) {
   .stats {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }

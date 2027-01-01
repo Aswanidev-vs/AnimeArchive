@@ -317,6 +317,7 @@
               </div>
             </div>
             <span class="queue__hint">PNG, JPEG, WebP or GIF, up to 5 MB. Falls back to the series cover if left empty.</span>
+            <p v-if="activeItem.coverError" class="queue__error" role="alert">{{ activeItem.coverError }}</p>
             <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only" aria-label="Choose a cover image" @change="onCoverFile" />
           </label>
 
@@ -811,11 +812,12 @@ const onCoverFile = (e: Event) => {
   input.value = ''
   const item = activeItem.value
   if (!item || !file) return
-  if (!file.type.startsWith('image/') || file.size > 5 * 1024 * 1024) {
-    selectionError.value = 'Cover must be a PNG, JPEG, WebP or GIF up to 5 MB.'
+  const allowedCoverTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+  if (!allowedCoverTypes.has(file.type.toLowerCase()) || file.size > 5 * 1024 * 1024) {
+    item.coverError = 'Cover must be a PNG, JPEG, WebP or GIF up to 5 MB.'
     return
   }
-  selectionError.value = ''
+  item.coverError = undefined
   if (item.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
   item.coverFile = file
   item.coverPreviewUrl = URL.createObjectURL(file)
@@ -826,6 +828,7 @@ const removeCover = (id: string) => {
   if (item.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
   item.coverFile = undefined
   item.coverPreviewUrl = undefined
+  item.coverError = undefined
 }
 
 const onPick = (e: Event) => {
@@ -1102,15 +1105,18 @@ const uploadOne = async (item: UploadItem) => {
     }
     const uploaded = await api.upload(item)
     item.progress = 100
-    item.status = 'done'
-    successCount.value++
     if (item.coverFile) {
       try {
         await api.uploadCustomCover(uploaded.id, item.coverFile)
       } catch (error) {
+        item.status = 'error'
         item.error = error instanceof Error ? error.message : 'Cover upload failed'
+        item.coverError = item.error
+        return
       }
     }
+    item.status = 'done'
+    successCount.value++
   } catch (error) {
     item.status = 'error'
     item.error = error instanceof Error ? error.message : 'Upload failed'
