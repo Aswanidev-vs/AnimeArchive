@@ -1692,6 +1692,317 @@ class CustomCoverTests(ArchiveBase):
         )
         self.assertIn(res.status_code, (401, 403))
 
+    def test_local_thumbnail_serves_when_canonical_cover_is_missing(self):
+        res = self.client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.audio.refresh_from_db()
+        self.audio.custom_cover.storage.delete(self.audio.custom_cover.name)
+
+        detail = self.client.get(f'/api/screenshots/{self.audio.pk}/')
+        self.assertEqual(detail.status_code, status.HTTP_200_OK, detail.content)
+        payload = detail.json()
+        self.assertIn('/media/', payload['customCoverUrl'])
+        self.assertEqual(payload['thumbUrl'], payload['customCoverUrl'])
+        self.assertEqual(payload['thumbGridUrl'], payload['customCoverUrl'])
+
+    def test_custom_cover_url_is_cached_per_object_on_serializer(self):
+        from unittest import mock
+
+        from archive.serializers import ImageSerializer
+
+        serializer = ImageSerializer(context={})
+        with mock.patch.object(
+            ImageSerializer,
+            '_resolve_custom_cover_url',
+            return_value='https://example.com/cover.jpg',
+        ) as resolve:
+            self.assertEqual(
+                serializer.get_thumbUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+            self.assertEqual(
+                serializer.get_thumbGridUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+            self.assertEqual(
+                serializer.get_customCoverUrl(self.audio),
+                'https://example.com/cover.jpg',
+            )
+        resolve.assert_called_once_with(self.audio)
+
+    def _create_drive_connection(self, account_id='g-audio-cover'):
+        from gdrive.models import GoogleDriveConnection
+
+        return GoogleDriveConnection.objects.create(
+            user=self.owner,
+            google_account_id=account_id,
+            google_email='owner@example.com',
+            drive_folder_id='folder-audio-cover',
+            is_connected=True,
+        )
+
+    def _fake_drive_upload(self, uploaded, file_ids):
+        from types import SimpleNamespace
+
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        pending = list(file_ids)
+
+        def fake_upload(connection, user, file_obj, filename, mime_type,
+                        description='', tags='', series_name=''):
+            file_obj.seek(0)
+            payload = file_obj.read()
+            file_obj.seek(0)
+            google_file_id = pending.pop(0)
+            uploaded.append({
+                'connection': connection,
+                'user': user,
+                'filename': filename,
+                'mime_type': mime_type,
+                'description': description,
+                'series_name': series_name,
+                'payload': payload,
+                'google_file_id': google_file_id,
+            })
+            DriveScreenshot.objects.create(
+                connection=connection,
+                uploaded_by=user,
+                google_file_id=google_file_id,
+                filename=filename,
+                mime_type=mime_type,
+                status=DriveScreenshot.AVAILABLE,
+            )
+            return SimpleNamespace(google_file_id=google_file_id)
+
+        return fake_upload
+
+    def test_drive_backed_custom_cover_lands_in_audio_covers_folder(self):
+        from unittest import mock
+
+        from gdrive import services as drive_services
+
+        self.audio.uploaded_by = self.owner
+        self.audio.save(update_fields=['uploaded_by'])
+        connection = self._create_drive_connection()
+        uploaded = []
+        with mock.patch(
+            'gdrive.services.upload_screenshot',
+            self._fake_drive_upload(uploaded, ['audio-cover-drive-1']),
+        ):
+            res = self.client.post(
+                f'/api/screenshots/{self.audio.pk}/custom-cover/',
+                {'file': self._cover_upload()}, format='multipart',
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(len(uploaded), 1)
+        call = uploaded[0]
+        self.assertEqual(call['connection'].pk, connection.pk)
+        self.assertEqual(call['user'].pk, self.owner.pk)
+        self.assertEqual(call['series_name'], 'Audio Covers')
+        self.assertIn(call['mime_type'], {'image/avif', 'image/webp'})
+        self.assertEqual(call['description'], 'Audio cover: Ending Theme')
+
+        self.audio.refresh_from_db()
+        self.assertEqual(
+            self.audio.custom_cover_drive_file_id, 'audio-cover-drive-1'
+        )
+        self.assertFalse(self.audio.custom_cover)
+        self.assertTrue(self.audio.custom_cover_thumbnail)
+        cached = drive_services.get_cached_drive_path('audio-cover-drive-1')
+        self.assertIsNotNone(cached)
+        self.assertEqual(cached.read_bytes(), call['payload'])
+        self.assertIn('/media/', res.json()['customCoverUrl'])
+
+        # Another instance without this local thumbnail still gets the chosen
+        # cover everywhere via the signed Drive preview.
+        self.audio.custom_cover_thumbnail.storage.delete(
+            self.audio.custom_cover_thumbnail.name
+        )
+        detail = self.client.get(f'/api/screenshots/{self.audio.pk}/')
+        self.assertEqual(detail.status_code, status.HTTP_200_OK, detail.content)
+        for key in ('customCoverUrl', 'thumbUrl', 'thumbGridUrl'):
+            self.assertIn(
+                '/api/drive/files/audio-cover-drive-1/preview/?exp=',
+                detail.json()[key],
+            )
+        with mock.patch(
+            'gdrive.services.download_screenshot',
+            return_value=iter([b'remote-bytes']),
+        ) as download:
+            preview = self.client.get(detail.json()['customCoverUrl'])
+            self.assertEqual(preview.status_code, status.HTTP_200_OK)
+            self.assertEqual(
+                b''.join(preview.streaming_content), call['payload']
+            )
+        self.assertEqual(download.call_count, 0)
+
+    def test_replacing_and_clearing_drive_cover_cleans_up_drive_assets(self):
+        from unittest import mock
+
+        self.audio.uploaded_by = self.owner
+        self.audio.save(update_fields=['uploaded_by'])
+        self._create_drive_connection()
+        uploaded = []
+        fake_upload = self._fake_drive_upload(
+            uploaded, ['audio-cover-old', 'audio-cover-new']
+        )
+        with mock.patch('gdrive.services.upload_screenshot', fake_upload):
+            first = self.client.post(
+                f'/api/screenshots/{self.audio.pk}/custom-cover/',
+                {'file': self._cover_upload()}, format='multipart',
+            )
+            self.assertEqual(first.status_code, status.HTTP_200_OK, first.content)
+            self.audio.refresh_from_db()
+            old_thumb_path = self.audio.custom_cover_thumbnail.path
+
+            with mock.patch('gdrive.services.delete_screenshot') as delete_shot:
+                second = self.client.post(
+                    f'/api/screenshots/{self.audio.pk}/custom-cover/',
+                    {'file': self._cover_upload()}, format='multipart',
+                )
+            self.assertEqual(second.status_code, status.HTTP_200_OK, second.content)
+            delete_shot.assert_called_once()
+            self.assertEqual(
+                delete_shot.call_args[0][0].google_file_id, 'audio-cover-old'
+            )
+            self.assertEqual(
+                delete_shot.call_args.kwargs.get('folder_name'), 'Audio Covers'
+            )
+
+        self.audio.refresh_from_db()
+        self.assertEqual(
+            self.audio.custom_cover_drive_file_id, 'audio-cover-new'
+        )
+        self.assertFalse(os.path.exists(old_thumb_path))
+        self.assertTrue(os.path.exists(self.audio.custom_cover_thumbnail.path))
+        thumb_path = self.audio.custom_cover_thumbnail.path
+        with mock.patch('gdrive.services.delete_screenshot') as delete_shot:
+            cleared = self.client.delete(
+                f'/api/screenshots/{self.audio.pk}/custom-cover/'
+            )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK, cleared.content)
+        self.assertEqual(cleared.json()['customCoverUrl'], '')
+        delete_shot.assert_called_once()
+        self.assertEqual(
+            delete_shot.call_args[0][0].google_file_id, 'audio-cover-new'
+        )
+        self.assertEqual(
+            delete_shot.call_args.kwargs.get('folder_name'), 'Audio Covers'
+        )
+        self.audio.refresh_from_db()
+        self.assertEqual(self.audio.custom_cover_drive_file_id, '')
+        self.assertFalse(self.audio.custom_cover_thumbnail)
+        self.assertFalse(os.path.exists(thumb_path))
+
+    def test_dangling_drive_cover_falls_back_but_keeps_pointer(self):
+        from gdrive.models import Screenshot as DriveScreenshot
+
+        self.audio.custom_cover_drive_file_id = 'audio-cover-orphan'
+        self.audio.save(update_fields=['custom_cover_drive_file_id'])
+        res = self.client.get(f'/api/screenshots/{self.audio.pk}/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['customCoverUrl'], '')
+        self.audio.refresh_from_db()
+        self.assertEqual(
+            self.audio.custom_cover_drive_file_id, 'audio-cover-orphan'
+        )
+
+        connection = self._create_drive_connection()
+        DriveScreenshot.objects.create(
+            connection=connection,
+            uploaded_by=self.owner,
+            google_file_id='audio-cover-orphan',
+            filename='cover.avif',
+            mime_type='image/avif',
+            status=DriveScreenshot.AVAILABLE,
+        )
+        res = self.client.get(f'/api/screenshots/{self.audio.pk}/')
+        for key in ('customCoverUrl', 'thumbUrl', 'thumbGridUrl'):
+            self.assertIn(
+                '/api/drive/files/audio-cover-orphan/preview/?exp=',
+                res.json()[key],
+            )
+
+    def test_audio_upload_with_cover_lands_in_drive_audio_covers_folder(self):
+        from unittest import mock
+
+        self._create_drive_connection()
+        uploaded = []
+        with mock.patch(
+            'gdrive.services.upload_screenshot',
+            self._fake_drive_upload(
+                uploaded, ['audio-upload-original', 'audio-upload-cover']
+            ),
+        ):
+            res = self.client.post(
+                '/api/screenshots/',
+                {
+                    'original': SimpleUploadedFile(
+                        'theme.ogg', b'fake-ogg-bytes', content_type='audio/ogg'
+                    ),
+                    'animeId': str(self.edo.pk),
+                    'title': 'Uploaded Theme',
+                    'durationSeconds': '30',
+                    'cover': self._cover_upload(),
+                },
+                format='multipart',
+            )
+
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.content)
+        self.assertEqual(len(uploaded), 2)
+        by_series = {entry['series_name']: entry for entry in uploaded}
+        self.assertIn('Audio Covers', by_series)
+        self.assertIn(self.edo.title, by_series)
+        image = Image.objects.get(pk=res.json()['id'])
+        self.assertEqual(
+            image.custom_cover_drive_file_id, 'audio-upload-cover'
+        )
+        self.assertFalse(image.custom_cover)
+        self.assertTrue(image.custom_cover_thumbnail)
+        self.assertTrue(res.json()['customCoverUrl'])
+
+    def test_backfill_audio_covers_moves_local_cover_to_drive(self):
+        from io import StringIO
+        from unittest import mock
+
+        from django.core.management import call_command
+
+        self.audio.uploaded_by = self.owner
+        self.audio.save(update_fields=['uploaded_by'])
+        res = self.client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.audio.refresh_from_db()
+        self.assertTrue(self.audio.custom_cover)
+        local_name = self.audio.custom_cover.name
+        local_storage = self.audio.custom_cover.storage
+        self._create_drive_connection()
+
+        uploaded = []
+        with mock.patch(
+            'gdrive.services.upload_screenshot',
+            self._fake_drive_upload(uploaded, ['audio-cover-backfill']),
+        ):
+            out = StringIO()
+            call_command('backfill_audio_covers', stdout=out)
+
+        self.assertEqual(len(uploaded), 1)
+        self.assertEqual(uploaded[0]['series_name'], 'Audio Covers')
+        self.assertIn('Moved 1 cover', out.getvalue())
+        self.audio.refresh_from_db()
+        self.assertEqual(
+            self.audio.custom_cover_drive_file_id, 'audio-cover-backfill'
+        )
+        self.assertFalse(self.audio.custom_cover)
+        self.assertTrue(self.audio.custom_cover_thumbnail)
+        self.assertFalse(local_storage.exists(local_name))
+
 
 class SeriesLockTests(ArchiveBase):
     def test_lock_series_name_uses_postgres_advisory_lock(self):

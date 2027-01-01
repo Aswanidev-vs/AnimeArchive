@@ -435,6 +435,49 @@ class BundleImportTests(ArchiveBase):
         with restored.custom_cover_thumbnail.open('rb') as handle:
             self.assertEqual(handle.read(2), b'\xff\xd8')  # JPEG thumbnail
 
+    def test_round_trip_exports_and_restores_drive_backed_custom_cover(self):
+        cover_payload = png_bytes((120, 40, 90), size=(800, 1000))
+        audio = Image.objects.create(
+            anime=self.edo, episode=self.edo_eps[0], title='Drive Ending',
+            mime_type='audio/mpeg', duration_seconds=90,
+            custom_cover_drive_file_id='audio-cover-export-1',
+        )
+        audio.original.save('theme.mp3', ContentFile(b'fake-mp3-bytes'), save=False)
+        audio.file_size = len(b'fake-mp3-bytes')
+        audio.checksum_sha256 = hashlib.sha256(b'fake-mp3-bytes').hexdigest()
+        audio.save()
+        connection = self._connect_drive('g-export-audio-cover')
+        DriveScreenshot.objects.create(
+            connection=connection, uploaded_by=self.owner,
+            google_file_id='audio-cover-export-1', filename='cover.png',
+            mime_type='image/png', status=DriveScreenshot.AVAILABLE,
+        )
+        drive_services.store_cached_drive_bytes(
+            'audio-cover-export-1', cover_payload
+        )
+
+        res = self.client.get('/api/export/?mode=zip')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        raw = b''.join(res.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            manifest = json.loads(archive.read('manifest.json'))
+            row = next(
+                r for r in manifest['images'] if r['title'] == 'Drive Ending'
+            )
+            self.assertIsNotNone(row['customCoverFile'])
+            self.assertEqual(
+                archive.read(row['customCoverFile']['path']), cover_payload
+            )
+        self.assertEqual(row['customCoverUrl'], '')
+
+        self._wipe_rows()
+        GoogleDriveConnection.objects.all().delete()
+        res = self._import_zip(raw)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        restored = Image.objects.get(title='Drive Ending')
+        self.assertTrue(restored.custom_cover)
+        self.assertTrue(restored.custom_cover_thumbnail)
+
     def test_import_into_connected_drive_lands_in_series_folders(self):
         raw, payloads = self._export_source()
         self._wipe_rows()

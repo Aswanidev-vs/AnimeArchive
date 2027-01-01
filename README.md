@@ -97,7 +97,8 @@ addresses and disk locations differ.
    preview cache, and archive rows — plus its now-empty
    `ScreenshotLibrary/<Series Name>/` folder when it was the last file in it.
    Removing or replacing a collection cover likewise removes the
-   `Collection Covers` folder once it is empty.
+   `Collection Covers` folder once it is empty; audio custom covers use the
+   same cleanup for `Audio Covers`.
 
 ## Quick start (Docker)
 
@@ -364,8 +365,10 @@ before they can be previewed or deleted again.
   sleeve visualizer (4 styles, rAF rotation with inertia, pivoted tonearm,
   style pills) and a Video.js player with a determinate Drive-fetch progress
   bar and themed control bar. An audio cut can carry a member-uploaded
-  custom cover, shown only in Multimedia (removing it falls back to the
-  AniList artwork); Gallery and other surfaces always use the usual cover.
+  custom cover, stored in the uploader's Drive under
+  `ScreenshotLibrary/Audio Covers/` when connected (local disk fallback) and
+  shown everywhere the cut appears; removing it falls back to the series/AniList
+  artwork, which is also used when no custom cover was uploaded.
 - **Themes** — dark/light/system/custom modes; custom mode stores an accent
   and base colour (`aa-theme-custom`); resolved value in `data-theme`; inline
   pre-paint script resolves all modes before first paint.
@@ -501,11 +504,19 @@ docker compose exec api python manage.py backfill_anime_covers
 docker compose exec api python manage.py prune_empty_anime
 ```
 
-- Empty series / `Collection Covers` folders left in members' Drives by older
-  deletes can be cleaned once (supports `--dry-run`):
+- Empty series / `Collection Covers` / `Audio Covers` folders left in
+  members' Drives by older deletes can be cleaned once (supports `--dry-run`):
 
 ```bash
 docker compose exec api python manage.py prune_empty_drive_folders
+```
+
+- Audio custom covers uploaded before Drive mirroring can be moved from local
+  disk into each uploader's `ScreenshotLibrary/Audio Covers/` folder once
+  (keeps the local derived thumbnail; supports `--dry-run`):
+
+```bash
+docker compose exec api python manage.py backfill_audio_covers
 ```
 
 ## API overview
@@ -514,6 +525,10 @@ docker compose exec api python manage.py prune_empty_drive_folders
 
 - `GET/POST /api/screenshots/`; `GET/PATCH/DELETE /api/screenshots/<id>/`;
   `POST /api/screenshots/<id>/toggle_favourite/`;
+  `POST|DELETE /api/screenshots/<id>/custom-cover/` (audio cuts only; stores the
+  cover in the uploader's Drive under `ScreenshotLibrary/Audio Covers/` when
+  connected, local disk fallback; returned as `customCoverUrl` and preferred
+  for `thumbUrl`/`thumbGridUrl` everywhere);
   `POST /api/screenshots/bulk_delete/`, `POST /api/screenshots/bulk_favourite/`,
   `POST /api/screenshots/bulk_tag/`, `POST /api/screenshots/wipe/`
   (PATCH updates metadata: title, sceneTitle, characters, tags, notes,

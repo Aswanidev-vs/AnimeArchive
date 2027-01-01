@@ -402,8 +402,8 @@ class ImageViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post', 'delete'], url_path='custom-cover')
     def custom_cover(self, request, pk=None):
         """`POST|DELETE /api/screenshots/{id}/custom-cover/` — set or remove
-        an audio cut's custom cover (shown only in Multimedia; removal falls
-        back to the series/AniList artwork)."""
+        an audio cut's custom cover (shown everywhere the cut appears;
+        removal falls back to the series/AniList artwork)."""
         image = self.get_object()
         if not (image.mime_type or '').startswith('audio/'):
             return Response(
@@ -419,7 +419,7 @@ class ImageViewSet(viewsets.ModelViewSet):
                     {'file': 'Provide a cover image file.'},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            set_custom_cover(image, upload)
+            set_custom_cover(image, upload, uploader=_authenticated_user(request))
         return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'])
