@@ -41,7 +41,7 @@
             ? 'Audio up to'
             : uploadKind === 'artwork' || screenshotOnly
               ? 'Images up to'
-              : 'Images, video and audio up to'
+              : 'Images and video up to'
         }}
         {{ MAX_UPLOAD_SIZE_MB }} MB each
       </p>
@@ -470,6 +470,39 @@ const acceptedMimeTypes = computed(() => {
   if (screenshotOnly.value) return 'image/*'
   return 'image/*,video/*'
 })
+const allowedInCurrentMode = (file: File) => {
+  if (audioOnly.value) return file.type.startsWith('audio/')
+  if (uploadKind.value === 'artwork') return file.type.startsWith('image/')
+  if (screenshotOnly.value) return file.type.startsWith('image/')
+  return file.type.startsWith('image/') || file.type.startsWith('video/')
+}
+// Switching modes must not leave queued cuts that the new mode can no longer
+// accept: drop them and report how many went, so the gate cannot be bypassed
+// by reordering or by switching after queueing.
+const pruneQueueForCurrentMode = () => {
+  const removed = queue.value.filter(
+    (item) => item.status === 'queued' && !allowedInCurrentMode(item.file),
+  )
+  if (!removed.length) return
+  for (const item of removed) {
+    URL.revokeObjectURL(item.previewUrl)
+    delete tagDrafts.value[item.id]
+    const refs = { ...episodeSeriesRefs.value }
+    delete refs[item.id]
+    episodeSeriesRefs.value = refs
+    const snaps = { ...episodeTitleSnapshots.value }
+    delete snaps[item.id]
+    episodeTitleSnapshots.value = snaps
+  }
+  queue.value = queue.value.filter(
+    (item) => !(item.status === 'queued' && !allowedInCurrentMode(item.file)),
+  )
+  if (activeId.value && !queue.value.some((q) => q.id === activeId.value)) {
+    activeId.value = queue.value[0]?.id ?? ''
+  }
+  if (!queue.value.length) modalOpen.value = false
+  selectionError.value = `${removed.length} queued ${removed.length === 1 ? 'cut' : 'cuts'} removed — not allowed in this upload mode.`
+}
 const setUploadKind = (kind: ImageKind) => {
   uploadKind.value = kind
   if (kind === 'artwork') {
@@ -480,10 +513,11 @@ const setUploadKind = (kind: ImageKind) => {
     if (item.status === 'queued' && item.file.type.startsWith('image/')) item.metadata.kind = kind
   }
   if (kind === 'artwork') episodeTitleAutofill.reset()
+  pruneQueueForCurrentMode()
 }
-// Episode clips (images + video) and Episode audio share the screenshot
-// kind backend-side; the segment preselects the label/defaults, but file
-// acceptance is never gated on it — any supported file just works.
+// Episode clips (images + video), Episode audio and Screenshots all store the
+// screenshot kind backend-side; the segment preselects the label/defaults and
+// gates which file types may be queued in that mode.
 const selectSegment = (segment: 'screenshots' | 'clips' | 'audio') => {
   if (segment === 'audio') {
     audioOnly.value = true
@@ -493,6 +527,7 @@ const selectSegment = (segment: 'screenshots' | 'clips' | 'audio') => {
     screenshotOnly.value = segment === 'screenshots'
   }
   setUploadKind('screenshot')
+  pruneQueueForCurrentMode()
 }
 // Deep links from the Multimedia page preselect the matching segment
 // (/upload?segment=audio); anything else defaults to Screenshots.
@@ -978,6 +1013,8 @@ const clearAll = () => {
   episodeTitleAutofill.reset()
   uploadKind.value = 'screenshot'
   audioOnly.value = false
+  screenshotOnly.value = true
+  selectionError.value = ''
   activeId.value = ''
   modalOpen.value = false
 }
@@ -1121,6 +1158,8 @@ const startUpload = async () => {
 
 .up-segment {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-self: flex-start;
   gap: 2px;
   padding: 3px;
@@ -1174,6 +1213,8 @@ const startUpload = async () => {
 
 .up-kind {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-self: flex-start;
   gap: 2px;
   padding: 2px;
