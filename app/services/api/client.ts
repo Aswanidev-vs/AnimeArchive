@@ -6,6 +6,7 @@
  */
 
 import { apiBase, ensureCsrfToken, errorMessage, isNotFound, request, requestOrNull } from './http'
+import { clearMediaCache } from '~/services/media/cache'
 import type {
   ActivityPage,
   AdminDriveSync,
@@ -421,7 +422,13 @@ export const api: ApiClient = {
   },
 
   async appLogout() {
-    await request('/auth/app-logout/', { method: 'POST' })
+    try {
+      await request('/auth/app-logout/', { method: 'POST' })
+    } finally {
+      // Cached media blobs are private Drive content; never leave them
+      // behind for the next account on this browser, even if logout fails.
+      await clearMediaCache()
+    }
   },
 
   async listMembers() {
