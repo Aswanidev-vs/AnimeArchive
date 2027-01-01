@@ -634,16 +634,21 @@ ensureLoop()
 }
 @media (max-width: 640px) {
   .vinyl-stage__scene {
-    padding: 10px 12px 52px;
+    /* Bottom reserve clears the stacked controls (8px offset + ~61px stack)
+       so the assembly never sits under the pills. */
+    padding: 10px 12px 72px;
   }
   .vinyl-assembly {
     height: min(88%, 320px);
   }
-  /* Slide the disc further out so its label clears the sleeve on narrow
-     screens instead of hiding behind it. */
+  /* Smaller disc + moderate slide: the label clears the sleeve while the
+     disc's right edge stays inside the stage at every phone width. */
+  .vinyl-disc-slot {
+    height: 86%;
+  }
   .vinyl-assembly.is-open .vinyl-disc-slot,
   .vinyl-assembly.is-deck .vinyl-disc-slot {
-    transform: translate(38%, -50%);
+    transform: translate(32%, -50%);
   }
   /* Deliberate two rows (styles, then Spin) instead of accidental wraps. */
   .vinyl-controls {
