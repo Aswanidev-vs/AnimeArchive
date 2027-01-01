@@ -371,7 +371,9 @@ before they can be previewed or deleted again.
   per-file progress, Title, Series combobox, Type, Season, Episode, optional
   Episode title, tag capsules, optional Timestamp, optional Characters
   (comma-separated) and Notes. A + tile at the end of the strip queues more
-  images without closing the modal. New series are created on first
+  images without closing the modal. Upload modes: Screenshots (images only),
+  Episode clips (images + video), Episode audio and Artwork, each gating the
+  accepted file types. New series are created on first
   upload and reused by name. Queued thumbnails can be dragged to reorder the
   upload (or removed individually with their x button). Signing in is required
   to open the uploader. Video and audio are also accepted: clips and tracks are

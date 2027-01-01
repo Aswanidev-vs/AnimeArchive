@@ -22,13 +22,28 @@
       @dragleave="dragging = false"
       @drop.prevent="onDrop"
     >
-      <input ref="fileInput" type="file" multiple accept="image/*,video/*,audio/*" hidden @change="onPick" />
+      <input ref="fileInput" type="file" multiple :accept="acceptedMimeTypes" hidden @change="onPick" />
       <Upload :size="24" class="dropzone__icon" />
       <p class="dropzone__title">
-        {{ audioOnly ? 'Drop audio here or browse' : 'Drop images and video here or browse' }}
+        {{
+          audioOnly
+            ? 'Drop audio here or browse'
+            : uploadKind === 'artwork'
+              ? 'Drop images here or browse'
+              : screenshotOnly
+                ? 'Drop images here or browse'
+                : 'Drop images and video here or browse'
+        }}
       </p>
       <p class="dropzone__hint">
-        {{ audioOnly ? 'Audio up to' : 'Images, video and audio up to' }} {{ MAX_UPLOAD_SIZE_MB }} MB each
+        {{
+          audioOnly
+            ? 'Audio up to'
+            : uploadKind === 'artwork' || screenshotOnly
+              ? 'Images up to'
+              : 'Images, video and audio up to'
+        }}
+        {{ MAX_UPLOAD_SIZE_MB }} MB each
       </p>
     </div>
 
@@ -36,8 +51,17 @@
       <button
         type="button"
         class="up-segment__btn"
-        :class="{ 'is-active': !audioOnly }"
-        :aria-pressed="!audioOnly"
+        :class="{ 'is-active': !audioOnly && screenshotOnly && uploadKind !== 'artwork' }"
+        :aria-pressed="!audioOnly && screenshotOnly && uploadKind !== 'artwork'"
+        @click="selectSegment('screenshots')"
+      >
+        Screenshots
+      </button>
+      <button
+        type="button"
+        class="up-segment__btn"
+        :class="{ 'is-active': !audioOnly && !screenshotOnly && uploadKind !== 'artwork' }"
+        :aria-pressed="!audioOnly && !screenshotOnly && uploadKind !== 'artwork'"
         @click="selectSegment('clips')"
       >
         Episode clips
@@ -86,8 +110,18 @@
         <button
           type="button"
           class="up-kind__btn"
-          :class="{ 'is-active': uploadKind === 'screenshot' && !audioOnly }"
-          :aria-pressed="uploadKind === 'screenshot' && !audioOnly"
+          :class="{ 'is-active': !audioOnly && screenshotOnly && uploadKind !== 'artwork' }"
+          :aria-pressed="!audioOnly && screenshotOnly && uploadKind !== 'artwork'"
+          :disabled="uploading"
+          @click="selectSegment('screenshots')"
+        >
+          Screenshots
+        </button>
+        <button
+          type="button"
+          class="up-kind__btn"
+          :class="{ 'is-active': !audioOnly && !screenshotOnly && uploadKind !== 'artwork' }"
+          :aria-pressed="!audioOnly && !screenshotOnly && uploadKind !== 'artwork'"
           :disabled="uploading"
           @click="selectSegment('clips')"
         >
@@ -294,7 +328,7 @@
       <template #actions>
         <div class="up-foot">
           <div v-if="queue.length" class="up-strip-row">
-            <div class="up-strip" role="group" :aria-label="audioOnly ? 'Queued audio' : uploadKind === 'artwork' ? 'Queued artworks' : 'Queued cuts'">
+            <div class="up-strip" role="group" :aria-label="audioOnly ? 'Queued audio' : uploadKind === 'artwork' ? 'Queued artworks' : screenshotOnly ? 'Queued screenshots' : 'Queued cuts'">
               <div
                 v-for="item in queue"
                 :key="item.id"
@@ -427,9 +461,21 @@ const nounFor = (kind: ImageKind, count: number) =>
 const itemNoun = (count: number) => nounFor(uploadKind.value, count)
 const successKind = ref<ImageKind>('screenshot')
 const audioOnly = ref(false)
+// Screenshots mode keeps the upload to still images, mirroring the original
+// two-toggle upload page; clips mode (the multimedia default) also takes video.
+const screenshotOnly = ref(true)
+const acceptedMimeTypes = computed(() => {
+  if (audioOnly.value) return 'audio/*'
+  if (uploadKind.value === 'artwork') return 'image/*'
+  if (screenshotOnly.value) return 'image/*'
+  return 'image/*,video/*'
+})
 const setUploadKind = (kind: ImageKind) => {
   uploadKind.value = kind
-  if (kind === 'artwork') audioOnly.value = false
+  if (kind === 'artwork') {
+    audioOnly.value = false
+    screenshotOnly.value = false
+  }
   for (const item of queue.value) {
     if (item.status === 'queued' && item.file.type.startsWith('image/')) item.metadata.kind = kind
   }
@@ -438,14 +484,22 @@ const setUploadKind = (kind: ImageKind) => {
 // Episode clips (images + video) and Episode audio share the screenshot
 // kind backend-side; the segment preselects the label/defaults, but file
 // acceptance is never gated on it — any supported file just works.
-const selectSegment = (segment: 'clips' | 'audio') => {
-  audioOnly.value = segment === 'audio'
+const selectSegment = (segment: 'screenshots' | 'clips' | 'audio') => {
+  if (segment === 'audio') {
+    audioOnly.value = true
+    screenshotOnly.value = false
+  } else {
+    audioOnly.value = false
+    screenshotOnly.value = segment === 'screenshots'
+  }
   setUploadKind('screenshot')
 }
 // Deep links from the Multimedia page preselect the matching segment
-// (/upload?segment=audio); anything else defaults to Episode clips.
+// (/upload?segment=audio); anything else defaults to Screenshots.
 const route = useRoute()
 if (route.query.segment === 'audio') selectSegment('audio')
+else if (route.query.segment === 'screenshots') selectSegment('screenshots')
+else if (route.query.segment === 'video' || route.query.segment === 'clips') selectSegment('clips')
 const queryClient = useQueryClient()
 const { data: animeData, isError: animeLoadFailed } = useAnimeQuery()
 const animeList = computed(() => animeData.value ?? [])
@@ -716,9 +770,17 @@ const addFiles = (files: File[]) => {
   for (const file of files) {
     const isImage = file.type.startsWith('image/')
     const isAudio = file.type.startsWith('audio/')
-    const isMedia = file.type.startsWith('video/') || isAudio
-    if (!isImage && !isMedia) {
-      rejected.push(`${file.name}: not an image, video or audio`)
+    const isVideo = file.type.startsWith('video/')
+    const allowed =
+      audioOnly.value
+        ? isAudio
+        : uploadKind.value === 'artwork'
+          ? isImage
+          : screenshotOnly.value
+            ? isImage
+            : isImage || isVideo
+    if (!allowed) {
+      rejected.push(`${file.name}: not allowed in this upload mode`)
     } else if (file.size > MAX_UPLOAD_BYTES) {
       rejected.push(`${file.name}: larger than ${MAX_UPLOAD_SIZE_MB} MB`)
     } else {
