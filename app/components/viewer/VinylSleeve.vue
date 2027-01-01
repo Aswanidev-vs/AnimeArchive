@@ -634,10 +634,10 @@ ensureLoop()
 }
 @media (max-width: 640px) {
   .vinyl-stage__scene {
-    padding-bottom: 84px;
+    padding: 14px 12px 60px;
   }
   .vinyl-assembly {
-    height: min(56%, 260px);
+    height: min(80%, 320px);
   }
   .vinyl-controls {
     bottom: 8px;
@@ -650,6 +650,19 @@ ensureLoop()
   .vinyl-calm-btn {
     padding: 4px 8px;
     font-size: 10px;
+  }
+}
+/* Short landscape: no height for sleeve + pills + control-bar reserve, so
+   the pills (style/spin) yield to keeping the assembly itself visible. */
+@media (max-width: 1023px) and (max-height: 620px) {
+  .vinyl-stage__scene {
+    padding: 8px 12px;
+  }
+  .vinyl-assembly {
+    height: min(92%, 320px);
+  }
+  .vinyl-controls {
+    display: none;
   }
 }
 </style>
