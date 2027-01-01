@@ -634,10 +634,10 @@ ensureLoop()
 }
 @media (max-width: 640px) {
   .vinyl-stage__scene {
-    padding-bottom: 84px;
+    padding: 14px 12px 60px;
   }
   .vinyl-assembly {
-    height: min(56%, 260px);
+    height: min(80%, 320px);
   }
   .vinyl-controls {
     bottom: 8px;

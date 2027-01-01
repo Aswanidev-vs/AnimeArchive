@@ -227,6 +227,12 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   width: 100%;
+  /* Definite height + size container so the host can cap its width by the
+     stage height (cqh below): fluid players otherwise size by width alone
+     and clip or shrink inside tall/short stages. */
+  height: 100%;
+  min-height: 0;
+  container-type: size;
   padding: 0 56px;
 }
 .mediaviewer__fetch {
@@ -277,6 +283,13 @@ onBeforeUnmount(() => {
 .mediaviewer__host {
   position: relative;
   width: min(1100px, 100%);
+  /* Keep the 16:9 player inside the stage height on short/wide screens. */
+  width: min(1100px, 100%, 177.78cqh);
+}
+.mediaviewer__host--audio {
+  /* The vinyl stage owns the height: audio has no video track for Video.js
+     fluid mode to size from, so give the host an explicit ratio. */
+  aspect-ratio: 16 / 9;
 }
 .mediaviewer__host--audio :deep(.vjs-tech),
 .mediaviewer__host--audio :deep(.vjs-poster) {
@@ -287,6 +300,9 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__host--audio :deep(.video-js) {
   background: transparent;
+  /* Fill the ratio-sized host instead of Video.js's fluid padding-top box. */
+  height: 100% !important;
+  padding-top: 0 !important;
 }
 .mediaviewer__host--audio :deep(.vjs-big-play-button) {
   display: none;
@@ -345,7 +361,20 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 640px) {
   .mediaviewer {
-    padding: 0 8px;
+    padding: 0 4px;
+  }
+  /* Portrait phones: a square stage gives the vinyl sleeve/disc real area
+     instead of the collapsed strip the 16:9 box left for them. */
+  .mediaviewer__host--audio {
+    aspect-ratio: 1 / 1;
+    width: min(100%, 100cqh);
+  }
+  /* Keep the 30px control bar usable: drop the volume slider (mute toggle
+     stays) and the current-time readout so the seek bar keeps the room. */
+  .mediaviewer__host :deep(.vjs-volume-control),
+  .mediaviewer__host :deep(.vjs-current-time),
+  .mediaviewer__host :deep(.vjs-time-separator) {
+    display: none;
   }
 }
 </style>

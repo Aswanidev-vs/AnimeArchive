@@ -1612,6 +1612,11 @@ onUnmounted(() => {
   .viewer__stage {
     padding: 16px 56px;
   }
+  /* Media players size by width: full-bleed makes them responsive instead
+     of a small centred box; the arrows overlay the player's side edges. */
+  .viewer__stage:has(> .mediaviewer) {
+    padding: 12px;
+  }
   .viewer__nav--prev {
     left: 6px;
   }
@@ -1684,6 +1689,9 @@ onUnmounted(() => {
   }
   .viewer__stage {
     padding: 10px 56px;
+  }
+  .viewer__stage:has(> .mediaviewer) {
+    padding: 10px 12px;
   }
   .panel {
     gap: 10px 18px;
