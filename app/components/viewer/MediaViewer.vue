@@ -42,6 +42,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Screenshot } from '~/services/api/types'
 import VinylSleeve from '~/components/viewer/VinylSleeve.vue'
+import { getCachedMedia, storeMedia } from '~/services/media/cache'
 
 const props = defineProps<{ item: Screenshot }>()
 
@@ -104,26 +105,34 @@ async function load() {
   const total = props.item.fileSize || null
   pct.value = total ? 0 : null
   try {
-    const response = await fetch(props.item.originalUrl)
-    if (!response.ok || !response.body) throw new Error(`Fetch failed (${response.status})`)
-    const reader = response.body.getReader()
-    const chunks: BlobPart[] = []
-    let loaded = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (seq !== loadSeq) {
-        await reader.cancel().catch(() => undefined)
-        return
-      }
-      if (value) {
-        chunks.push(value)
-        loaded += value.length
-        if (total) pct.value = Math.min(100, Math.round((loaded / total) * 100))
-      }
-    }
+    // Cache-aside: a previous play's blob replays instantly; only a miss
+    // pays the Drive download (and stores its result for next time).
+    let blob = await getCachedMedia(props.item)
     if (seq !== loadSeq) return
-    const blob = new Blob(chunks, { type: props.item.mimeType || 'application/octet-stream' })
+    if (!blob) {
+      const response = await fetch(props.item.originalUrl)
+      if (!response.ok || !response.body) throw new Error(`Fetch failed (${response.status})`)
+      const reader = response.body.getReader()
+      const chunks: BlobPart[] = []
+      let loaded = 0
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (seq !== loadSeq) {
+          await reader.cancel().catch(() => undefined)
+          return
+        }
+        if (value) {
+          chunks.push(value)
+          loaded += value.length
+          if (total) pct.value = Math.min(100, Math.round((loaded / total) * 100))
+        }
+      }
+      if (seq !== loadSeq) return
+      blob = new Blob(chunks, { type: props.item.mimeType || 'application/octet-stream' })
+      // Fire-and-forget: playback below must not wait on the cache write.
+      void storeMedia(props.item, blob)
+    }
     objectUrl = URL.createObjectURL(blob)
     fetching.value = false
     // Load Video.js (and its stylesheet) only when media actually plays, so
