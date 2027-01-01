@@ -366,9 +366,9 @@ before they can be previewed or deleted again.
   style pills) and a Video.js player with a determinate Drive-fetch progress
   bar and themed control bar. An audio cut can carry a member-uploaded
   custom cover, stored in the uploader's Drive under
-  `ScreenshotLibrary/Audio Covers/` when connected (local disk fallback);
-  removing it falls back to the series/AniList artwork, which is also used when
-  no custom cover was uploaded.
+  `ScreenshotLibrary/Audio Covers/` when connected (local disk fallback) and
+  shown everywhere the cut appears; removing it falls back to the series/AniList
+  artwork, which is also used when no custom cover was uploaded.
 - **Themes** — dark/light/system/custom modes; custom mode stores an accent
   and base colour (`aa-theme-custom`); resolved value in `data-theme`; inline
   pre-paint script resolves all modes before first paint.

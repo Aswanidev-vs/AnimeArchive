@@ -56,7 +56,6 @@
       :selected="emptySelection"
       :selectable="false"
       :editable="isSignedIn"
-      use-custom-cover
       :empty-title="emptyTitle"
       :empty-description="emptyDescription"
       @open="openViewer"
@@ -71,7 +70,6 @@
       v-if="viewerOpen"
       :items="items"
       :start-id="viewerStart"
-      from-multimedia
       @close="viewerOpen = false"
     />
   </div>

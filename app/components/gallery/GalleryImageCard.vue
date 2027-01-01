@@ -98,11 +98,8 @@ const props = withDefaults(
     selectable?: boolean
     editable?: boolean
     selecting?: boolean
-    /** Multimedia surface only: a cut's custom cover replaces the
-        series/AniList artwork there; everywhere else stays usual. */
-    useCustomCover?: boolean
   }>(),
-  { selectable: true, editable: true, selecting: false, useCustomCover: false },
+  { selectable: true, editable: true, selecting: false },
 )
 
 const emit = defineEmits<{
@@ -123,7 +120,7 @@ let coverReqId = 0
 const isAudio = computed(() => (props.item.mimeType || '').startsWith('audio/'))
 const loadFallbackCover = async () => {
   const current = ++coverReqId
-  // Audio's real artwork is the series cover (or the AniList cover), so a
+  // Audio's fallback artwork is the series cover (or the AniList cover), so a
   // local placeholder thumbnail must never mask it. Video keeps its poster.
   if (!isAudio.value && (props.item.thumbGridUrl || props.item.thumbUrl)) {
     fallbackCover.value = ''
@@ -143,7 +140,8 @@ const loadFallbackCover = async () => {
 }
 
 const displayCover = computed(() => {
-  if (isAudio.value && props.useCustomCover && props.item.customCoverUrl) {
+  // A cut's custom cover always wins for audio, on every surface.
+  if (isAudio.value && props.item.customCoverUrl) {
     return props.item.customCoverUrl
   }
   if (isAudio.value) {

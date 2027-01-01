@@ -42,7 +42,7 @@
         >
           <ChevronLeft :size="20" />
         </button>
-        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" :use-custom-cover="fromMultimedia" />
+        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" />
         <img
           v-else-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
           :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
@@ -223,7 +223,7 @@
         </button>
       </div>
 
-      <div v-if="isSignedIn && fromMultimedia && isAudioCurrent" class="panel__collection">
+      <div v-if="isSignedIn && isAudioCurrent" class="panel__collection">
         <p class="panel__label">Custom cover</p>
         <p class="danger__note">Shown as this cut's card artwork wherever it appears. Removing it falls back to the AniList cover.</p>
         <div class="danger__actions">
@@ -436,7 +436,7 @@ import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 import { useAuth } from '~/composables/useAuth'
 
-const props = defineProps<{ items: Screenshot[]; startId: string; hasMore?: boolean; fromMultimedia?: boolean }>()
+const props = defineProps<{ items: Screenshot[]; startId: string; hasMore?: boolean }>()
 const emit = defineEmits<{ close: []; deleted: [id: string]; 'near-end': [] }>()
 
 // Anonymous visitors get a read-only booth: zoom, navigate and expand stay,
