@@ -15,7 +15,7 @@ from PIL import Image as PILImage
 from rest_framework import status
 
 from archive import bundle as bundle_module
-from archive.ingest import local_account
+from archive.ingest import local_account, set_custom_cover
 from archive.models import Anime, Collection, Episode, Image, Tag
 from gdrive import services as drive_services
 from gdrive.models import GoogleDriveConnection, Screenshot as DriveScreenshot
@@ -404,6 +404,36 @@ class BundleImportTests(ArchiveBase):
             empty.cover_image_id,
             Image.objects.get(title='Shrine Lantern').pk,
         )
+
+    def test_round_trip_restores_custom_cover(self):
+        audio = Image.objects.create(
+            anime=self.edo, episode=self.edo_eps[0], title='Ending Theme',
+            mime_type='audio/mpeg', duration_seconds=90,
+        )
+        audio.original.save('theme.mp3', ContentFile(b'fake-mp3-bytes'), save=False)
+        audio.file_size = len(b'fake-mp3-bytes')
+        audio.checksum_sha256 = hashlib.sha256(b'fake-mp3-bytes').hexdigest()
+        audio.save()
+        set_custom_cover(audio, io.BytesIO(png_bytes((120, 40, 90), size=(800, 1000))))
+
+        res = self.client.get('/api/export/?mode=zip')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        raw = b''.join(res.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            manifest = json.loads(archive.read('manifest.json'))
+        row = next(r for r in manifest['images'] if r['title'] == 'Ending Theme')
+        self.assertIsNotNone(row['customCoverFile'])
+        self.assertEqual(row['customCoverUrl'], '')
+
+        self._wipe_rows()
+        res = self._import_zip(raw)
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+
+        restored = Image.objects.get(title='Ending Theme')
+        self.assertTrue(restored.custom_cover)
+        self.assertTrue(restored.custom_cover_thumbnail)
+        with restored.custom_cover_thumbnail.open('rb') as handle:
+            self.assertEqual(handle.read(2), b'\xff\xd8')  # JPEG thumbnail
 
     def test_import_into_connected_drive_lands_in_series_folders(self):
         raw, payloads = self._export_source()

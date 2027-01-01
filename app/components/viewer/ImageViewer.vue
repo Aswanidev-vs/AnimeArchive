@@ -42,7 +42,7 @@
         >
           <ChevronLeft :size="20" />
         </button>
-        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" />
+        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" :use-custom-cover="fromMultimedia" />
         <img
           v-else-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
           :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
@@ -221,6 +221,34 @@
         <button class="btn btn--primary" type="button" :disabled="!chosenCollection" @click="addToCollection">
           Add to collection
         </button>
+      </div>
+
+      <div v-if="isSignedIn && fromMultimedia && isAudioCurrent" class="panel__collection">
+        <p class="panel__label">Custom cover</p>
+        <p class="danger__note">Shown only in Multimedia. Removing it falls back to the AniList cover.</p>
+        <div class="danger__actions">
+          <button type="button" class="btn btn--ghost" :disabled="coverBusy" @click="pickCustomCover">
+            {{ current.customCoverUrl ? 'Change cover' : 'Upload cover' }}
+          </button>
+          <button
+            v-if="current.customCoverUrl"
+            type="button"
+            class="btn btn--ghost"
+            :disabled="coverBusy"
+            @click="removeCustomCover"
+          >
+            Remove cover
+          </button>
+        </div>
+        <input
+          ref="coverInput"
+          type="file"
+          accept="image/*"
+          class="sr-only"
+          aria-label="Choose a custom cover image"
+          @change="onCustomCoverFile"
+        />
+        <p v-if="coverError" class="danger__error" role="alert">{{ coverError }}</p>
       </div>
 
       <div v-if="isSignedIn" class="panel__danger">
@@ -407,7 +435,7 @@ import { useEpisodeTitleAutofill } from '~/composables/useEpisodeTitleAutofill'
 import { useAnimeIndex } from '~/composables/useAnimeIndex'
 import { useAuth } from '~/composables/useAuth'
 
-const props = defineProps<{ items: Screenshot[]; startId: string; hasMore?: boolean }>()
+const props = defineProps<{ items: Screenshot[]; startId: string; hasMore?: boolean; fromMultimedia?: boolean }>()
 const emit = defineEmits<{ close: []; deleted: [id: string]; 'near-end': [] }>()
 
 // Anonymous visitors get a read-only booth: zoom, navigate and expand stay,
@@ -944,6 +972,45 @@ const pickCollection = (id: string) => {
   chosenCollection.value = id
   comboOpen.value = false
 }
+const isAudioCurrent = computed(() => Boolean(current.value?.mimeType?.startsWith('audio/')))
+const coverInput = ref<HTMLInputElement | null>(null)
+const coverBusy = ref(false)
+const coverError = ref('')
+const pickCustomCover = () => coverInput.value?.click()
+const applyCustomCover = async () => {
+  // Query data is readonly; the refetch is what updates the viewer/card.
+  await queryClient.invalidateQueries({ queryKey: queryKeys.screenshots })
+}
+const onCustomCoverFile = async (event: Event) => {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !isSignedIn.value) return
+  coverBusy.value = true
+  coverError.value = ''
+  try {
+    await api.uploadCustomCover(current.value.id, file)
+    await applyCustomCover()
+  } catch (error) {
+    coverError.value = errorMessage(error, 'Could not upload that cover.')
+  } finally {
+    coverBusy.value = false
+  }
+}
+const removeCustomCover = async () => {
+  if (!isSignedIn.value) return
+  coverBusy.value = true
+  coverError.value = ''
+  try {
+    await api.removeCustomCover(current.value.id)
+    await applyCustomCover()
+  } catch (error) {
+    coverError.value = errorMessage(error, 'Could not remove that cover.')
+  } finally {
+    coverBusy.value = false
+  }
+}
+
 const addToCollection = async () => {
   if (!isSignedIn.value || !chosenCollection.value) return
   await api.addToCollection(chosenCollection.value, current.value.id)

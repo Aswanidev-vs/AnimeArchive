@@ -98,8 +98,11 @@ const props = withDefaults(
     selectable?: boolean
     editable?: boolean
     selecting?: boolean
+    /** Multimedia surface only: a cut's custom cover replaces the
+        series/AniList artwork there; everywhere else stays usual. */
+    useCustomCover?: boolean
   }>(),
-  { selectable: true, editable: true, selecting: false },
+  { selectable: true, editable: true, selecting: false, useCustomCover: false },
 )
 
 const emit = defineEmits<{
@@ -140,6 +143,9 @@ const loadFallbackCover = async () => {
 }
 
 const displayCover = computed(() => {
+  if (isAudio.value && props.useCustomCover && props.item.customCoverUrl) {
+    return props.item.customCoverUrl
+  }
   if (isAudio.value) {
     const series = findAnime(props.item.animeId)
     if (series?.coverUrl) return series.coverUrl

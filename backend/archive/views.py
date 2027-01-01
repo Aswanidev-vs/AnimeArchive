@@ -30,10 +30,12 @@ from archive.bundle import (
 )
 from archive.importer import ArchiveImportError, import_archive
 from archive.ingest import (
+    clear_custom_cover,
     ingest_image,
     lock_series_name,
     prune_empty_parents,
     remove_image,
+    set_custom_cover,
 )
 from archive.labels import drive_label
 from archive.models import Anime, Collection, CollectionImage, Episode, Image, Profile, Tag
@@ -396,6 +398,29 @@ class ImageViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         remove_image(instance)
+
+    @action(detail=True, methods=['post', 'delete'], url_path='custom-cover')
+    def custom_cover(self, request, pk=None):
+        """`POST|DELETE /api/screenshots/{id}/custom-cover/` — set or remove
+        an audio cut's custom cover (shown only in Multimedia; removal falls
+        back to the series/AniList artwork)."""
+        image = self.get_object()
+        if not (image.mime_type or '').startswith('audio/'):
+            return Response(
+                {'detail': 'Custom covers are for audio cuts.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if request.method == 'DELETE':
+            clear_custom_cover(image)
+        else:
+            upload = request.FILES.get('file')
+            if upload is None:
+                return Response(
+                    {'file': 'Provide a cover image file.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            set_custom_cover(image, upload)
+        return Response(ImageSerializer(image, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'])
     def toggle_favourite(self, request, pk=None):

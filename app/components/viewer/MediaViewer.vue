@@ -27,6 +27,7 @@
       <div v-if="!isVideo" class="mediaviewer__vinyl-wrap">
         <VinylSleeve
           :item="props.item"
+          :use-custom-cover="props.useCustomCover"
           :playing="playing"
           :playback-rate="playbackRate"
           :progress="progress"
@@ -44,7 +45,7 @@ import type { Screenshot } from '~/services/api/types'
 import VinylSleeve from '~/components/viewer/VinylSleeve.vue'
 import { getCachedMedia, storeMedia } from '~/services/media/cache'
 
-const props = defineProps<{ item: Screenshot }>()
+const props = defineProps<{ item: Screenshot; useCustomCover?: boolean }>()
 
 const isVideo = computed(() => (props.item.mimeType || '').startsWith('video/'))
 const kind = computed(() => (isVideo.value ? 'video' : 'audio clip'))

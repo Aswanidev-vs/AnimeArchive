@@ -33,7 +33,7 @@ from PIL import UnidentifiedImageError
 
 from archive.covers import apply_cover
 from archive.importer import ArchiveImportError, _clean_collection_cover_url, _run_import
-from archive.ingest import _drive_connection_for, attach_stored_image
+from archive.ingest import _drive_connection_for, attach_stored_image, set_custom_cover
 from archive.serializers import (
     AnimeSerializer,
     CollectionSerializer,
@@ -210,6 +210,7 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                 row = dict(ImageSerializer(image, context=context).data)
                 row['thumbUrl'] = ''
                 row['thumbGridUrl'] = ''
+                row['customCoverUrl'] = ''
                 row['originalUrl'] = ''
                 ref = None
                 try:
@@ -233,6 +234,17 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                 else:
                     missing_file_count += 1
                 row['file'] = ref
+                cover_ref = None
+                cover_payload = _read_local_field(image.custom_cover)
+                if cover_payload is not None:
+                    cover_ref = _file_ref(
+                        'files/custom-covers/', image.pk, cover_payload,
+                        _sniff_mime(cover_payload),
+                        getattr(image.custom_cover, 'name', ''),
+                    )
+                    archive.writestr(cover_ref['path'], cover_payload)
+                    file_bytes_total += len(cover_payload)
+                row['customCoverFile'] = cover_ref
                 images_data.append(row)
 
             if missing_file_count:
@@ -394,7 +406,9 @@ def _read_manifest(archive: zipfile.ZipFile) -> dict:
 
 def _manifest_file_refs(manifest: dict) -> list[dict]:
     refs = []
-    for section, key in (('images', 'file'), ('collections', 'coverFile')):
+    for section, key in (
+        ('images', 'file'), ('images', 'customCoverFile'), ('collections', 'coverFile')
+    ):
         rows = manifest.get(section)
         if not isinstance(rows, list):
             continue
@@ -653,6 +667,32 @@ def import_bundle(zip_fileobj, *, user=None) -> dict:
                 files['failed'] += 1
                 continue
             files['stored'] += 1
+
+        # Custom covers ride along independently of the main file restore:
+        # a cut whose main bytes already existed (or were skipped) can still
+        # regain its cover. Stored locally like avatars, via the same
+        # convert+thumbnail path as a fresh upload.
+        for raw in manifest.get('images') or []:
+            if not isinstance(raw, dict) or not isinstance(raw.get('customCoverFile'), dict):
+                continue
+            label = f"Cut {raw.get('title') or raw.get('id') or '(untitled)'}"
+            target = image_map.get(str(raw.get('id')))
+            if target is None:
+                continue
+            payload = _verified_entry_bytes(
+                archive, raw['customCoverFile'], label=label,
+                warnings=warnings, max_file_bytes=max_file_bytes,
+            )
+            if payload is None:
+                continue
+            try:
+                set_custom_cover(target, io.BytesIO(payload))
+            except Exception:
+                logger.warning(
+                    'Bundle import could not store custom cover for %s.',
+                    label, exc_info=True,
+                )
+                warnings.append(f'{label}: custom cover could not be stored; skipped.')
 
         cover_warned = False
         for raw in manifest.get('collections') or []:

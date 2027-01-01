@@ -291,6 +291,7 @@ class ImageSerializer(serializers.ModelSerializer):
     storage = serializers.SerializerMethodField()
     thumbUrl = serializers.SerializerMethodField()
     thumbGridUrl = serializers.SerializerMethodField()
+    customCoverUrl = serializers.SerializerMethodField()
     originalUrl = serializers.SerializerMethodField()
     uploadedBy = serializers.SerializerMethodField()
     uploadedByName = serializers.SerializerMethodField()
@@ -306,7 +307,7 @@ class ImageSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'kind', 'animeId', 'episodeId', 'season', 'episodeNumber', 'episodeTitle',
             'title', 'sceneTitle', 'characters', 'tags', 'notes', 'description', 'timecode',
-            'storage', 'thumbUrl', 'thumbGridUrl', 'originalUrl', 'favourite', 'uploadedBy',
+            'storage', 'thumbUrl', 'thumbGridUrl', 'customCoverUrl', 'originalUrl', 'favourite', 'uploadedBy',
             'uploadedByName', 'uploadedAt', 'updatedAt', 'viewedAt', 'width',
             'height', 'mimeType', 'fileSize', 'durationSeconds',
         ]
@@ -386,6 +387,9 @@ class ImageSerializer(serializers.ModelSerializer):
             or obj.thumb_url
             or ''
         )
+
+    def get_customCoverUrl(self, obj):
+        return self._file_url(obj.custom_cover_thumbnail) or self._file_url(obj.custom_cover) or ''
 
     def get_originalUrl(self, obj):
         return (
