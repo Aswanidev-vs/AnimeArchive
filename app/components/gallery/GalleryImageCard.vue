@@ -22,7 +22,7 @@
         </span>
       </button>
 
-      <span class="plate__code slug">{{ cutNo(item.id) }}</span>
+      <span class="plate__code slug">{{ mediaNo(item) }}</span>
       <span v-if="item.durationSeconds" class="plate__duration">{{ formatDuration(item.durationSeconds) }}</span>
 
       <span v-if="selecting" class="plate__check" :class="{ 'is-on': selected }" aria-hidden="true">
@@ -78,7 +78,7 @@
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
-import { cutNo, dimensions, frameEpisodeLabel, timeAgo } from '~/utils/catalog'
+import { dimensions, frameEpisodeLabel, mediaNo, timeAgo } from '~/utils/catalog'
 
 const formatDuration = (seconds: number) => {
   const total = Math.round(seconds)

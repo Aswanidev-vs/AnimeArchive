@@ -497,6 +497,7 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
     duration_seconds = validated_data.pop('duration_seconds', None)
     client_width = validated_data.pop('width', None) or 0
     client_height = validated_data.pop('height', None) or 0
+    cover = validated_data.pop('cover', None)
 
     if upload is None:
         raise serializers.ValidationError({'original': 'An image file is required.'})
@@ -560,6 +561,8 @@ def ingest_image(*, validated_data: dict, uploader: User | None = None) -> Image
 
     try:
         image.tags.set([Tag.objects.get_or_create(name=name.strip())[0] for name in tag_names if name.strip()])
+        if cover is not None and (mime_type or '').lower().startswith('audio/'):
+            set_custom_cover(image, cover)
     except Exception:
         # A landed Drive upload must not outlive a rolled-back archive row.
         if drive_shot is not None:

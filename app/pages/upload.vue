@@ -298,6 +298,29 @@
             </select>
           </label>
 
+          <label v-if="activeItem.file.type.startsWith('audio/')" class="queue__field">
+            <span class="queue__label">Cover image <span class="queue__optional">(optional)</span></span>
+            <div class="up-cover">
+              <img v-if="activeItem.coverPreviewUrl" :src="activeItem.coverPreviewUrl" alt="" class="up-cover__img" />
+              <div class="up-cover__actions">
+                <button type="button" class="btn btn--sm btn--ghost" @click="pickCover">
+                  {{ activeItem.coverFile ? 'Change cover' : 'Upload cover' }}
+                </button>
+                <button
+                  v-if="activeItem.coverFile"
+                  type="button"
+                  class="btn btn--sm btn--ghost btn--danger"
+                  @click="removeCover(activeItem.id)"
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+            <span class="queue__hint">PNG, JPEG, WebP or GIF, up to 5 MB. Falls back to the series cover if left empty.</span>
+            <p v-if="activeItem.coverError" class="queue__error" role="alert">{{ activeItem.coverError }}</p>
+            <input ref="coverInput" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only" aria-label="Choose a cover image" @change="onCoverFile" />
+          </label>
+
           <label class="queue__field">
             <span class="queue__label">Characters <span class="queue__optional">(optional)</span></span>
             <input
@@ -449,6 +472,7 @@ const { isSignedIn, isPending: sessionPending } = useAuth()
 const MAX_UPLOAD_SIZE_MB = Number(runtimeConfig.public.maxUploadSizeMb) || 50
 const MAX_UPLOAD_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 const fileInput = ref<HTMLInputElement | null>(null)
+const coverInput = ref<HTMLInputElement | null>(null)
 const dragging = ref(false)
 const queue = ref<UploadItem[]>([])
 // Modal-level mode: new files and all queued (not yet uploading) entries take
@@ -781,6 +805,31 @@ const closeModal = () => {
 }
 
 const pick = () => fileInput.value?.click()
+const pickCover = () => coverInput.value?.click()
+const onCoverFile = (e: Event) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  input.value = ''
+  const item = activeItem.value
+  if (!item || !file) return
+  const allowedCoverTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+  if (!allowedCoverTypes.has(file.type.toLowerCase()) || file.size > 5 * 1024 * 1024) {
+    item.coverError = 'Cover must be a PNG, JPEG, WebP or GIF up to 5 MB.'
+    return
+  }
+  item.coverError = undefined
+  if (item.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
+  item.coverFile = file
+  item.coverPreviewUrl = URL.createObjectURL(file)
+}
+const removeCover = (id: string) => {
+  const item = queue.value.find((q) => q.id === id)
+  if (!item) return
+  if (item.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
+  item.coverFile = undefined
+  item.coverPreviewUrl = undefined
+  item.coverError = undefined
+}
 
 const onPick = (e: Event) => {
   const input = e.target as HTMLInputElement
@@ -837,6 +886,8 @@ const addFiles = (files: File[]) => {
       previewUrl,
       progress: 0,
       status: 'queued',
+      coverFile: undefined,
+      coverPreviewUrl: undefined,
       metadata: {
         // Media is never artwork: only still images follow the kind toggle.
         kind: f.type.startsWith('image/') ? uploadKind.value : 'screenshot',
@@ -868,6 +919,7 @@ const remove = (id: string) => {
   const item = queue.value.find((q) => q.id === id)
   if (item?.status === 'uploading') return
   if (item) URL.revokeObjectURL(item.previewUrl)
+  if (item?.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
   queue.value = queue.value.filter((q) => q.id !== id)
   delete tagDrafts.value[id]
   const refs = { ...episodeSeriesRefs.value }
@@ -1006,6 +1058,7 @@ onUnmounted(endQueuePress)
 
 const clearAll = () => {
   for (const item of queue.value) URL.revokeObjectURL(item.previewUrl)
+  for (const item of queue.value) if (item.coverPreviewUrl) URL.revokeObjectURL(item.coverPreviewUrl)
   queue.value = []
   tagDrafts.value = {}
   episodeSeriesRefs.value = {}
@@ -1050,8 +1103,18 @@ const uploadOne = async (item: UploadItem) => {
         item.transcoding = false
       }
     }
-    await api.upload(item)
+    const uploaded = await api.upload(item)
     item.progress = 100
+    if (item.coverFile) {
+      try {
+        await api.uploadCustomCover(uploaded.id, item.coverFile)
+      } catch (error) {
+        item.status = 'error'
+        item.error = error instanceof Error ? error.message : 'Cover upload failed'
+        item.coverError = item.error
+        return
+      }
+    }
     item.status = 'done'
     successCount.value++
   } catch (error) {
@@ -1298,6 +1361,27 @@ const startUpload = async () => {
 }
 .up-remove {
   align-self: flex-start;
+}
+.up-cover {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.up-cover__img {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 auto;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--elevated);
+}
+.up-cover__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 .up-foot {
   display: flex;

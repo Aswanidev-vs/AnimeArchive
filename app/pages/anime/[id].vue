@@ -479,7 +479,7 @@ import {
   useScreenshotsQuery,
 } from '~/services/api/queries'
 import type { Anime, Episode, MediaType, Screenshot } from '~/services/api/types'
-import { animeNo, cutNo } from '~/utils/catalog'
+import { animeNo, mediaNo } from '~/utils/catalog'
 import {
   alphaBucket,
   collator,
@@ -564,18 +564,20 @@ const cutTags = (shot: Screenshot) => (shot.tags ?? []).join(', ')
 
 const cutTimecode = (shot: Screenshot) => timecodeSeconds(shot.timecode) ?? -1
 
-// Every slug starts with "CUT-", so an initial-letter bucket would put the whole
-// series in one "C" group. Bucket Name by cut-number range instead.
-const nameBucket = (id: string) => {
-  const n = Number(String(id).replace(/\D/g, '') || 0)
+// Bucket Name by media code range instead of an initial letter, so video and
+// audio cuts get their own VID-/AUD- ranges rather than one "CUT-..." bucket.
+const nameBucket = (shot: Screenshot) => {
+  const code = mediaNo(shot)
+  const prefix = code.split('-')[0] || 'CUT'
+  const n = Number(code.replace(/\D/g, '') || 0)
   const low = Math.floor(n / 100) * 100
-  return `CUT-${String(low).padStart(3, '0')}–${String(low + 99).padStart(3, '0')}`
+  return `${prefix}-${String(low).padStart(3, '0')}–${String(low + 99).padStart(3, '0')}`
 }
 
 const compareField = (a: Screenshot, b: Screenshot, field: SortField): number => {
   switch (field) {
     case 'name':
-      return collator.compare(cutNo(a.id), cutNo(b.id))
+      return collator.compare(mediaNo(a), mediaNo(b))
     case 'title':
       return collator.compare(a.title || '', b.title || '')
     case 'modified':
@@ -634,7 +636,7 @@ const groupedShots = computed<ShotGroup[]>(() => {
     else if (field === 'tags') {
       const tags = shot.tags?.length ? shot.tags : ['Untagged']
       for (const tag of tags) add(tag, shot)
-    } else if (field === 'name') add(nameBucket(shot.id), shot)
+    } else if (field === 'name') add(nameBucket(shot), shot)
     else add(alphaBucket(shot.title || ''), shot)
   }
   const kind =

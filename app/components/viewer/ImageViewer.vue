@@ -22,7 +22,7 @@
     <div class="viewer__main">
       <div class="viewer__scrim" :class="{ 'is-on': ambientShown }" aria-hidden="true" />
       <header v-if="!expanded" class="viewer__bar">
-        <span class="viewer__code">{{ cutNo(current.id) }}</span>
+        <span class="viewer__code">{{ mediaNo(current) }}</span>
         <span class="viewer__series">{{ seriesName(current.animeId) }}</span>
         <span class="viewer__counter">
           {{ String(index + 1).padStart(2, '0') }} / {{ String(visibleItems.length).padStart(2, '0') }}
@@ -132,7 +132,7 @@
 
     <aside v-if="!expanded" class="panel" aria-label="Moment details">
       <header class="panel__head">
-        <span class="panel__code">{{ cutNo(current.id) }}</span>
+        <span class="panel__code">{{ mediaNo(current) }}</span>
         <span class="panel__ep">{{ frameEpisodeLabel(current) }}</span>
       </header>
 
@@ -225,7 +225,7 @@
 
       <div v-if="isSignedIn && fromMultimedia && isAudioCurrent" class="panel__collection">
         <p class="panel__label">Custom cover</p>
-        <p class="danger__note">Shown only in Multimedia. Removing it falls back to the AniList cover.</p>
+        <p class="danger__note">Shown as this cut's card artwork wherever it appears. Removing it falls back to the AniList cover.</p>
         <div class="danger__actions">
           <button type="button" class="btn btn--ghost" :disabled="coverBusy" @click="pickCustomCover">
             {{ coverBusy ? 'Uploading…' : current.customCoverUrl ? 'Change cover' : 'Upload cover' }}
@@ -422,7 +422,7 @@ import {
   useCollectionsQuery,
 } from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
-import { cutNo, dimensions, frameEpisodeLabel, shortDate } from '~/utils/catalog'
+import { mediaNo, dimensions, frameEpisodeLabel, shortDate } from '~/utils/catalog'
 import {
   ambientCssVars,
   cacheAmbient,

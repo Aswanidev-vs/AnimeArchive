@@ -3,7 +3,7 @@
     <PageHeader
       kicker="Archive / Home"
       title="Your screenshot vault"
-      :description="`${stats.total} cuts across ${stats.anime} series, kept by Haruki and Miyu`"
+      :description="`${stats.total} screenshots and ${stats.multimedia} media across ${stats.anime} series, kept by Haruki and Miyu`"
     >
       <template #actions>
         <NuxtLink v-if="isSignedIn" to="/upload" class="btn btn--primary">
@@ -32,12 +32,12 @@
 
     <template v-else>
     <!-- Featured cut: the frame is full-bleed, its caption sits in the scrim -->
-    <section v-if="featured" class="hero" :aria-label="`Featured cut: ${featured.title || 'Untitled'}`">
+    <section v-if="featured" class="hero" :aria-label="`Featured ${featuredNoun}: ${featured.title || 'Untitled'}`">
       <img v-if="featured.thumbUrl" :src="featured.thumbUrl" :alt="featured.title || 'Featured cut'" class="hero__img" fetchpriority="high" />
       <div class="hero__scrim" />
       <div class="hero__top">
-        <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured cut</span>
-        <span class="slug">{{ cutNo(featured.id) }}</span>
+        <span class="hero__badge"><Play :size="13" fill="currentColor" /> Featured {{ featuredNoun }}</span>
+        <span class="slug">{{ mediaNo(featured) }}</span>
         <span class="slug">{{ frameEpisodeLabel(featured) }}</span>
       </div>
       <div class="hero__content">
@@ -47,10 +47,10 @@
         <div class="hero__actions">
           <button type="button" class="btn btn--primary" @click="openViewer(featured.id)">
             <Play :size="15" fill="currentColor" />
-            Screen this cut
+            {{ featuredAction }}
           </button>
           <NuxtLink to="/gallery" class="btn hero__secondary">
-            Browse all cuts
+            Browse all {{ featuredNounPlural }}
             <ArrowUpRight :size="15" />
           </NuxtLink>
         </div>
@@ -176,11 +176,11 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart, RefreshCw } from '@lucide/vue'
+import { Upload, ArrowUpRight, Play, Images, Library, FolderKanban, Heart, RefreshCw, Film } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { queryKeys, useAnimeQuery, useCollectionsQuery, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot, Collection } from '~/services/api/types'
-import { cutNo, frameEpisodeLabel } from '~/utils/catalog'
+import { frameEpisodeLabel, mediaNo } from '~/utils/catalog'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
@@ -218,14 +218,32 @@ const featured = computed(() => allScreenshots.value[0])
 const favAnime = computed(() => allAnime.value.filter((a) => a.favourite).slice(0, 4))
 const recentCollections = computed(() => allCollections.value.slice(0, 3))
 const favCount = computed(() => allScreenshots.value.filter((s) => s.favourite).length)
+const screenshotCount = computed(() =>
+  allScreenshots.value.filter((s) => {
+    const m = s.mimeType || ''
+    return !m.startsWith('video/') && !m.startsWith('audio/')
+  }).length,
+)
+const videoCount = computed(() => allScreenshots.value.filter((s) => (s.mimeType || '').startsWith('video/')).length)
+const audioCount = computed(() => allScreenshots.value.filter((s) => (s.mimeType || '').startsWith('audio/')).length)
+const multimediaCount = computed(() => videoCount.value + audioCount.value)
+const featuredIsVideo = computed(() => (featured.value?.mimeType || '').startsWith('video/'))
+const featuredIsAudio = computed(() => (featured.value?.mimeType || '').startsWith('audio/'))
+const featuredNoun = computed(() => (featuredIsVideo.value ? 'clip' : featuredIsAudio.value ? 'track' : 'cut'))
+const featuredNounPlural = computed(() => (featuredIsVideo.value ? 'clips' : featuredIsAudio.value ? 'tracks' : 'cuts'))
+const featuredAction = computed(() =>
+  featuredIsVideo.value ? 'Play this clip' : featuredIsAudio.value ? 'Play this track' : 'Screen this cut',
+)
 const stats = computed(() => ({
-  total: allScreenshots.value.length,
+  total: screenshotCount.value,
+  multimedia: multimediaCount.value,
   anime: allAnime.value.length,
   collections: allCollections.value.length,
   favourites: favCount.value,
 }))
 const statItems = computed(() => [
   { label: 'Cuts in the vault', value: stats.value.total, note: 'Screenshots indexed', icon: Images },
+  { label: 'Multimedia', value: stats.value.multimedia, note: `${videoCount.value} videos · ${audioCount.value} audio`, icon: Film },
   { label: 'Series boards', value: stats.value.anime, note: 'Shows with cuts', icon: Library },
   { label: 'Collections', value: stats.value.collections, note: 'Curated shelves', icon: FolderKanban },
   { label: 'Favourites', value: stats.value.favourites, note: 'Starred cuts', icon: Heart },
@@ -480,9 +498,9 @@ onUnmounted(() => {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-@container (min-width: 1000px) {
+@container (min-width: 1160px) {
   .stats {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
 .stat {
