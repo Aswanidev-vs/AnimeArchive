@@ -318,7 +318,9 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__vinyl-wrap {
   position: absolute;
-  inset: 0 0 5em 0;
+  /* Reserve just the 30px control bar + breathing room (the bar stacks
+     above the wrap), not 5em of dead black below the sleeve. */
+  inset: 0 0 3em 0;
   z-index: 2;
   overflow: hidden;
   border-radius: var(--radius-plate) var(--radius-plate) 0 0;
@@ -358,7 +360,7 @@ onBeforeUnmount(() => {
 }
 .mediaviewer__host:fullscreen .mediaviewer__vinyl-wrap,
 .mediaviewer__host:-webkit-full-screen .mediaviewer__vinyl-wrap {
-  inset: 0 0 5em 0;
+  inset: 0 0 3em 0;
 }
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {

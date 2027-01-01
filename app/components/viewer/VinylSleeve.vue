@@ -634,17 +634,32 @@ ensureLoop()
 }
 @media (max-width: 640px) {
   .vinyl-stage__scene {
-    padding: 14px 12px 60px;
+    /* Bottom reserve clears the stacked controls (8px offset + ~61px stack)
+       so the assembly never sits under the pills. */
+    padding: 10px 12px 72px;
   }
   .vinyl-assembly {
-    height: min(80%, 320px);
+    height: min(88%, 320px);
   }
+  /* Smaller disc + moderate slide: the label clears the sleeve while the
+     disc's right edge stays inside the stage at every phone width. */
+  .vinyl-disc-slot {
+    height: 86%;
+  }
+  .vinyl-assembly.is-open .vinyl-disc-slot,
+  .vinyl-assembly.is-deck .vinyl-disc-slot {
+    transform: translate(32%, -50%);
+  }
+  /* Deliberate two rows (styles, then Spin) instead of accidental wraps. */
   .vinyl-controls {
     bottom: 8px;
+    flex-direction: column;
+    gap: 6px;
     max-width: calc(100% - 16px);
   }
   .vinyl-style-pills {
     border-radius: 14px;
+    flex-wrap: nowrap;
   }
   .vinyl-style-pills__btn,
   .vinyl-calm-btn {
