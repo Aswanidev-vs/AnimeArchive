@@ -23,7 +23,7 @@
       <p role="alert">This {{ kind }} could not be loaded.</p>
       <button type="button" class="btn btn--sm" @click="load">Try again</button>
     </div>
-    <div v-else ref="hostEl" class="mediaviewer__host" :class="{ 'mediaviewer__host--audio': !isVideo }">
+    <div v-else ref="hostEl" class="mediaviewer__host" :class="{ 'mediaviewer__host--audio': !isVideo }" :style="hostStyle">
       <div v-if="!isVideo" class="mediaviewer__vinyl-wrap">
         <VinylSleeve
           :item="props.item"
@@ -53,6 +53,12 @@ const fetching = ref(true)
 const failed = ref(false)
 const pct = ref<number | null>(0)
 const hostEl = ref<HTMLDivElement | null>(null)
+const videoAspectRatio = ref<{ w: number; h: number } | null>(null)
+const hostStyle = computed(() => {
+  if (!isVideo.value || !videoAspectRatio.value) return undefined
+  const { w, h } = videoAspectRatio.value
+  return { '--host-cap': `${(w / h) * 100}cqh` }
+})
 const playing = ref(false)
 const progress = ref(0)
 const playbackRate = ref(1)
@@ -96,6 +102,7 @@ function disposePlayer() {
 async function load() {
   const seq = ++loadSeq
   disposePlayer()
+  videoAspectRatio.value = null
   if (!props.item.originalUrl) {
     fetching.value = false
     failed.value = true
@@ -170,6 +177,22 @@ async function load() {
       const current = player?.currentTime() || 0
       progress.value = duration > 0 ? Math.min(1, Math.max(0, current / duration)) : 0
     })
+
+    // Track the media's intrinsic ratio so the host box and Video.js fluid
+    // sizing follow portrait/square/ultra-wide clips instead of assuming 16:9.
+    const applyIntrinsicRatio = () => {
+      const video = hostEl.value?.querySelector('video') as HTMLVideoElement | null
+      const w = video?.videoWidth
+      const h = video?.videoHeight
+      if (w && h) {
+        videoAspectRatio.value = { w, h }
+        try { (player as any)?.aspectRatio?.(`${w}:${h}`) } catch {}
+      }
+    }
+    player?.on('loadedmetadata', applyIntrinsicRatio)
+    player?.on('loadeddata', applyIntrinsicRatio)
+    // Metadata may already be available for a cached/looped load.
+    applyIntrinsicRatio()
 
     // Keep the vinyl sleeve visible in fullscreen: Video.js would otherwise
     // request fullscreen on its own (video-only) container, leaving audio
@@ -293,8 +316,9 @@ onBeforeUnmount(() => {
 .mediaviewer__host {
   position: relative;
   width: min(1100px, 100%);
-  /* Keep the 16:9 player inside the stage height on short/wide screens. */
-  width: min(1100px, 100%, 177.78cqh);
+  /* Keep the player inside the stage height on short/wide screens; the cap
+     tracks the media's intrinsic ratio (see --host-cap) instead of 16:9. */
+  width: min(1100px, 100%, var(--host-cap, 177.78cqh));
 }
 .mediaviewer__host--audio {
   /* The vinyl stage owns the height: audio has no video track for Video.js
