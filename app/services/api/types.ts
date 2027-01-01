@@ -199,6 +199,8 @@ export interface UploadItem {
   progress: number
   status: 'queued' | 'uploading' | 'done' | 'error'
   error?: string
+  coverFile?: File
+  coverPreviewUrl?: string
   metadata: UploadMetadata
   // Media uploads: filled by the browser transcode step before sending.
   poster?: Blob

@@ -364,6 +364,15 @@ class ImageSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(path) if request else path
 
     def get_thumbUrl(self, obj):
+        # Audio cuts may carry a member-supplied custom cover; prefer it over
+        # the frame thumbnail so the cover shows everywhere the cut appears
+        # (gallery cards, viewer, Multimedia), not just in Multimedia.
+        if obj.custom_cover:
+            return (
+                self._file_url(obj.custom_cover_thumbnail)
+                or self._file_url(obj.custom_cover)
+                or ''
+            )
         # Prefer the local derived thumbnail when it exists on this instance;
         # otherwise fall back to the original (local or signed Drive preview).
         return (
@@ -376,6 +385,14 @@ class ImageSerializer(serializers.ModelSerializer):
         )
 
     def get_thumbGridUrl(self, obj):
+        # Audio cuts may carry a member-supplied custom cover; prefer it over
+        # the frame thumbnail so cards everywhere show the chosen cover.
+        if obj.custom_cover:
+            return (
+                self._file_url(obj.custom_cover_thumbnail)
+                or self._file_url(obj.custom_cover)
+                or ''
+            )
         # Smaller derived thumbnail for gallery cards; falls back to the
         # full thumbnail so older rows keep working.
         return (
@@ -524,6 +541,7 @@ class ImageUploadSerializer(serializers.Serializer):
     """Write side of `POST /api/screenshots/` — multipart with a file."""
 
     original = serializers.FileField(required=False)
+    cover = serializers.FileField(required=False, write_only=True)
     kind = serializers.ChoiceField(
         choices=Image.KIND_CHOICES, required=False, default=Image.KIND_SCREENSHOT
     )
