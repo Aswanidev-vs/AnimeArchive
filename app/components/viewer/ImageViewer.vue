@@ -228,26 +228,27 @@
         <p class="danger__note">Shown only in Multimedia. Removing it falls back to the AniList cover.</p>
         <div class="danger__actions">
           <button type="button" class="btn btn--ghost" :disabled="coverBusy" @click="pickCustomCover">
-            {{ current.customCoverUrl ? 'Change cover' : 'Upload cover' }}
+            {{ coverBusy ? 'Uploading…' : current.customCoverUrl ? 'Change cover' : 'Upload cover' }}
           </button>
           <button
             v-if="current.customCoverUrl"
             type="button"
-            class="btn btn--ghost"
+            class="btn btn--ghost btn--danger"
             :disabled="coverBusy"
             @click="removeCustomCover"
           >
-            Remove cover
+            {{ coverBusy ? 'Removing…' : 'Remove cover' }}
           </button>
         </div>
         <input
           ref="coverInput"
           type="file"
-          accept="image/*"
+          accept="image/png,image/jpeg,image/webp,image/gif"
           class="sr-only"
           aria-label="Choose a custom cover image"
           @change="onCustomCoverFile"
         />
+        <p class="danger__note">PNG, JPEG, WebP or GIF, up to 5 MB.</p>
         <p v-if="coverError" class="danger__error" role="alert">{{ coverError }}</p>
       </div>
 
@@ -986,6 +987,15 @@ const onCustomCoverFile = async (event: Event) => {
   const file = input.files?.[0]
   input.value = ''
   if (!file || !isSignedIn.value) return
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+  if (file.type && !allowed.includes(file.type)) {
+    coverError.value = 'Use a PNG, JPEG, WebP or GIF image.'
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    coverError.value = 'That cover is larger than 5 MB.'
+    return
+  }
   coverBusy.value = true
   coverError.value = ''
   try {
@@ -1048,6 +1058,8 @@ watch(
   current,
   (item) => {
     imageFailed.value = false
+    coverError.value = ''
+    coverBusy.value = false
     usingThumbFallback.value = false
     imageCorsFallback.value = Boolean(
       item?.originalUrl && isAmbientCorsBlocked(ambientKeyFor(item)),

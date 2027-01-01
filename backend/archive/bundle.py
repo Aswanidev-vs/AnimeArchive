@@ -235,7 +235,20 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                     missing_file_count += 1
                 row['file'] = ref
                 cover_ref = None
-                cover_payload = _read_local_field(image.custom_cover)
+                try:
+                    cover_payload = _read_local_field(image.custom_cover)
+                except Exception:
+                    logger.warning(
+                        'Bundle export could not read the custom cover for '
+                        'cut %s.',
+                        image.pk, exc_info=True,
+                    )
+                    warnings.append(
+                        f'Cut {image.pk} ({image.title or "untitled"}): custom '
+                        'cover bytes could not be read; exported without the '
+                        'cover file.'
+                    )
+                    cover_payload = None
                 if cover_payload is not None:
                     cover_ref = _file_ref(
                         'files/custom-covers/', image.pk, cover_payload,
