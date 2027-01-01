@@ -8,6 +8,14 @@ export const catalogNo = (id: string, prefix = 'AA', pad = 3) => {
 
 export const cutNo = (id: string) => catalogNo(id, 'CUT', 3)
 
+/** Archive code prefix by media type: Screenshots → CUT, Clips (video) → VID,
+   Audio → AUD. Falls back to CUT when the mime type is unknown. */
+export const mediaNo = (item: { id: string; mimeType?: string | null }) => {
+  const mime = item.mimeType || ''
+  const prefix = mime.startsWith('video/') ? 'VID' : mime.startsWith('audio/') ? 'AUD' : 'CUT'
+  return catalogNo(item.id, prefix, 3)
+}
+
 export const animeNo = (id: string) => catalogNo(id, 'AN', 2)
 export const collectionNo = (id: string) => catalogNo(id, 'CL', 2)
 

@@ -479,7 +479,7 @@ import {
   useScreenshotsQuery,
 } from '~/services/api/queries'
 import type { Anime, Episode, MediaType, Screenshot } from '~/services/api/types'
-import { animeNo, cutNo } from '~/utils/catalog'
+import { animeNo, mediaNo } from '~/utils/catalog'
 import {
   alphaBucket,
   collator,
@@ -575,7 +575,7 @@ const nameBucket = (id: string) => {
 const compareField = (a: Screenshot, b: Screenshot, field: SortField): number => {
   switch (field) {
     case 'name':
-      return collator.compare(cutNo(a.id), cutNo(b.id))
+      return collator.compare(mediaNo(a), mediaNo(b))
     case 'title':
       return collator.compare(a.title || '', b.title || '')
     case 'modified':

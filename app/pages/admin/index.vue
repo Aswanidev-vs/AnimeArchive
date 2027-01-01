@@ -171,7 +171,7 @@
                   {{ cut.title || 'Untitled cut' }}
                 </NuxtLink>
                 <span class="upload__meta">
-                  {{ cutNo(cut.id) }} · {{ cut.uploadedByName || 'unknown' }} · {{ shortDate(cut.uploadedAt) }}
+                  {{ mediaNo(cut) }} · {{ cut.uploadedByName || 'unknown' }} · {{ shortDate(cut.uploadedAt) }}
                 </span>
               </div>
             </li>
@@ -407,7 +407,7 @@ import { apiBase, errorMessage } from '~/services/api/http'
 import { queryKeys, useAdminOverviewQuery } from '~/services/api/queries'
 import { useAuth } from '~/composables/useAuth'
 import type { AdminMember } from '~/services/api/types'
-import { cutNo, formatBytes, shortDate } from '~/utils/catalog'
+import { formatBytes, mediaNo, shortDate } from '~/utils/catalog'
 import AppModal from '~/components/ui/AppModal.vue'
 
 const queryClient = useQueryClient()
