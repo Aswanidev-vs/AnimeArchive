@@ -22,6 +22,19 @@ def _thumb_key(instance: 'Image', filename: str) -> str:
     return f'thumbnails/{instance.anime_id}/{uuid.uuid4().hex}.jpg'
 
 
+def _cover_key(instance: 'Image', filename: str) -> str:
+    # Custom audio covers are per-member artwork: keep them under the
+    # uploader's folder instead of the shared series/originals tree.
+    suffix = Path(filename).suffix.lower() or '.bin'
+    owner = getattr(instance, 'uploaded_by_id', None) or 'anon'
+    return f'covers/{owner}/{uuid.uuid4().hex}{suffix}'
+
+
+def _cover_thumb_key(instance: 'Image', filename: str) -> str:
+    owner = getattr(instance, 'uploaded_by_id', None) or 'anon'
+    return f'covers/{owner}/thumbs/{uuid.uuid4().hex}.jpg'
+
+
 def _collection_cover_key(instance: 'Collection', filename: str) -> str:
     suffix = Path(filename).suffix.lower() or '.bin'
     return f'collection-covers/{uuid.uuid4().hex}{suffix}'
@@ -178,8 +191,8 @@ class Image(models.Model):
     thumbnail_grid = models.FileField(upload_to=_thumb_key, blank=True)
     # Optional member-supplied cover for audio cuts, shown in Multimedia in
     # place of the series/AniList artwork. Empty falls back to that chain.
-    custom_cover = models.FileField(upload_to=_object_key, blank=True)
-    custom_cover_thumbnail = models.FileField(upload_to=_thumb_key, blank=True)
+    custom_cover = models.FileField(upload_to=_cover_key, blank=True)
+    custom_cover_thumbnail = models.FileField(upload_to=_cover_thumb_key, blank=True)
     # External source when no bytes are stored locally (seed/imported rows).
     original_url = models.URLField(blank=True)
     thumb_url = models.URLField(blank=True)
