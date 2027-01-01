@@ -652,4 +652,17 @@ ensureLoop()
     font-size: 10px;
   }
 }
+/* Short landscape: no height for sleeve + pills + control-bar reserve, so
+   the pills (style/spin) yield to keeping the assembly itself visible. */
+@media (max-width: 1023px) and (max-height: 620px) {
+  .vinyl-stage__scene {
+    padding: 8px 12px;
+  }
+  .vinyl-assembly {
+    height: min(92%, 320px);
+  }
+  .vinyl-controls {
+    display: none;
+  }
+}
 </style>

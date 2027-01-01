@@ -359,10 +359,14 @@ onBeforeUnmount(() => {
     animation: none !important;
   }
 }
-@media (max-width: 640px) {
+/* ImageViewer drops the stage's 56px side padding at this width, so the
+   mediaviewer must too or the player still loses 112px at 641-767px. */
+@media (max-width: 767px) {
   .mediaviewer {
     padding: 0 4px;
   }
+}
+@media (max-width: 640px) {
   /* Portrait phones: a square stage gives the vinyl sleeve/disc real area
      instead of the collapsed strip the 16:9 box left for them. */
   .mediaviewer__host--audio {
@@ -375,6 +379,18 @@ onBeforeUnmount(() => {
   .mediaviewer__host :deep(.vjs-current-time),
   .mediaviewer__host :deep(.vjs-time-separator) {
     display: none;
+  }
+}
+/* Short landscape windows: the stage is height-starved, so audio goes square
+   (capped by height) and the wrap reserves only the control bar's height
+   instead of 5em — otherwise the vinyl scene is a collapsed strip. */
+@media (max-width: 1023px) and (max-height: 620px) {
+  .mediaviewer__host--audio {
+    aspect-ratio: 1 / 1;
+    width: min(100%, 100cqh);
+  }
+  .mediaviewer__vinyl-wrap {
+    inset: 0 0 2.5em 0;
   }
 }
 </style>
