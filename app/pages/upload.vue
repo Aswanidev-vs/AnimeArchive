@@ -1166,6 +1166,7 @@ const startUpload = async () => {
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--elevated);
+  box-sizing: border-box;
 }
 .up-segment__btn {
   padding: 6px 14px;
@@ -1221,6 +1222,7 @@ const startUpload = async () => {
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   background: var(--surface);
+  box-sizing: border-box;
 }
 .up-kind__btn {
   padding: 6px 12px;
@@ -1658,10 +1660,13 @@ const startUpload = async () => {
     aspect-ratio: 16 / 10;
   }
 }
-@media (max-width: 599px) {
-  .dropzone {
-    padding: 32px 16px;
+@media (max-width: 360px) {
+  .up-segment__btn,
+  .up-kind__btn {
+    padding: 5px 10px;
+    font-size: 12px;
   }
+}
   .up-summary {
     flex-wrap: wrap;
   }
