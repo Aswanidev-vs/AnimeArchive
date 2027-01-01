@@ -176,6 +176,10 @@ class Image(models.Model):
     original = models.FileField(upload_to=_object_key, blank=True)
     thumbnail = models.FileField(upload_to=_thumb_key, blank=True)
     thumbnail_grid = models.FileField(upload_to=_thumb_key, blank=True)
+    # Optional member-supplied cover for audio cuts, shown in Multimedia in
+    # place of the series/AniList artwork. Empty falls back to that chain.
+    custom_cover = models.FileField(upload_to=_object_key, blank=True)
+    custom_cover_thumbnail = models.FileField(upload_to=_thumb_key, blank=True)
     # External source when no bytes are stored locally (seed/imported rows).
     original_url = models.URLField(blank=True)
     thumb_url = models.URLField(blank=True)

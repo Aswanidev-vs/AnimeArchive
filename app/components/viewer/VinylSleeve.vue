@@ -158,6 +158,8 @@ const props = defineProps<{
   playing: boolean
   playbackRate?: number
   progress?: number
+  /** Multimedia surface only: show the cut's custom cover over AniList. */
+  useCustomCover?: boolean
 }>()
 const emit = defineEmits<{ togglePlay: [] }>()
 
@@ -208,6 +210,9 @@ watch(
 )
 
 const coverSrc = computed(() => {
+  if (isAudio.value && props.useCustomCover && props.item.customCoverUrl) {
+    return props.item.customCoverUrl
+  }
   if (isAudio.value) {
     const series = findAnime(props.item.animeId)
     if (series?.coverUrl) return series.coverUrl

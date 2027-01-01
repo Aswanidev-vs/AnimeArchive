@@ -599,6 +599,39 @@ def prune_empty_parents(anime_id, episode_id) -> None:
         Anime.objects.filter(pk=anime_id).delete()
 
 
+def set_custom_cover(image: Image, upload) -> None:
+    """Replace an audio cut's member-supplied cover (canonical stored form
+    plus a derived thumbnail), kept on local disk like profile avatars:
+    covers are small derived artwork, never Drive originals."""
+    payload = upload.read() if hasattr(upload, 'read') else bytes(upload)
+    if len(payload) > _COVER_MAX_BYTES:
+        raise serializers.ValidationError(
+            {'file': 'That cover is larger than 5 MB.'}
+        )
+    converted, _mime, extension, _w, _h = _convert_to_storage_format(io.BytesIO(payload))
+    thumbnail = build_thumbnail(io.BytesIO(converted))
+    if image.custom_cover:
+        image.custom_cover.delete(save=False)
+    if image.custom_cover_thumbnail:
+        image.custom_cover_thumbnail.delete(save=False)
+    image.custom_cover.save(
+        f'cover{extension}', ContentFile(converted), save=False
+    )
+    image.custom_cover_thumbnail.save(
+        f'{image.pk}.jpg', thumbnail, save=False
+    )
+    image.save(update_fields=['custom_cover', 'custom_cover_thumbnail', 'updated_at'])
+
+
+def clear_custom_cover(image: Image) -> None:
+    """Remove a cut's custom cover; display falls back to series/AniList."""
+    if image.custom_cover:
+        image.custom_cover.delete(save=False)
+    if image.custom_cover_thumbnail:
+        image.custom_cover_thumbnail.delete(save=False)
+    image.save(update_fields=['custom_cover', 'custom_cover_thumbnail', 'updated_at'])
+
+
 def remove_image(image: Image) -> None:
     """Delete a frame from the archive and from wherever its bytes live.
 

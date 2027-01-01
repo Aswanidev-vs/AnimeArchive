@@ -1634,6 +1634,65 @@ class ScreenshotWriteTests(ArchiveBase):
         self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
 
 
+class CustomCoverTests(ArchiveBase):
+    def setUp(self):
+        super().setUp()
+        self.audio = Image.objects.create(
+            anime=self.edo, episode=self.edo_eps[0], title='Ending Theme',
+            mime_type='audio/mpeg', duration_seconds=90,
+            original_url='https://example.com/theme.mp3',
+        )
+        self.frame = Image.objects.create(
+            anime=self.edo, episode=self.edo_eps[0], title='A Frame',
+            mime_type='image/jpeg',
+            original_url='https://example.com/frame.jpg',
+        )
+
+    def _cover_upload(self):
+        buffer = io.BytesIO()
+        PILImage.new('RGB', (800, 1000), (120, 40, 90)).save(buffer, format='PNG')
+        return SimpleUploadedFile('cover.png', buffer.getvalue(), 'image/png')
+
+    def test_set_and_clear_custom_cover(self):
+        res = self.client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertTrue(res.json()['customCoverUrl'])
+        self.audio.refresh_from_db()
+        self.assertTrue(self.audio.custom_cover)
+        self.assertTrue(self.audio.custom_cover_thumbnail)
+
+        res = self.client.delete(f'/api/screenshots/{self.audio.pk}/custom-cover/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content)
+        self.assertEqual(res.json()['customCoverUrl'], '')
+        self.audio.refresh_from_db()
+        self.assertFalse(self.audio.custom_cover)
+        self.assertFalse(self.audio.custom_cover_thumbnail)
+
+    def test_custom_cover_rejected_for_non_audio_and_non_image(self):
+        res = self.client.post(
+            f'/api/screenshots/{self.frame.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+        bad = SimpleUploadedFile('cover.png', b'not an image', 'image/png')
+        res = self.client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': bad}, format='multipart',
+        )
+        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST, res.content)
+
+    def test_custom_cover_requires_sign_in(self):
+        res = self.anon_client.post(
+            f'/api/screenshots/{self.audio.pk}/custom-cover/',
+            {'file': self._cover_upload()}, format='multipart',
+        )
+        self.assertIn(res.status_code, (401, 403))
+
+
 class SeriesLockTests(ArchiveBase):
     def test_lock_series_name_uses_postgres_advisory_lock(self):
         from unittest import mock

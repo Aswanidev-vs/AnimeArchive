@@ -79,6 +79,8 @@ export interface ApiClient {
   appLogout(): Promise<void>
   listMembers(): Promise<MemberProfile[]>
   uploadProfileAvatar(file: File): Promise<MemberProfile>
+  uploadCustomCover(id: string, file: File): Promise<Screenshot>
+  removeCustomCover(id: string): Promise<Screenshot>
   removeProfileAvatar(): Promise<MemberProfile>
   listAppSessions(): Promise<UserSession[]>
   revokeOtherSessions(): Promise<SessionRevokeResult>
@@ -443,6 +445,19 @@ export const api: ApiClient = {
 
   async removeProfileAvatar() {
     return await request<MemberProfile>('/auth/profile/', { method: 'DELETE' })
+  },
+
+  async uploadCustomCover(id, file) {
+    const form = new FormData()
+    form.append('file', file, file.name || 'cover')
+    return await request<Screenshot>(`/screenshots/${id}/custom-cover/`, {
+      method: 'POST',
+      body: form,
+    })
+  },
+
+  async removeCustomCover(id) {
+    return await request<Screenshot>(`/screenshots/${id}/custom-cover/`, { method: 'DELETE' })
   },
 
   async listAppSessions() {

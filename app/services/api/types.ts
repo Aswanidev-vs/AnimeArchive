@@ -89,6 +89,7 @@ export interface Screenshot {
   storage?: 'local' | 'drive'
   thumbUrl: string
   thumbGridUrl?: string
+  customCoverUrl?: string
   originalUrl: string
   favourite: boolean
   uploadedBy: string

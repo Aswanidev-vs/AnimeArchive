@@ -33,6 +33,7 @@
         :selectable="selectable"
         :editable="editable"
         :selecting="selecting"
+        :use-custom-cover="useCustomCover"
         mode="masonry"
         @toggle-select="emit('toggle-select', $event)"
         @toggle-favourite="emit('toggle-favourite', $event)"
@@ -50,6 +51,7 @@
       :selectable="selectable"
       :editable="editable"
       :selecting="selecting"
+      :use-custom-cover="useCustomCover"
       :mode="mode"
       @toggle-select="emit('toggle-select', $event)"
       @toggle-favourite="emit('toggle-favourite', $event)"
@@ -74,6 +76,7 @@ const props = withDefaults(
     selectable?: boolean
     editable?: boolean
     selecting?: boolean
+    useCustomCover?: boolean
     emptyTitle?: string
     emptyDescription?: string
     maxColumns?: number
@@ -84,6 +87,7 @@ const props = withDefaults(
     selectable: true,
     editable: true,
     selecting: false,
+    useCustomCover: false,
     emptyTitle: 'No cuts here yet',
     emptyDescription: 'Upload a screenshot and it will be filed here as a cut.',
   },

@@ -363,7 +363,9 @@ before they can be previewed or deleted again.
   and the viewer use the series cover (AniList) as artwork, with a vinyl
   sleeve visualizer (4 styles, rAF rotation with inertia, pivoted tonearm,
   style pills) and a Video.js player with a determinate Drive-fetch progress
-  bar and themed control bar.
+  bar and themed control bar. An audio cut can carry a member-uploaded
+  custom cover, shown only in Multimedia (removing it falls back to the
+  AniList artwork); Gallery and other surfaces always use the usual cover.
 - **Themes** — dark/light/system/custom modes; custom mode stores an accent
   and base colour (`aa-theme-custom`); resolved value in `data-theme`; inline
   pre-paint script resolves all modes before first paint.
