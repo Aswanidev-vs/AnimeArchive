@@ -599,7 +599,12 @@
             {{ exporting ? 'Preparing…' : 'Export full archive (.zip)' }}
           </button>
         </div>
-        <div class="export-drawer" :class="{ 'is-open': exportDrawerOpen }">
+        <div
+          class="export-drawer"
+          :class="{ 'is-open': exportDrawerOpen }"
+          :inert="!exportDrawerOpen"
+          :aria-hidden="!exportDrawerOpen"
+        >
           <div class="export-drawer__inner">
             <div class="export-pack" aria-hidden="true">
               <span class="export-pack__card export-pack__card--1" />
@@ -619,7 +624,7 @@
               >
                 <div
                   class="export-progress__fill"
-                  :style="exportPct !== null ? { width: `${exportPct}%` } : undefined"
+                  :style="exportPct !== null ? { transform: `scaleX(${exportPct / 100})` } : undefined"
                 />
               </div>
               <div class="export-progress__meta">
@@ -1031,7 +1036,7 @@ const onBundleProgress = (event: BundleExportProgress) => {
     const total = event.total || 0
     exportPct.value = total ? Math.min(85, Math.round(((event.done || 0) / total) * 85)) : 85
   } else if (event.stage === 'downloading') {
-    exportStageText.value = 'Bundling cover images…'
+    exportStageText.value = 'Downloading archive…'
     if (event.totalBytes) exportPct.value = 85 + Math.round(((event.loaded || 0) / event.totalBytes) * 15)
   }
 }
@@ -1692,22 +1697,15 @@ const disconnectGoogle = async () => {
   display: flex;
   align-items: center;
   gap: 18px;
-  margin-top: 0;
-  padding: 0 16px;
-  border: 1px solid transparent;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
   opacity: 0;
-  transition:
-    margin-top 0.45s var(--ease),
-    padding 0.45s var(--ease),
-    opacity 0.3s var(--ease),
-    border-color 0.45s var(--ease);
+  transition: opacity 0.3s var(--ease);
 }
 .export-drawer.is-open .export-drawer__inner {
-  margin-top: 12px;
-  padding: 14px 16px;
-  border-color: var(--line);
   opacity: 1;
 }
 .export-pack {
@@ -1731,6 +1729,8 @@ const disconnectGoogle = async () => {
   border: 1px solid var(--line-strong);
   border-radius: 4px;
   background: var(--elevated);
+}
+.export-drawer.is-open .export-pack__card {
   animation: export-pack-drop 1.8s var(--ease) infinite;
 }
 .export-pack__card--1 {
@@ -1772,13 +1772,17 @@ const disconnectGoogle = async () => {
   overflow: hidden;
 }
 .export-progress__fill {
+  width: 100%;
   height: 100%;
   border-radius: inherit;
   background: var(--accent);
-  transition: width 0.25s var(--ease);
+  transform-origin: left center;
+  transition: transform 0.25s var(--ease);
 }
 .export-progress__track.is-indeterminate .export-progress__fill {
   width: 40%;
+}
+.export-drawer.is-open .export-progress__track.is-indeterminate .export-progress__fill {
   animation: export-progress-slide 1.2s ease-in-out infinite;
 }
 @keyframes export-progress-slide {
@@ -1796,7 +1800,7 @@ const disconnectGoogle = async () => {
   gap: 12px;
   margin-top: 8px;
   font-size: 12px;
-  color: var(--booth-muted);
+  color: var(--text-muted);
 }
 .export-progress__pct {
   font-variant-numeric: tabular-nums;
@@ -1805,10 +1809,6 @@ const disconnectGoogle = async () => {
 @media (max-width: 640px) {
   .export-drawer__inner {
     gap: 14px;
-    padding-left: 12px;
-    padding-right: 12px;
-  }
-  .export-drawer.is-open .export-drawer__inner {
     padding: 12px;
   }
   .export-pack {

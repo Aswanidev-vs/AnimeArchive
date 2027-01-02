@@ -289,7 +289,9 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
             payload = _read_local_field(data.original)
             return (payload, _mime_for(data, payload)) if payload is not None else None
         if kind == 'drive':
-            payload = futures[index].result()
+            # Pop so the completed future (and its payload bytes) is released
+            # instead of being retained for the whole export.
+            payload = futures.pop(index).result()
             return payload, _mime_for(images[index], payload)
         return None
 
@@ -431,13 +433,19 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
         if executor is not None:
             executor.shutdown(wait=False, cancel_futures=True)
     spool.close()
-    yield {
-        'stage': 'ready',
-        'token': Path(spool_path).name,
-        'spoolPath': spool_path,
-        'filename': f'animearchive-bundle-{stamp:%Y%m%d-%H%M}.zip',
-        'bytes': Path(spool_path).stat().st_size,
-    }
+    try:
+        yield {
+            'stage': 'ready',
+            'token': Path(spool_path).name,
+            'spoolPath': spool_path,
+            'filename': f'animearchive-bundle-{stamp:%Y%m%d-%H%M}.zip',
+            'bytes': Path(spool_path).stat().st_size,
+        }
+    except GeneratorExit:
+        # Consumer went away before/at ready: nobody will download this
+        # spool, so delete it instead of leaking it in the temp directory.
+        Path(spool_path).unlink(missing_ok=True)
+        raise
 
 
 def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,

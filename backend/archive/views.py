@@ -8,7 +8,9 @@ page's tools and are the only additions beyond that contract.
 import json
 import re
 import tempfile
+import time
 from pathlib import Path
+from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
@@ -1164,6 +1166,8 @@ class BundleProgressView(APIView):
     permission_classes = STAFF_PERMISSIONS
 
     def get(self, request):
+        _sweep_stale_spools()
+
         def events():
             try:
                 for event in _bundle_spool_events(
@@ -1192,6 +1196,20 @@ class BundleProgressView(APIView):
 
 
 _TOKEN_RE = re.compile(r'animearchive-bundle-[A-Za-z0-9_]+\.zip')
+_SPOOL_MAX_AGE_SECONDS = 10 * 60
+
+
+def _sweep_stale_spools() -> None:
+    """Delete bundle spools nobody downloaded (ready sent, client went away
+    before the token download). Only files older than the window go, so a
+    spool still being built or awaiting download is never touched."""
+    cutoff = time.time() - _SPOOL_MAX_AGE_SECONDS
+    for path in Path(tempfile.gettempdir()).glob('animearchive-bundle-*'):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class BundleDownloadView(APIView):
@@ -1203,23 +1221,32 @@ class BundleDownloadView(APIView):
     def get(self, request, token):
         if not _TOKEN_RE.fullmatch(token or ''):
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
-        spool_path = Path(tempfile.gettempdir()) / token
-        if not spool_path.is_file():
+        tmpdir = Path(tempfile.gettempdir()).resolve()
+        spool_path = (tmpdir / token).resolve()
+        if spool_path.parent != tmpdir:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        # Atomically claim the spool: exactly one download wins the rename;
+        # concurrent requests with the same token get FileNotFoundError → 404.
+        claimed_path = spool_path.with_name(f'{token}.{uuid4().hex}.claimed')
+        try:
+            spool_path.replace(claimed_path)
+            size = claimed_path.stat().st_size
+        except OSError:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         def stream_spool():
             try:
-                with open(spool_path, 'rb') as handle:
+                with open(claimed_path, 'rb') as handle:
                     while True:
                         chunk = handle.read(1024 * 1024)
                         if not chunk:
                             break
                         yield chunk
             finally:
-                spool_path.unlink(missing_ok=True)
+                claimed_path.unlink(missing_ok=True)
 
         response = StreamingHttpResponse(stream_spool(), content_type='application/zip')
-        response['Content-Length'] = str(spool_path.stat().st_size)
+        response['Content-Length'] = str(size)
         response['Content-Disposition'] = f'attachment; filename="{token}"'
         return response
 
