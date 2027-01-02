@@ -6,6 +6,8 @@ page's tools and are the only additions beyond that contract.
 """
 
 import json
+import re
+import tempfile
 from pathlib import Path
 
 from django.conf import settings
@@ -25,6 +27,7 @@ from rest_framework.views import APIView
 from archive import avatars, covers
 from archive.bundle import (
     ArchiveBundleError,
+    _bundle_spool_events,
     build_bundle_spool,
     import_bundle,
 )
@@ -1149,6 +1152,76 @@ class ArchiveExportView(APIView):
             yield '\n  ]'
             yield ',\n' if index < len(sections) - 1 else '\n'
         yield '}\n'
+
+
+class BundleProgressView(APIView):
+    """`GET /api/export/bundle-progress/` — NDJSON live progress while the
+    full-archive spool builds, ending with a `ready` event carrying the
+    download token for :class:`BundleDownloadView`. The spool is written
+    completely before `ready`, so the client can never download a partial
+    ZIP; a disconnect deletes the spool via the builder's cleanup."""
+
+    permission_classes = STAFF_PERMISSIONS
+
+    def get(self, request):
+        def events():
+            try:
+                for event in _bundle_spool_events(
+                    request,
+                    timezone.now(),
+                    anime_qs=anime_queryset(),
+                    episode_qs=episode_queryset(),
+                    tag_qs=Tag.objects.all(),
+                    collection_qs=collection_queryset().visible_to(
+                        _authenticated_user(request)
+                    ),
+                    image_qs=image_queryset(),
+                ):
+                    public = {k: v for k, v in event.items() if k != 'spoolPath'}
+                    yield json.dumps(public) + '\n'
+            except Exception:
+                yield json.dumps({
+                    'stage': 'error',
+                    'message': 'The full archive could not be built.',
+                }) + '\n'
+
+        response = StreamingHttpResponse(events(), content_type='application/x-ndjson')
+        response['Cache-Control'] = 'no-cache'
+        response['X-Accel-Buffering'] = 'no'
+        return response
+
+
+_TOKEN_RE = re.compile(r'animearchive-bundle-[A-Za-z0-9_]+\.zip')
+
+
+class BundleDownloadView(APIView):
+    """`GET /api/export/bundle-download/<token>/` — stream a spool built by
+    :class:`BundleProgressView` once, then delete it."""
+
+    permission_classes = STAFF_PERMISSIONS
+
+    def get(self, request, token):
+        if not _TOKEN_RE.fullmatch(token or ''):
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+        spool_path = Path(tempfile.gettempdir()) / token
+        if not spool_path.is_file():
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        def stream_spool():
+            try:
+                with open(spool_path, 'rb') as handle:
+                    while True:
+                        chunk = handle.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        yield chunk
+            finally:
+                spool_path.unlink(missing_ok=True)
+
+        response = StreamingHttpResponse(stream_spool(), content_type='application/zip')
+        response['Content-Length'] = str(spool_path.stat().st_size)
+        response['Content-Disposition'] = f'attachment; filename="{token}"'
+        return response
 
 
 class ArchiveImportView(APIView):

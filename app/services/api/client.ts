@@ -31,6 +31,7 @@ import type {
   Episode,
   EpisodeCreateInput,
   EpisodeUpdateInput,
+  BundleExportProgress,
   ExportSummary,
   GoogleStatus,
   ImportResult,
@@ -93,7 +94,8 @@ export interface ApiClient {
   googleLoginUrl(): Promise<string>
   googleDisconnect(): Promise<void>
   driveStorage(): Promise<DriveQuota>
-  exportArchive(mode?: 'json' | 'zip'): Promise<void>
+  exportArchive(mode?: 'json' | 'zip', onProgress?: (loaded: number, total: number) => void): Promise<void>
+  exportBundleWithProgress(onProgress: (event: BundleExportProgress) => void): Promise<void>
   exportBundleSummary(): Promise<ExportSummary>
   importArchive(file: File): Promise<ImportResult>
   bulkDeleteScreenshots(ids: string[]): Promise<BulkDeleteResult>
@@ -167,6 +169,38 @@ async function uploadWithProgress(item: UploadItem, form: FormData): Promise<Scr
     xhr.onerror = () => reject(new Error('The archive could not be reached during upload.'))
     xhr.send(form)
   })
+}
+
+function saveBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+async function fetchBlobWithProgress(
+  url: string,
+  onProgress?: (loaded: number, total: number) => void,
+): Promise<Blob> {
+  const response = await fetch(url, { credentials: 'include' })
+  if (!response.ok || !response.body) throw new Error(`Export failed (${response.status})`)
+  const total = Number(response.headers.get('content-length')) || 0
+  const reader = response.body.getReader()
+  const chunks: BlobPart[] = []
+  let loaded = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (!value) continue
+    chunks.push(value)
+    loaded += value.length
+    onProgress?.(loaded, total)
+  }
+  return new Blob(chunks, { type: response.headers.get('content-type') || undefined })
 }
 
 export const api: ApiClient = {
@@ -530,17 +564,49 @@ export const api: ApiClient = {
     }
   },
 
-  async exportArchive(mode: 'json' | 'zip' = 'json') {
+  async exportArchive(mode: 'json' | 'zip' = 'json', onProgress?: (loaded: number, total: number) => void) {
+    const filename = `animearchive-export-${new Date().toISOString().slice(0, 10)}.${mode === 'zip' ? 'zip' : 'json'}`
+    if (!onProgress) {
+      const path = mode === 'zip' ? '/export/?mode=zip' : '/export/'
+      saveBlob(await request<Blob>(path, { responseType: 'blob' }), filename)
+      return
+    }
     const path = mode === 'zip' ? '/export/?mode=zip' : '/export/'
-    const blob = await request<Blob>(path, { responseType: 'blob' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `animearchive-export-${new Date().toISOString().slice(0, 10)}.${mode === 'zip' ? 'zip' : 'json'}`
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
+    saveBlob(await fetchBlobWithProgress(`${apiBase()}${path}`, onProgress), filename)
+  },
+
+  async exportBundleWithProgress(onProgress) {
+    const response = await fetch(`${apiBase()}/export/bundle-progress/`, {
+      credentials: 'include',
+    })
+    if (!response.ok || !response.body) throw new Error(`Export failed (${response.status})`)
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    const readyBox: { value: (BundleExportProgress & { token?: string }) | null } = { value: null }
+    const handleLine = (line: string) => {
+      if (!line.trim()) return
+      const event = JSON.parse(line) as BundleExportProgress & { token?: string }
+      if (event.stage === 'error') throw new Error(event.message || 'Could not export the full archive.')
+      onProgress(event)
+      if (event.stage === 'ready') readyBox.value = event
+    }
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const line of lines) handleLine(line)
+    }
+    buffer += decoder.decode()
+    if (buffer.trim()) handleLine(buffer)
+    if (!readyBox.value?.token) throw new Error('The archive bundle was not ready.')
+    const blob = await fetchBlobWithProgress(
+      `${apiBase()}/export/bundle-download/${readyBox.value.token}/`,
+      (loaded, totalBytes) => onProgress({ stage: 'downloading', loaded, totalBytes }),
+    )
+    saveBlob(blob, readyBox.value.filename || 'animearchive-bundle.zip')
   },
 
   async exportBundleSummary() {

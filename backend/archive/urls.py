@@ -15,6 +15,8 @@ from archive.views import (
     AnimeViewSet,
     ArchiveExportView,
     ArchiveImportView,
+    BundleDownloadView,
+    BundleProgressView,
     CollectionViewSet,
     CurrentProfileView,
     EpisodeViewSet,
@@ -56,5 +58,7 @@ urlpatterns = [
     path('admin/drive/sync/', AdminDriveSyncView.as_view(), name='admin-drive-sync'),
     path('admin/thumbnails/backfill/', AdminBackfillThumbnailsView.as_view(), name='admin-backfill-thumbnails'),
     path('export/', ArchiveExportView.as_view(), name='archive-export'),
+    path('export/bundle-progress/', BundleProgressView.as_view(), name='archive-bundle-progress'),
+    path('export/bundle-download/<str:token>/', BundleDownloadView.as_view(), name='archive-bundle-download'),
     path('import/', ArchiveImportView.as_view(), name='archive-import'),
 ]
