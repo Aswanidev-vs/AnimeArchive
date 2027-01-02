@@ -171,10 +171,18 @@ class ImageViewSet(viewsets.ModelViewSet):
 
         anime_id = params.get('animeId')
         if anime_id:
+            try:
+                int(anime_id)
+            except (TypeError, ValueError):
+                raise ValidationError({'animeId': ['Must be an integer.']})
             queryset = queryset.filter(anime_id=anime_id)
 
         episode_id = params.get('episodeId')
         if episode_id:
+            try:
+                int(episode_id)
+            except (TypeError, ValueError):
+                raise ValidationError({'episodeId': ['Must be an integer.']})
             queryset = queryset.filter(episode_id=episode_id)
 
         kind = params.get('kind')
