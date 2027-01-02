@@ -420,6 +420,16 @@ onBeforeUnmount(() => {
     height: auto;
     max-height: 88%;
   }
+  /* Expanded portrait audio is stacked absolutely, so the portrait fullscreen
+     override above must not replace its height with auto (which would collapse
+     the sleeve/disc/tonearm layout). */
+  .mediaviewer__host:fullscreen :deep(.vinyl-stage--expanded .vinyl-assembly),
+  .mediaviewer__host:-webkit-full-screen :deep(.vinyl-stage--expanded .vinyl-assembly) {
+    width: 100%;
+    height: min(140cqw, 100%);
+    max-width: none;
+    aspect-ratio: auto;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {
