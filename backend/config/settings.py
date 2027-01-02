@@ -80,6 +80,7 @@ MIDDLEWARE = [
     # DRF views are CSRF-exempt and anonymous writes have no session CSRF
     # check, so cross-origin browser mutations are rejected here.
     'api_access.middleware.ApiOriginGuardMiddleware',
+    'api_access.middleware.HideServerHeaderMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]

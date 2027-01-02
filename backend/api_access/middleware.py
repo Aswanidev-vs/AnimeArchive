@@ -51,3 +51,26 @@ class SessionActivityMiddleware:
         if _is_authenticated(request) and hasattr(request, 'session'):
             remember_session_metadata(request)
         return self.get_response(request)
+
+
+class HideServerHeaderMiddleware:
+    """Remove the framework/server identity header from API responses.
+
+    The ASGI server's default ``Server`` header aids reconnaissance; strip it
+    from every response so the stack is not advertised.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        try:
+            del response['Server']
+        except KeyError:
+            pass
+        try:
+            del response['server']
+        except KeyError:
+            pass
+        return response
