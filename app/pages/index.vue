@@ -337,7 +337,10 @@ const emptyDescription = computed(() => {
 })
 
 const animeName = (id: string) => allAnime.value.find((a) => a.id === id)?.title ?? ''
-const subtitle = (s: Screenshot) => formatDescription(s.notes || s.description || s.sceneTitle || '')
+const subtitle = (s: Screenshot) => {
+  const text = s.notes || s.description
+  return text ? formatDescription(text) : s.sceneTitle || ''
+}
 const openViewer = (id: string, items: Screenshot[] = visibleCuts.value) => {
   viewerItems.value = items.some((s) => s.id === id) ? items : allScreenshots.value
   viewerStart.value = id
@@ -551,6 +554,7 @@ onUnmounted(() => {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  white-space: pre-line;
 }
 .hero__actions {
   display: flex;

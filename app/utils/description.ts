@@ -1,9 +1,9 @@
 /**
  * Lightweight markdown-ish helpers for description text.
  *
- * A leading `-`, `>`, `*` or `+` at the start of a line becomes a filled
- * bullet (`•`). Hyphens that appear between words (or anywhere else that is
- * not a line-leading marker) are left untouched.
+ * A line-leading `-`, `>`, `*` or `+` becomes a filled bullet (`•`). The
+ * marker must be followed by whitespace or end of line, so inline hyphens and
+ * signed text such as `-5 years` stay literal.
  */
 export const BULLET = '\u2022'
 
@@ -13,6 +13,7 @@ function convertLine(line: string): string {
   const match = line.match(MARKER)
   if (!match) return line
   const [, leading, , rest] = match
+  if (rest !== '' && !/^\s/.test(rest)) return line
   const content = rest.replace(/^\s+/, '')
   return content ? `${leading}${BULLET} ${content}` : `${leading}${BULLET}`
 }

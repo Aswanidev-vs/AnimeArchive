@@ -393,6 +393,7 @@ const confirmDelete = async () => {
 /* User-written shelf names and descriptions flow through PageHeader. */
 .collection-detail :deep(.page-sub) {
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 @media (hover: none) {
   .back-link {

@@ -210,9 +210,10 @@ onMounted(() => {
 })
 onBeforeUnmount(() => visibilityObserver?.disconnect())
 
-const subtitle = computed(
-  () => formatDescription(props.item.notes || props.item.description || props.item.sceneTitle || ''),
-)
+const subtitle = computed(() => {
+  const text = props.item.notes || props.item.description
+  return text ? formatDescription(text) : props.item.sceneTitle || ''
+})
 const dims = computed(() => dimensions(props.item.width, props.item.height))
 
 // Reserve the true plate ratio in masonry so lazy images cannot reflow the column
@@ -510,6 +511,7 @@ const frameStyle = computed(() => {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  white-space: pre-line;
 }
 .plate__tags {
   display: flex;
