@@ -193,6 +193,14 @@ REST_FRAMEWORK = {
         'rest_framework.renderers.JSONRenderer',
         'rest_framework.renderers.BrowsableAPIRenderer',
     ],
+    'DEFAULT_THROTTLE_CLASSES': [
+        'api_access.throttling.AdminExemptUserRateThrottle',
+        'api_access.throttling.AdminExemptAnonRateThrottle',
+    ],
+    'DEFAULT_THROTTLE_RATES': {
+        'user': os.environ.get('THROTTLE_USER_RATE', '1000/hour'),
+        'anon': os.environ.get('THROTTLE_ANON_RATE', '200/hour'),
+    },
     # The front end consumes whole lists and does its own filtering; pagination
     # would change every ApiClient return type.
     'DEFAULT_PAGINATION_CLASS': None,
