@@ -200,6 +200,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'user': os.environ.get('THROTTLE_USER_RATE', '1000/hour'),
         'anon': os.environ.get('THROTTLE_ANON_RATE', '200/hour'),
+        'login': os.environ.get('THROTTLE_LOGIN_RATE', '30/minute'),
     },
     # The front end consumes whole lists and does its own filtering; pagination
     # would change every ApiClient return type.

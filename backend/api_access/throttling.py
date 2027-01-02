@@ -29,3 +29,27 @@ class AdminExemptAnonRateThrottle(AnonRateThrottle):
         if _is_exempt(getattr(request, 'user', None)):
             return True
         return super().allow_request(request, view)
+
+
+from rest_framework.throttling import SimpleRateThrottle
+
+
+class LoginRateThrottle(SimpleRateThrottle):
+    """Throttle login attempts by client IP and submitted username."""
+
+    scope = 'login'
+
+    def get_cache_key(self, request, view):
+        username = ''
+        try:
+            data = getattr(request, 'data', None)
+            if hasattr(data, 'get'):
+                raw = data.get('username')
+                if isinstance(raw, str):
+                    username = raw.strip().lower()
+        except Exception:
+            username = ''
+        ident = self.get_ident(request)
+        if username:
+            ident = f'{ident}:{username}'
+        return self.cache_format % {'scope': self.scope, 'ident': ident}
