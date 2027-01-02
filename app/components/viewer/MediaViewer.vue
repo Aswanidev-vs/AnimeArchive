@@ -1,5 +1,5 @@
 <template>
-  <div class="mediaviewer">
+  <div class="mediaviewer" :class="{ 'mediaviewer--expanded': expanded }">
     <div v-if="fetching" class="mediaviewer__fetch">
       <div
         class="mediaviewer__track"
@@ -30,6 +30,7 @@
           :playing="playing"
           :playback-rate="playbackRate"
           :progress="progress"
+          :expanded="expanded"
           @toggle-play="togglePlay"
         />
       </div>
@@ -44,7 +45,7 @@ import type { Screenshot } from '~/services/api/types'
 import VinylSleeve from '~/components/viewer/VinylSleeve.vue'
 import { getCachedMedia, storeMedia } from '~/services/media/cache'
 
-const props = defineProps<{ item: Screenshot }>()
+const props = defineProps<{ item: Screenshot; expanded?: boolean }>()
 
 const isVideo = computed(() => (props.item.mimeType || '').startsWith('video/'))
 const kind = computed(() => (isVideo.value ? 'video' : 'audio clip'))
@@ -225,12 +226,20 @@ async function load() {
           const result = document.exitFullscreen()
           const done = () => { try { (player as any)?.isFullscreen(false) } catch {} }
           if (result && typeof (result as any)?.then === 'function') {
-            return (result as Promise<void>).then(done)
+            return (result as Promise<void>).then(done).catch(() => undefined)
           }
           done()
           return Promise.resolve()
         }
-        return originalExit()
+        try {
+          const result = originalExit()
+          if (result && typeof (result as any)?.then === 'function') {
+            return (result as Promise<void>).catch(() => undefined)
+          }
+          return result
+        } catch {
+          return Promise.resolve()
+        }
       }
       const onFullscreenChange = () => {
         try { (player as any)?.isFullscreen(document.fullscreenElement === host) } catch {}
@@ -411,6 +420,16 @@ onBeforeUnmount(() => {
     height: auto;
     max-height: 88%;
   }
+  /* Expanded portrait audio is stacked absolutely, so the portrait fullscreen
+     override above must not replace its height with auto (which would collapse
+     the sleeve/disc/tonearm layout). */
+  .mediaviewer__host:fullscreen :deep(.vinyl-stage--expanded .vinyl-assembly),
+  .mediaviewer__host:-webkit-full-screen :deep(.vinyl-stage--expanded .vinyl-assembly) {
+    width: 100%;
+    height: min(140cqw, 100%);
+    max-width: none;
+    aspect-ratio: auto;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .mediaviewer__fill {
@@ -432,7 +451,11 @@ onBeforeUnmount(() => {
      instead of the collapsed strip the 16:9 box left for them. */
   .mediaviewer__host--audio {
     aspect-ratio: 1 / 1;
+    width: 100%;
     width: min(100%, 100cqh);
+  }
+  .mediaviewer__vinyl-wrap {
+    inset: 0 0 2.5em 0;
   }
   /* Keep the 30px control bar usable: drop the volume slider (mute toggle
      stays) and the current-time readout so the seek bar keeps the room. */
@@ -442,16 +465,35 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
-/* Short landscape windows: the stage is height-starved, so audio goes square
-   (capped by height) and the wrap reserves only the control bar's height
+/* Short landscape windows: the stage is height-starved, so audio uses a wide
+   box capped by height and the wrap reserves only the control bar's height
    instead of 5em — otherwise the vinyl scene is a collapsed strip. */
-@media (max-width: 1023px) and (max-height: 620px) {
+@media (max-width: 1023px) and (max-height: 620px) and (orientation: landscape) {
+  .mediaviewer {
+    padding: 0 4px;
+  }
   .mediaviewer__host--audio {
-    aspect-ratio: 1 / 1;
-    width: min(100%, 100cqh);
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    width: min(100%, 177.78cqh);
   }
   .mediaviewer__vinyl-wrap {
     inset: 0 0 2.5em 0;
   }
+}
+/* Expanded/full-screen audio uses the whole stage. In portrait this gives
+   VinylSleeve a tall stage for its stacked sleeve + disc layout instead of a
+   square floating in the middle of a tall screen. */
+.mediaviewer--expanded {
+  padding: 0;
+}
+.mediaviewer--expanded .mediaviewer__host--audio {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+}
+.mediaviewer--expanded .mediaviewer__vinyl-wrap {
+  inset: 0 0 2.5em 0;
 }
 </style>

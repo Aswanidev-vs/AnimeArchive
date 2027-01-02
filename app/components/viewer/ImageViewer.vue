@@ -32,7 +32,7 @@
         </button>
       </header>
 
-      <div class="viewer__stage">
+      <div class="viewer__stage" :class="{ 'viewer__stage--media': isMediaCurrent }">
         <button
           class="viewer__nav viewer__nav--prev"
           type="button"
@@ -42,7 +42,12 @@
         >
           <ChevronLeft :size="20" />
         </button>
-        <MediaViewer v-if="isMediaCurrent" :key="`media-${current.id}`" :item="current" />
+        <MediaViewer
+          v-if="isMediaCurrent"
+          :key="`media-${current.id}`"
+          :item="current"
+          :expanded="expanded"
+        />
         <img
           v-else-if="(current.originalUrl || current.thumbUrl) && !imageFailed"
           :key="`${usingThumbFallback ? 'thumb' : 'orig'}-${imageCorsFallback ? 'cors-fallback' : 'cors'}`"
@@ -84,16 +89,18 @@
       </div>
 
       <footer v-if="!expanded" class="viewer__toolbar">
-        <div class="tools">
-          <button class="tool" type="button" aria-label="Zoom out" @click="zoomOut">
-            <Minus :size="16" />
-          </button>
-          <span class="tool tool--value">{{ Math.round(zoom * 100) }}%</span>
-          <button class="tool" type="button" aria-label="Zoom in" @click="zoomIn">
-            <Plus :size="16" />
-          </button>
-        </div>
-        <span class="tools__sep" aria-hidden="true" />
+        <template v-if="!isMediaCurrent">
+          <div class="tools">
+            <button class="tool" type="button" aria-label="Zoom out" @click="zoomOut">
+              <Minus :size="16" />
+            </button>
+            <span class="tool tool--value">{{ Math.round(zoom * 100) }}%</span>
+            <button class="tool" type="button" aria-label="Zoom in" @click="zoomIn">
+              <Plus :size="16" />
+            </button>
+          </div>
+          <span class="tools__sep" aria-hidden="true" />
+        </template>
         <div class="tools">
           <button
             v-if="isSignedIn"
@@ -442,11 +449,6 @@ const emit = defineEmits<{ close: []; deleted: [id: string]; 'near-end': [] }>()
 // Anonymous visitors get a read-only booth: zoom, navigate and expand stay,
 // every mutation (favourite, edit, collection, delete) is hidden and guarded.
 const { isSignedIn } = useAuth()
-const viewerHint = computed(() =>
-  isSignedIn.value
-    ? '← → move · F favourite · + − zoom · Esc close'
-    : '← → move · + − zoom · Esc close',
-)
 
 const index = ref(props.items.findIndex((s) => s.id === props.startId))
 if (index.value < 0) index.value = 0
@@ -617,6 +619,16 @@ const isMediaCurrent = computed(() =>
       current.value?.mimeType?.startsWith('audio/'),
   ),
 )
+const viewerHint = computed(() => {
+  if (isMediaCurrent.value) {
+    return isSignedIn.value
+      ? '← → move · F favourite · Esc close'
+      : '← → move · Esc close'
+  }
+  return isSignedIn.value
+    ? '← → move · F favourite · + − zoom · Esc close'
+    : '← → move · + − zoom · Esc close'
+})
 const dims = computed(() => dimensions(current.value.width, current.value.height))
 
 watch(visibleItems, (list) => {
@@ -1692,9 +1704,27 @@ onUnmounted(() => {
     padding: 16px 56px;
   }
   /* Media players size by width: full-bleed makes them responsive instead
-     of a small centred box; the arrows overlay the player's side edges. */
-  .viewer__stage:has(> .mediaviewer) {
-    padding: 12px;
+     of a small centred box; the arrows sit in the stage's top corners so
+     they never cover the vinyl/sleeve. */
+  .viewer__stage--media {
+    padding: 8px;
+  }
+  .viewer__stage--media .viewer__nav {
+    top: 8px;
+    transform: none;
+  }
+  .viewer__stage--media .viewer__nav--prev {
+    left: 8px;
+  }
+  .viewer__stage--media .viewer__nav--next {
+    right: 8px;
+  }
+  /* Expanded portrait audio has spare side margins beside the stacked
+     sleeve/disc, so keep nav arrows at the vertical centre away from the
+     top-right exit button. */
+  .viewer--expanded .viewer__stage--media .viewer__nav {
+    top: 50%;
+    transform: translateY(-50%);
   }
   .viewer__nav--prev {
     left: 6px;
@@ -1708,6 +1738,13 @@ onUnmounted(() => {
   .tool {
     min-width: 44px;
     height: 44px;
+  }
+}
+/* Short portrait phones: keep the stage tall enough for the vinyl instead of
+   letting the panel's 40vh share squeeze it to a tiny square. */
+@media (max-width: 640px) and (max-height: 700px) and (orientation: portrait) {
+  .viewer {
+    grid-template-rows: minmax(0, 1fr) minmax(170px, 33vh);
   }
 }
 /* Touch: every control in the booth and the sheet clears 44px; the in-capsule
@@ -1753,11 +1790,14 @@ onUnmounted(() => {
   }
 }
 
-/* Half-height half-screen windows (e.g. 900×450): the fixed chrome is the
-   difference between a readable stage and a sliver, so it thins out. */
-@media (max-width: 1023px) and (max-height: 620px) {
+/* Half-height landscape windows (e.g. 900×450): the fixed chrome is the
+   difference between a readable stage and a sliver, so it thins out. The
+   panel moves to a side rail so the stage keeps its full height instead of
+   collapsing to a strip under a 40vh panel. */
+@media (max-width: 1023px) and (max-height: 620px) and (orientation: landscape) {
   .viewer {
-    grid-template-rows: minmax(0, 1fr) minmax(160px, 40vh);
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 34vw);
+    grid-template-rows: minmax(0, 1fr);
   }
   .viewer__main {
     grid-template-rows: 44px minmax(0, 1fr) 44px;
@@ -1769,12 +1809,17 @@ onUnmounted(() => {
   .viewer__stage {
     padding: 10px 56px;
   }
-  .viewer__stage:has(> .mediaviewer) {
-    padding: 10px 12px;
+  .viewer__stage--media {
+    padding: 8px;
   }
   .panel {
-    gap: 10px 18px;
-    padding: 12px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: none;
+    border-left: 1px solid var(--line);
+    border-radius: 0;
   }
   .panel__title {
     font-size: 20px;

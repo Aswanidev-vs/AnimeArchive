@@ -1,5 +1,9 @@
 <template>
-  <div class="vinyl-stage" :data-style="style">
+  <div
+    class="vinyl-stage"
+    :class="{ 'vinyl-stage--expanded': expanded }"
+    :data-style="style"
+  >
     <div class="vinyl-backdrop" :style="backdropStyle" aria-hidden="true" />
     <div class="vinyl-vignette" aria-hidden="true" />
 
@@ -133,13 +137,14 @@
           type="button"
           class="vinyl-calm-btn"
           :class="{ 'is-active': calmMotion }"
+          :aria-label="calmMotion ? 'Resume disc rotation' : 'Pause disc rotation'"
           :aria-pressed="calmMotion"
           :title="calmMotion ? 'Resume disc rotation' : 'Pause disc rotation'"
           @click="calmMotion = !calmMotion"
         >
           <Pause v-if="calmMotion" :size="12" />
           <Disc3 v-else :size="12" />
-          <span>{{ calmMotion ? 'Still' : 'Spin' }}</span>
+          <span class="vinyl-calm-btn__label">{{ calmMotion ? 'Still' : 'Spin' }}</span>
         </button>
       </div>
     </div>
@@ -158,6 +163,7 @@ const props = defineProps<{
   playing: boolean
   playbackRate?: number
   progress?: number
+  expanded?: boolean
 }>()
 const emit = defineEmits<{ togglePlay: [] }>()
 
@@ -307,6 +313,8 @@ ensureLoop()
   border-radius: var(--radius-plate);
   isolation: isolate;
   background: #0d0e14;
+  container-type: size;
+  container-name: vinyl;
 }
 .vinyl-backdrop {
   position: absolute;
@@ -638,12 +646,12 @@ ensureLoop()
 }
 @media (max-width: 640px) {
   .vinyl-stage__scene {
-    /* Bottom reserve clears the stacked controls (8px offset + ~61px stack)
-       so the assembly never sits under the pills. */
-    padding: 10px 12px 72px;
+    /* One compact row of controls sits on the bottom edge, leaving the
+       rest of the square stage for the sleeve and disc. */
+    padding: 8px 12px 46px;
   }
   .vinyl-assembly {
-    height: min(88%, 320px);
+    height: min(90%, 320px);
   }
   /* Smaller disc + moderate slide: the label clears the sleeve while the
      disc's right edge stays inside the stage at every phone width. */
@@ -654,34 +662,131 @@ ensureLoop()
   .vinyl-assembly.is-deck .vinyl-disc-slot {
     transform: translate(32%, -50%);
   }
-  /* Deliberate two rows (styles, then Spin) instead of accidental wraps. */
+  /* Keep the style strip and the spin toggle on one row; on narrow phones
+     the strip scrolls inside its pill instead of wrapping into a second row
+     that hides the vinyl. */
   .vinyl-controls {
     bottom: 8px;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: nowrap;
     gap: 6px;
     max-width: calc(100% - 16px);
   }
   .vinyl-style-pills {
+    flex: 0 1 auto;
+    min-width: 0;
     border-radius: 14px;
     flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .vinyl-style-pills::-webkit-scrollbar {
+    display: none;
   }
   .vinyl-style-pills__btn,
   .vinyl-calm-btn {
+    flex: 0 0 auto;
     padding: 4px 8px;
     font-size: 10px;
   }
+  .vinyl-calm-btn__label {
+    display: none;
+  }
+  /* Keep the rotated tonearm inside the narrow stage and clear of the
+     top-right nav arrow. */
+  .vinyl-tonearm {
+    top: 6%;
+    right: 16%;
+    height: 54%;
+  }
 }
-/* Short landscape: no height for sleeve + pills + control-bar reserve, so
-   the pills (style/spin) yield to keeping the assembly itself visible. */
-@media (max-width: 1023px) and (max-height: 620px) {
+/* Fullscreen/expanded portrait audio: use the full tall stage instead of a
+   small square floating in empty space. The sleeve stacks above the vinyl
+   disc so both stay large and readable on a phone. */
+@media (max-width: 640px) and (orientation: portrait) {
+  .vinyl-stage--expanded .vinyl-stage__scene {
+    padding: 20px 16px 84px;
+  }
+  .vinyl-stage--expanded .vinyl-assembly {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: min(140cqw, 100%);
+    max-width: none;
+    aspect-ratio: auto;
+  }
+  .vinyl-stage--expanded .vinyl-sleeve {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: min(66cqw, 340px);
+    height: auto;
+    aspect-ratio: 0.78 / 1;
+    transform: translateX(-50%);
+  }
+  .vinyl-stage--expanded .vinyl-disc-slot {
+    top: auto;
+    bottom: 0;
+    left: 50%;
+    width: min(68cqw, 350px);
+    height: min(68cqw, 350px);
+    transform: translate(-50%, -6%);
+  }
+  .vinyl-stage--expanded .vinyl-assembly.is-open .vinyl-disc-slot,
+  .vinyl-stage--expanded .vinyl-assembly.is-deck .vinyl-disc-slot {
+    transform: translate(-50%, 0);
+  }
+  .vinyl-stage--expanded .vinyl-tonearm {
+    top: auto;
+    right: 14%;
+    bottom: 0;
+    height: 36cqw;
+  }
+  .vinyl-stage--expanded .vinyl-plinth {
+    top: 4%;
+    right: 2%;
+    bottom: 4%;
+    left: 2%;
+  }
+}
+/* Short landscape: keep compact controls visible as one row, reserving a
+   single strip under the assembly instead of hiding the style selector. */
+@media (max-width: 1023px) and (max-height: 620px) and (orientation: landscape) {
   .vinyl-stage__scene {
-    padding: 8px 12px;
+    padding: 8px 12px 46px;
   }
   .vinyl-assembly {
-    height: min(92%, 320px);
+    height: min(88%, 280px);
+  }
+  .vinyl-tonearm {
+    top: 0;
+    right: 4%;
+    height: 68%;
   }
   .vinyl-controls {
+    bottom: 6px;
+    flex-direction: row;
+    flex-wrap: nowrap;
+    gap: 6px;
+    max-width: calc(100% - 16px);
+  }
+  .vinyl-style-pills {
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .vinyl-style-pills::-webkit-scrollbar {
     display: none;
+  }
+  .vinyl-style-pills__btn,
+  .vinyl-calm-btn {
+    flex: 0 0 auto;
+    padding: 4px 8px;
+    font-size: 10px;
   }
 }
 </style>
