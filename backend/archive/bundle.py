@@ -126,27 +126,53 @@ def _read_drive_bytes(google_file_id: str) -> bytes | None:
     return b''.join(drive_services.download_screenshot(shot))
 
 
+def _drive_object_key_for(image):
+    """Object key of a cut's Drive-backed original location, or None."""
+    for location in image.locations.all():
+        if (
+            location.location_type == ImageLocation.ORIGINAL
+            and location.storage_account.provider == 'gdrive'
+        ):
+            return location.object_key
+    return None
+
+
 def _drive_shot_for(image):
     """The Drive screenshot backing a cut's original, or None.
 
     DB access lives here (caller thread); the download itself is
     :func:`_drive_payload`, safe to run in a worker thread.
     """
-    for location in image.locations.all():
-        if (
-            location.location_type == ImageLocation.ORIGINAL
-            and location.storage_account.provider == 'gdrive'
-        ):
-            shot = (
-                DriveScreenshot.objects.filter(
-                    google_file_id=location.object_key
-                )
-                .select_related('connection')
-                .first()
-            )
-            if shot is not None:
-                return shot
-    return None
+    object_key = _drive_object_key_for(image)
+    if object_key is None:
+        return None
+    return (
+        DriveScreenshot.objects.filter(google_file_id=object_key)
+        .select_related('connection')
+        .first()
+    )
+
+
+def _drive_shots_by_object_key(images):
+    """Batch-resolve the Drive shots behind many cuts in one query.
+
+    Per-cut lookups here were the export's silent phase: thousands of
+    sequential round trips before the first progress event. Locations come
+    from the image queryset's prefetch, so this is a single extra query.
+    """
+    keys = {
+        object_key
+        for image in images
+        if (object_key := _drive_object_key_for(image)) is not None
+    }
+    if not keys:
+        return {}
+    return {
+        shot.google_file_id: shot
+        for shot in DriveScreenshot.objects.filter(
+            google_file_id__in=keys
+        ).select_related('connection')
+    }
 
 
 def _drive_payload(shot) -> bytes:
@@ -236,7 +262,8 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
                          collection_qs, image_qs):
     """Build the bundle ZIP spool, yielding progress events as it goes.
 
-    Events are ``{'stage': 'metadata'|'bundling', 'done', 'total'}`` dicts,
+    Events are ``{'stage': 'metadata'|'bundling'|'finalizing',
+    'done', 'total'}`` dicts,
     ending with ``{'stage': 'ready', 'token', 'spoolPath', 'filename',
     'bytes'}``. The spool is complete before 'ready' is yielded; on any
     failure (including the consumer going away) the spool is deleted and
@@ -250,13 +277,19 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
     context = {'request': request}
     warnings: list[str] = []
 
+    # Announce the total before materialising the queryset, then report
+    # resolution progress as each cut's bytes are located — this phase used
+    # to run silently to completion, so the drawer froze on "Gathering…".
+    yield {'stage': 'metadata', 'done': 0, 'total': image_qs.count()}
     images = list(image_qs)
     total = len(images)
+    shots_by_key = _drive_shots_by_object_key(images)
     # Resolve where each cut's bytes live on this thread (DB stays here);
     # Drive downloads then run in a small pool ahead of consumption, bounded
     # to a 3-file window so memory stays flat on large archives.
     tasks: list[tuple[str, object]] = []
-    for image in images:
+    resolve_step = max(1, total // 100) if total else 1
+    for index, image in enumerate(images):
         exists = False
         if image.original and getattr(image.original, 'name', ''):
             try:
@@ -266,8 +299,11 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
         if exists:
             tasks.append(('local', image))
         else:
-            shot = _drive_shot_for(image)
+            object_key = _drive_object_key_for(image)
+            shot = shots_by_key.get(object_key) if object_key else None
             tasks.append(('drive', shot) if shot is not None else ('none', None))
+        if (index + 1) % resolve_step == 0 or index + 1 == total:
+            yield {'stage': 'metadata', 'done': index + 1, 'total': total}
     has_drive = any(kind == 'drive' for kind, _ in tasks)
     executor = ThreadPoolExecutor(max_workers=3) if has_drive else None
     futures: dict[int, object] = {}
@@ -301,7 +337,7 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
     spool_path = spool.name
     try:
         with zipfile.ZipFile(spool, 'w', zipfile.ZIP_STORED) as archive:
-            yield {'stage': 'metadata', 'done': 0, 'total': total}
+            yield {'stage': 'metadata', 'done': total, 'total': total}
             images_data = []
             file_bytes_total = 0
             missing_file_count = 0
@@ -370,6 +406,7 @@ def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
                     'instance.'
                 )
 
+            yield {'stage': 'finalizing'}
             collections_data = []
             for collection in collection_qs.iterator(chunk_size=200):
                 row = dict(CollectionSerializer(collection, context=context).data)

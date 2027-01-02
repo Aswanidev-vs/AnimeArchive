@@ -426,7 +426,7 @@ export interface ExportSummary {
 }
 
 export interface BundleExportProgress {
-  stage: 'metadata' | 'bundling' | 'ready' | 'downloading' | 'error'
+  stage: 'metadata' | 'bundling' | 'finalizing' | 'ready' | 'downloading' | 'error'
   done?: number
   total?: number
   loaded?: number

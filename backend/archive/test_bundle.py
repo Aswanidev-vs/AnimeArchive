@@ -296,6 +296,14 @@ class BundleProgressTests(ArchiveBase):
         events = [json.loads(line) for line in lines]
         self.assertEqual(events[0]['stage'], 'metadata')
         self.assertGreaterEqual(events[0]['total'], 1)
+        # Resolution reports progress instead of running silently, and the
+        # manifest phase is announced before the ready event.
+        metadata_done = [
+            e['done'] for e in events if e['stage'] == 'metadata' and 'done' in e
+        ]
+        self.assertEqual(metadata_done, sorted(metadata_done))
+        self.assertEqual(metadata_done[-1], events[0]['total'])
+        self.assertIn('finalizing', [e['stage'] for e in events])
         self.assertEqual(events[-1]['stage'], 'ready')
         self.assertNotIn('spoolPath', events[-1])
         token = events[-1]['token']
