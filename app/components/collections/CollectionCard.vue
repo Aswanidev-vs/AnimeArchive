@@ -9,7 +9,7 @@
       <h3 class="shelf__name">
         <NuxtLink :to="`/collections/${collection.id}`">{{ collection.name }}</NuxtLink>
       </h3>
-      <p v-if="collection.description" class="shelf__desc">{{ collection.description }}</p>
+      <p v-if="collection.description" class="shelf__desc">{{ formatDescription(collection.description) }}</p>
       <p class="shelf__count">
         {{ collection.screenshotIds.length }} cuts
         <span v-if="collection.visibility === 'private'" class="shelf__private">
@@ -29,6 +29,7 @@ import { FolderKanban, Lock } from '@lucide/vue'
 import { ref, watch } from 'vue'
 import type { Collection } from '~/services/api/types'
 import { collectionNo } from '~/utils/catalog'
+import { formatDescription } from '~/utils/description'
 
 const props = defineProps<{ collection: Collection }>()
 
@@ -96,6 +97,7 @@ function onCoverError() {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  white-space: pre-line;
 }
 .shelf__count {
   margin-top: 4px;

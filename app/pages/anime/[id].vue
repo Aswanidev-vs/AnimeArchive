@@ -14,7 +14,7 @@
         <p class="page-kicker">Index / Anime</p>
         <h1 class="page-title">{{ anime.title }}</h1>
         <p v-if="anime.altTitle" class="detail__alt">{{ anime.altTitle }}</p>
-        <p v-if="anime.description" class="detail__desc">{{ anime.description }}</p>
+        <p v-if="anime.description" class="detail__desc">{{ formatDescription(anime.description) }}</p>
         <div class="detail__stats">
           <span><b>{{ anime.screenshotCount }}</b> cuts</span>
           <span><b>{{ anime.episodeCount }}</b> episodes</span>
@@ -337,7 +337,7 @@
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="editDescription" class="field" rows="3" :disabled="seriesSaving" />
+        <textarea v-model="editDescription" class="field" rows="3" :disabled="seriesSaving" @blur="editDescription = formatDescription(editDescription)" />
       </label>
       <label class="form-row">
         <span class="form-label">Cover URL</span>
@@ -480,6 +480,7 @@ import {
 } from '~/services/api/queries'
 import type { Anime, Episode, MediaType, Screenshot } from '~/services/api/types'
 import { animeNo, mediaNo } from '~/utils/catalog'
+import { formatDescription } from '~/utils/description'
 import {
   alphaBucket,
   collator,
@@ -1090,6 +1091,7 @@ const confirmEpisodeDelete = async () => {
   max-width: 60ch;
   margin-top: 12px;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .detail__stats {
   display: flex;

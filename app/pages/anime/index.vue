@@ -99,7 +99,7 @@
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="newDescription" class="field" rows="3" :disabled="creating" />
+        <textarea v-model="newDescription" class="field" rows="3" :disabled="creating" @blur="newDescription = formatDescription(newDescription)" />
       </label>
       <label class="form-row">
         <span class="form-label">Cover URL</span>
@@ -143,6 +143,7 @@ import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import ExplorerToolbar from '~/components/ui/ExplorerToolbar.vue'
 import { useAuth } from '~/composables/useAuth'
+import { formatDescription } from '~/utils/description'
 
 const router = useRouter()
 const queryClient = useQueryClient()

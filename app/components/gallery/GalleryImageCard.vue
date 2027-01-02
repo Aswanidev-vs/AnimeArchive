@@ -79,6 +79,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue'
 import { Check, Heart, Images } from '@lucide/vue'
 import type { Screenshot } from '~/services/api/types'
 import { dimensions, frameEpisodeLabel, mediaNo, timeAgo } from '~/utils/catalog'
+import { formatDescription } from '~/utils/description'
 
 const formatDuration = (seconds: number) => {
   const total = Math.round(seconds)
@@ -210,7 +211,7 @@ onMounted(() => {
 onBeforeUnmount(() => visibilityObserver?.disconnect())
 
 const subtitle = computed(
-  () => props.item.notes || props.item.description || props.item.sceneTitle || '',
+  () => formatDescription(props.item.notes || props.item.description || props.item.sceneTitle || ''),
 )
 const dims = computed(() => dimensions(props.item.width, props.item.height))
 

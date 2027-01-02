@@ -178,7 +178,7 @@
       </div>
 
       <blockquote v-if="current.notes" class="panel__notes">
-        {{ current.notes }}
+        {{ formatDescription(current.notes) }}
       </blockquote>
 
       <dl class="panel__meta">
@@ -384,7 +384,7 @@
         </label>
         <label class="edit-field">
           <span class="edit-label">Notes <span class="edit-optional">(optional)</span></span>
-          <textarea v-model="editForm.notes" class="field" rows="3" placeholder="Anything else about this frame" />
+          <textarea v-model="editForm.notes" class="field" rows="3" placeholder="Anything else about this frame" @blur="editForm.notes = formatDescription(editForm.notes)" />
         </label>
         <p v-if="editError" class="edit-error" role="alert">{{ editError }}</p>
       </div>
@@ -430,6 +430,7 @@ import {
 } from '~/services/api/queries'
 import { errorMessage } from '~/services/api/http'
 import { mediaNo, dimensions, frameEpisodeLabel, shortDate } from '~/utils/catalog'
+import { formatDescription } from '~/utils/description'
 import {
   ambientCssVars,
   cacheAmbient,
@@ -1560,6 +1561,7 @@ onUnmounted(() => {
   line-height: 21px;
   color: var(--text-2);
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .panel__meta {
   display: flex;

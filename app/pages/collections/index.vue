@@ -76,6 +76,7 @@
           rows="3"
           placeholder="What belongs on this shelf"
           :disabled="creating"
+          @blur="newDesc = formatDescription(newDesc)"
         />
       </label>
       <CollectionVisibilityField
@@ -112,7 +113,7 @@
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
+        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" @blur="editDesc = formatDescription(editDesc)" />
       </label>
       <CollectionVisibilityField
         v-model="editVisibility"
@@ -176,6 +177,7 @@ import type {
 } from '~/services/api/types'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
+import { formatDescription } from '~/utils/description'
 
 const queryClient = useQueryClient()
 const {

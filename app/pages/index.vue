@@ -213,6 +213,7 @@ import { api } from '~/services/api/client'
 import { queryKeys, useAnimeQuery, useCollectionsQuery, useScreenshotsQuery } from '~/services/api/queries'
 import type { Screenshot, Collection } from '~/services/api/types'
 import { frameEpisodeLabel, mediaNo } from '~/utils/catalog'
+import { formatDescription } from '~/utils/description'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import EmptyState from '~/components/gallery/EmptyState.vue'
 import { useAuth } from '~/composables/useAuth'
@@ -336,7 +337,7 @@ const emptyDescription = computed(() => {
 })
 
 const animeName = (id: string) => allAnime.value.find((a) => a.id === id)?.title ?? ''
-const subtitle = (s: Screenshot) => s.notes || s.description || s.sceneTitle || ''
+const subtitle = (s: Screenshot) => formatDescription(s.notes || s.description || s.sceneTitle || '')
 const openViewer = (id: string, items: Screenshot[] = visibleCuts.value) => {
   viewerItems.value = items.some((s) => s.id === id) ? items : allScreenshots.value
   viewerStart.value = id

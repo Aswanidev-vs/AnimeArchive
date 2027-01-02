@@ -9,7 +9,7 @@
       <PageHeader
         kicker="Archive / Collections"
         :title="collection.name"
-        :description="collection.description || `${shots.length} cuts on this shelf`"
+        :description="formatDescription(collection.description) || `${shots.length} cuts on this shelf`"
       >
         <template #actions>
           <span v-if="collection.visibility === 'private'" class="chip shelf-private">
@@ -113,7 +113,7 @@
       </label>
       <label class="form-row">
         <span class="form-label">Description</span>
-        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" />
+        <textarea v-model="editDesc" class="field" rows="3" :disabled="saving" @blur="editDesc = formatDescription(editDesc)" />
       </label>
       <CollectionVisibilityField
         v-model="editVisibility"
@@ -188,6 +188,7 @@ import EmptyState from '~/components/gallery/EmptyState.vue'
 import ImageViewer from '~/components/viewer/ImageViewer.vue'
 import ConfirmationDialog from '~/components/ui/ConfirmationDialog.vue'
 import LoadingSkeleton from '~/components/ui/LoadingSkeleton.vue'
+import { formatDescription } from '~/utils/description'
 
 const route = useRoute()
 const router = useRouter()
