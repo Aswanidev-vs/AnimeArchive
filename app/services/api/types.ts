@@ -425,6 +425,16 @@ export interface ExportSummary {
   totalBytes: number
 }
 
+export interface BundleExportProgress {
+  stage: 'metadata' | 'bundling' | 'ready' | 'downloading' | 'error'
+  done?: number
+  total?: number
+  loaded?: number
+  totalBytes?: number
+  filename?: string
+  message?: string
+}
+
 export interface UploadMetadata {
   kind?: ImageKind
   mediaType?: MediaType

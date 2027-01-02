@@ -25,6 +25,7 @@ import json
 import logging
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
@@ -125,24 +126,55 @@ def _read_drive_bytes(google_file_id: str) -> bytes | None:
     return b''.join(drive_services.download_screenshot(shot))
 
 
+def _drive_shot_for(image):
+    """The Drive screenshot backing a cut's original, or None.
+
+    DB access lives here (caller thread); the download itself is
+    :func:`_drive_payload`, safe to run in a worker thread.
+    """
+    for location in image.locations.all():
+        if (
+            location.location_type == ImageLocation.ORIGINAL
+            and location.storage_account.provider == 'gdrive'
+        ):
+            shot = (
+                DriveScreenshot.objects.filter(
+                    google_file_id=location.object_key
+                )
+                .select_related('connection')
+                .first()
+            )
+            if shot is not None:
+                return shot
+    return None
+
+
+def _drive_payload(shot) -> bytes:
+    """Bytes for a Drive shot: preview cache first, then download."""
+    cached_path = drive_services.get_cached_drive_path(shot.google_file_id)
+    if cached_path is not None:
+        try:
+            return cached_path.read_bytes()
+        except OSError:
+            pass
+    return b''.join(drive_services.download_screenshot(shot))
+
+
+def _mime_for(image, payload) -> str:
+    mime_type = (image.mime_type or '').lower()
+    return mime_type if mime_type.startswith('image/') else _sniff_mime(payload)
+
+
 def _image_payload(image) -> tuple[bytes, str] | None:
     """``(bytes, mime_type)`` for a cut's stored original, or None."""
     payload = _read_local_field(image.original)
     if payload is None:
-        for location in image.locations.all():
-            if (
-                location.location_type == ImageLocation.ORIGINAL
-                and location.storage_account.provider == 'gdrive'
-            ):
-                payload = _read_drive_bytes(location.object_key)
-                if payload is not None:
-                    break
+        shot = _drive_shot_for(image)
+        if shot is not None:
+            payload = _drive_payload(shot)
     if payload is None:
         return None
-    mime_type = (image.mime_type or '').lower()
-    if not mime_type.startswith('image/'):
-        mime_type = _sniff_mime(payload)
-    return payload, mime_type
+    return payload, _mime_for(image, payload)
 
 
 def _custom_cover_payload(image) -> tuple[bytes, str] | None:
@@ -200,29 +232,82 @@ def _file_ref(path_prefix: str, owner_pk, payload: bytes, mime_type: str,
     }
 
 
-def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
-                       collection_qs, image_qs):
-    """Write the full bundle ZIP to a temp spool file and return its path.
+def _bundle_spool_events(request, stamp, *, anime_qs, episode_qs, tag_qs,
+                         collection_qs, image_qs):
+    """Build the bundle ZIP spool, yielding progress events as it goes.
 
-    The caller streams the spool to the client and deletes it. Metadata rows
-    reuse the exact serializers the JSON export uses; only ``coverUrl`` /
-    ``thumbnail`` URLs are normalised to their portable values, and cuts
-    whose bytes this instance cannot read are exported metadata-only with an
-    ``exportWarnings`` entry.
+    Events are ``{'stage': 'metadata'|'bundling', 'done', 'total'}`` dicts,
+    ending with ``{'stage': 'ready', 'token', 'spoolPath', 'filename',
+    'bytes'}``. The spool is complete before 'ready' is yielded; on any
+    failure (including the consumer going away) the spool is deleted and
+    the exception propagates. Consume via :func:`build_bundle_spool` when
+    no progress reporting is needed.
+
+    Entries are STORED, not deflated: payloads are already-compressed
+    AVIF/WebP/JPEG, so recompressing them burns CPU for ~0 gain while the
+    manifest checksums (over the payloads) stay identical either way.
     """
     context = {'request': request}
     warnings: list[str] = []
+
+    images = list(image_qs)
+    total = len(images)
+    # Resolve where each cut's bytes live on this thread (DB stays here);
+    # Drive downloads then run in a small pool ahead of consumption, bounded
+    # to a 3-file window so memory stays flat on large archives.
+    tasks: list[tuple[str, object]] = []
+    for image in images:
+        exists = False
+        if image.original and getattr(image.original, 'name', ''):
+            try:
+                exists = image.original.storage.exists(image.original.name)
+            except (OSError, ValueError):
+                exists = False
+        if exists:
+            tasks.append(('local', image))
+        else:
+            shot = _drive_shot_for(image)
+            tasks.append(('drive', shot) if shot is not None else ('none', None))
+    has_drive = any(kind == 'drive' for kind, _ in tasks)
+    executor = ThreadPoolExecutor(max_workers=3) if has_drive else None
+    futures: dict[int, object] = {}
+    submitted = 0
+
+    def _ensure_submitted(upto: int) -> None:
+        nonlocal submitted
+        if executor is None:
+            return
+        while submitted < min(upto, total):
+            kind, data = tasks[submitted]
+            if kind == 'drive':
+                futures[submitted] = executor.submit(_drive_payload, data)
+            submitted += 1
+
+    def _payload_at(index: int):
+        kind, data = tasks[index]
+        if kind == 'local':
+            payload = _read_local_field(data.original)
+            return (payload, _mime_for(data, payload)) if payload is not None else None
+        if kind == 'drive':
+            # Pop so the completed future (and its payload bytes) is released
+            # instead of being retained for the whole export.
+            payload = futures.pop(index).result()
+            return payload, _mime_for(images[index], payload)
+        return None
 
     spool = tempfile.NamedTemporaryFile(
         prefix='animearchive-bundle-', suffix='.zip', delete=False
     )
     spool_path = spool.name
     try:
-        with zipfile.ZipFile(spool, 'w', zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(spool, 'w', zipfile.ZIP_STORED) as archive:
+            yield {'stage': 'metadata', 'done': 0, 'total': total}
             images_data = []
             file_bytes_total = 0
             missing_file_count = 0
-            for image in image_qs.iterator(chunk_size=200):
+            step = max(1, total // 100)
+            for index, image in enumerate(images):
+                _ensure_submitted(index + 3)
                 row = dict(ImageSerializer(image, context=context).data)
                 row['thumbUrl'] = ''
                 row['thumbGridUrl'] = ''
@@ -230,7 +315,7 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                 row['originalUrl'] = ''
                 ref = None
                 try:
-                    found = _image_payload(image)
+                    found = _payload_at(index)
                 except Exception:
                     logger.warning(
                         'Bundle export could not read bytes for image %s.',
@@ -275,6 +360,8 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
                     file_bytes_total += len(cover_payload)
                 row['customCoverFile'] = cover_ref
                 images_data.append(row)
+                if (index + 1) % step == 0 or index + 1 == total:
+                    yield {'stage': 'bundling', 'done': index + 1, 'total': total}
 
             if missing_file_count:
                 warnings.append(
@@ -338,12 +425,46 @@ def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
             archive.writestr(
                 MANIFEST_NAME, json.dumps(manifest, default=str).encode('utf-8')
             )
-    except Exception:
+    except BaseException:
         spool.close()
         Path(spool_path).unlink(missing_ok=True)
         raise
+    finally:
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
     spool.close()
-    return spool_path
+    try:
+        yield {
+            'stage': 'ready',
+            'token': Path(spool_path).name,
+            'spoolPath': spool_path,
+            'filename': f'animearchive-bundle-{stamp:%Y%m%d-%H%M}.zip',
+            'bytes': Path(spool_path).stat().st_size,
+        }
+    except GeneratorExit:
+        # Consumer went away before/at ready: nobody will download this
+        # spool, so delete it instead of leaking it in the temp directory.
+        Path(spool_path).unlink(missing_ok=True)
+        raise
+
+
+def build_bundle_spool(request, stamp, *, anime_qs, episode_qs, tag_qs,
+                       collection_qs, image_qs):
+    """Write the full bundle ZIP to a temp spool file and return its path.
+
+    The caller streams the spool to the client and deletes it. Metadata rows
+    reuse the exact serializers the JSON export uses; only ``coverUrl`` /
+    ``thumbnail`` URLs are normalised to their portable values, and cuts
+    whose bytes this instance cannot read are exported metadata-only with an
+    ``exportWarnings`` entry.
+    """
+    result = None
+    for event in _bundle_spool_events(
+        request, stamp, anime_qs=anime_qs, episode_qs=episode_qs, tag_qs=tag_qs,
+        collection_qs=collection_qs, image_qs=image_qs,
+    ):
+        result = event
+    return result['spoolPath']
 
 
 def _bundle_limits() -> tuple[int, int]:

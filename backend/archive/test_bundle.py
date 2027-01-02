@@ -279,6 +279,49 @@ class BundleExportTests(ArchiveBase):
         )
 
 
+class BundleProgressTests(ArchiveBase):
+    """NDJSON progress spool + one-time token download."""
+
+    def setUp(self):
+        super().setUp()
+        self.owner.is_staff = True
+        self.owner.save(update_fields=['is_staff'])
+        self.client.force_authenticate(user=self.owner)
+
+    def test_progress_stream_then_token_download_once(self):
+        store_local_bytes(self.img_rain, png_bytes((200, 60, 40)))
+        res = self.client.get('/api/export/bundle-progress/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.content if hasattr(res, 'content') else '')
+        lines = b''.join(res.streaming_content).decode('utf-8').strip().splitlines()
+        events = [json.loads(line) for line in lines]
+        self.assertEqual(events[0]['stage'], 'metadata')
+        self.assertGreaterEqual(events[0]['total'], 1)
+        self.assertEqual(events[-1]['stage'], 'ready')
+        self.assertNotIn('spoolPath', events[-1])
+        token = events[-1]['token']
+
+        download = self.client.get(f'/api/export/bundle-download/{token}/')
+        self.assertEqual(download.status_code, status.HTTP_200_OK)
+        raw = b''.join(download.streaming_content)
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            infos = archive.infolist()
+            self.assertTrue(any(i.filename == 'manifest.json' for i in infos))
+            stored = [i for i in infos if i.filename.startswith('files/')]
+            self.assertTrue(stored)
+            self.assertTrue(all(i.compress_type == zipfile.ZIP_STORED for i in stored))
+
+        again = self.client.get(f'/api/export/bundle-download/{token}/')
+        self.assertEqual(again.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_progress_requires_staff(self):
+        res = self.anon_client.get('/api/export/bundle-progress/')
+        self.assertIn(res.status_code, (401, 403))
+
+    def test_download_rejects_bad_token(self):
+        res = self.client.get('/api/export/bundle-download/nope.zip/')
+        self.assertEqual(res.status_code, status.HTTP_404_NOT_FOUND)
+
+
 class BundleImportTests(ArchiveBase):
     """`POST /api/import/` with a bundle ZIP — rows + verified bytes."""
 

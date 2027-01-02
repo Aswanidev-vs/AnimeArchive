@@ -589,13 +589,50 @@
         </div>
         <div class="drive-actions">
           <button class="btn btn--primary" type="button" :disabled="exporting" @click="exportArchive">
-            <Download :size="15" />
+            <Check v-if="exportDoneMode === 'json'" :size="15" />
+            <Download v-else :size="15" />
             {{ exporting ? 'Preparing…' : 'Export metadata (.json)' }}
           </button>
           <button class="btn" type="button" :disabled="exporting" @click="exportFullArchive">
-            <Download :size="15" />
+            <Check v-if="exportDoneMode === 'zip'" :size="15" />
+            <Download v-else :size="15" />
             {{ exporting ? 'Preparing…' : 'Export full archive (.zip)' }}
           </button>
+        </div>
+        <div
+          class="export-drawer"
+          :class="{ 'is-open': exportDrawerOpen }"
+          :inert="!exportDrawerOpen"
+          :aria-hidden="!exportDrawerOpen"
+        >
+          <div class="export-drawer__inner">
+            <div class="export-pack" aria-hidden="true">
+              <span class="export-pack__card export-pack__card--1" />
+              <span class="export-pack__card export-pack__card--2" />
+              <span class="export-pack__card export-pack__card--3" />
+              <Archive class="export-pack__box" :size="30" />
+            </div>
+            <div class="export-progress">
+              <div
+                class="export-progress__track"
+                :class="{ 'is-indeterminate': exportPct === null }"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="exportPct ?? undefined"
+                :aria-label="exportStageText"
+              >
+                <div
+                  class="export-progress__fill"
+                  :style="exportPct !== null ? { transform: `scaleX(${exportPct / 100})` } : undefined"
+                />
+              </div>
+              <div class="export-progress__meta">
+                <span aria-live="polite">{{ exportStageText }}</span>
+                <span class="export-progress__pct">{{ exportPct !== null ? `${exportPct}%` : '…' }}</span>
+              </div>
+            </div>
+          </div>
         </div>
         <p class="card__note">
           The .zip contains every private image — treat it like a backup. Single cuts are deleted from the viewer; a collection is deleted from its own page.
@@ -672,12 +709,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
-import { Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, Moon, Palette, RefreshCw, Smartphone, Sun, Trash2, Upload } from '@lucide/vue'
+import { Archive, Camera, Check, Copy, Download, KeyRound, Link2, LogIn, LogOut, Monitor, Moon, Palette, RefreshCw, Smartphone, Sun, Trash2, Upload } from '@lucide/vue'
 import { api } from '~/services/api/client'
 import { apiBase, errorMessage } from '~/services/api/http'
 import type {
   ApiToken,
   ApiTokenCreated,
+  BundleExportProgress,
   ImportResult,
   MemberProfile,
   SessionRevokeResult,
@@ -957,15 +995,66 @@ const dataError = ref('')
 const WIPE_PHRASE = 'DELETE ALL CUTS'
 const wipeArmed = computed(() => wipeConfirm.value.trim() === WIPE_PHRASE)
 
+const exportDrawerOpen = ref(false)
+const exportPct = ref<number | null>(0)
+const exportStageText = ref('')
+const exportDoneMode = ref<'json' | 'zip' | null>(null)
+let exportTimer: ReturnType<typeof setTimeout> | null = null
+const clearExportTimer = () => {
+  if (exportTimer) clearTimeout(exportTimer)
+  exportTimer = null
+}
+const beginExport = () => {
+  clearExportTimer()
+  exportDoneMode.value = null
+  exportPct.value = 0
+  exportStageText.value = 'Gathering series metadata…'
+  exportDrawerOpen.value = true
+}
+const finishExport = (mode: 'json' | 'zip') => {
+  exportPct.value = 100
+  exportStageText.value = 'Archive ready'
+  exportDoneMode.value = mode
+  clearExportTimer()
+  exportTimer = setTimeout(() => {
+    exportDrawerOpen.value = false
+    exportDoneMode.value = null
+    exportTimer = null
+  }, 2200)
+}
+const failExport = () => {
+  clearExportTimer()
+  exportDrawerOpen.value = false
+  exportDoneMode.value = null
+}
+const onBundleProgress = (event: BundleExportProgress) => {
+  if (event.stage === 'metadata') {
+    exportStageText.value = 'Gathering series metadata…'
+    exportPct.value = 0
+  } else if (event.stage === 'bundling') {
+    exportStageText.value = 'Bundling cover images…'
+    const total = event.total || 0
+    exportPct.value = total ? Math.min(85, Math.round(((event.done || 0) / total) * 85)) : 85
+  } else if (event.stage === 'downloading') {
+    exportStageText.value = 'Downloading archive…'
+    if (event.totalBytes) exportPct.value = 85 + Math.round(((event.loaded || 0) / event.totalBytes) * 15)
+  }
+}
+
 const exportArchive = async () => {
   dataNotice.value = ''
   dataError.value = ''
   exporting.value = true
+  beginExport()
   try {
-    await api.exportArchive()
+    await api.exportArchive('json', (loaded, total) => {
+      exportPct.value = total ? Math.round((loaded / total) * 100) : null
+    })
     dataNotice.value = 'Export downloaded.'
+    finishExport('json')
   } catch (error) {
     dataError.value = errorMessage(error, 'Could not export the archive.')
+    failExport()
   } finally {
     exporting.value = false
   }
@@ -1009,11 +1098,14 @@ const cancelFullExport = () => {
 const confirmFullExport = async () => {
   exportConfirmOpen.value = false
   exporting.value = true
+  beginExport()
   try {
-    await api.exportArchive('zip')
+    await api.exportBundleWithProgress(onBundleProgress)
     dataNotice.value = 'Full archive bundle downloaded.'
+    finishExport('zip')
   } catch (error) {
     dataError.value = errorMessage(error, 'Could not export the full archive.')
+    failExport()
   } finally {
     exporting.value = false
   }
@@ -1204,6 +1296,7 @@ const formatTokenLastUsed = (iso?: string | null) => {
 onBeforeUnmount(() => {
   if (mcpConfigCopiedTimer) clearTimeout(mcpConfigCopiedTimer)
   if (newTokenCopiedTimer) clearTimeout(newTokenCopiedTimer)
+  clearExportTimer()
 })
 
 const route = useRoute()
@@ -1589,6 +1682,157 @@ const disconnectGoogle = async () => {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
+}
+.export-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.45s var(--ease);
+}
+.export-drawer.is-open {
+  grid-template-rows: 1fr;
+}
+.export-drawer__inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+.export-drawer.is-open .export-drawer__inner {
+  opacity: 1;
+}
+.export-pack {
+  position: relative;
+  flex-shrink: 0;
+  width: 64px;
+  height: 56px;
+  color: var(--booth-muted);
+}
+.export-pack__box {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+}
+.export-pack__card {
+  position: absolute;
+  top: 0;
+  width: 22px;
+  height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  background: var(--elevated);
+}
+.export-drawer.is-open .export-pack__card {
+  animation: export-pack-drop 1.8s var(--ease) infinite;
+}
+.export-pack__card--1 {
+  left: 6px;
+}
+.export-pack__card--2 {
+  left: 21px;
+  animation-delay: 0.3s;
+}
+.export-pack__card--3 {
+  left: 36px;
+  animation-delay: 0.6s;
+}
+@keyframes export-pack-drop {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  75% {
+    transform: translateY(16px);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(22px);
+    opacity: 0;
+  }
+}
+.export-progress {
+  flex: 1;
+  min-width: 0;
+}
+.export-progress__track {
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  overflow: hidden;
+}
+.export-progress__fill {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform 0.25s var(--ease);
+}
+.export-progress__track.is-indeterminate .export-progress__fill {
+  width: 40%;
+}
+.export-drawer.is-open .export-progress__track.is-indeterminate .export-progress__fill {
+  animation: export-progress-slide 1.2s ease-in-out infinite;
+}
+@keyframes export-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+.export-progress__meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.export-progress__pct {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+@media (max-width: 640px) {
+  .export-drawer__inner {
+    gap: 14px;
+    padding: 12px;
+  }
+  .export-pack {
+    width: 56px;
+    height: 50px;
+  }
+  .export-pack__card {
+    width: 19px;
+    height: 24px;
+  }
+  .export-pack__card--3 {
+    left: 33px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .export-drawer,
+  .export-drawer__inner,
+  .export-progress__fill {
+    transition: none;
+  }
+  .export-pack__card,
+  .export-progress__track.is-indeterminate .export-progress__fill {
+    animation: none;
+  }
 }
 .danger-zone {
   display: flex;
