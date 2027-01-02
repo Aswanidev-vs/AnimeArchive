@@ -26,6 +26,7 @@ from archive.views import (
 )
 
 router = DefaultRouter()
+router.include_root_view = False
 router.register('screenshots', ImageViewSet, basename='screenshot')
 router.register('anime', AnimeViewSet, basename='anime')
 router.register('episodes', EpisodeViewSet, basename='episode')
