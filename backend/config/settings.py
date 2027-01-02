@@ -201,6 +201,7 @@ REST_FRAMEWORK = {
         'user': os.environ.get('THROTTLE_USER_RATE', '1000/hour'),
         'anon': os.environ.get('THROTTLE_ANON_RATE', '200/hour'),
         'login': os.environ.get('THROTTLE_LOGIN_RATE', '30/minute'),
+        'login_user': os.environ.get('THROTTLE_LOGIN_USER_RATE', '10/minute'),
     },
     # The front end consumes whole lists and does its own filtering; pagination
     # would change every ApiClient return type.
@@ -210,6 +211,20 @@ REST_FRAMEWORK = {
     # gdrive maps Google failures to the API's {code, message} shape and
     # delegates everything else to DRF's default handler.
     'EXCEPTION_HANDLER': 'gdrive.exceptions.google_exception_handler',
+}
+
+# Shared cache backend so DRF throttles are effective across worker processes.
+# LocMemCache is per-process and would let each Gunicorn worker apply its own
+# independent limit.
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.filebased.FileBasedCache',
+        'LOCATION': os.environ.get(
+            'CACHE_DIR',
+            os.path.join(BASE_DIR, '.cache'),
+        ),
+        'TIMEOUT': None,
+    }
 }
 
 CORS_ALLOWED_ORIGINS = env_list(

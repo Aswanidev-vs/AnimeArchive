@@ -41,7 +41,7 @@ from api_access.origin import (
     origin_is_trusted as _origin_is_trusted,
     trusted_origins as _trusted_login_origins,
 )
-from api_access.throttling import LoginRateThrottle
+from api_access.throttling import LoginRateThrottle, LoginUsernameRateThrottle
 from api_access.sessions import (
     SESSION_IS_CURRENT,
     SESSION_REVOKED,
@@ -277,7 +277,7 @@ class AppLoginView(APIView):
 
     permission_classes = [AllowAny]
     parser_classes = [JSONParser]
-    throttle_classes = [LoginRateThrottle]
+    throttle_classes = [LoginRateThrottle, LoginUsernameRateThrottle]
 
     def post(self, request):
         rejection = _login_csrf_rejection(request)
